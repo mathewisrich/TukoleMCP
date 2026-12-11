@@ -1,0 +1,40 @@
+{
+ "items": [
+  {
+   "Offset": 0,
+   "Limit": 3,
+   "TotalJobsCount": 6202,
+   "SiteNumber": "CX_1001",
+   "requisitionList": [
+    {
+     "Id": "210715495",
+     "Title": "Sr Lead Software Engineer- Back-end Engineer - Chase UK",
+     "PostedDate": "2026-12-11",
+     "PrimaryLocationCountry": "IN",
+     "WorkplaceTypeCode": null,
+     "WorkplaceType": "",
+     "JobFamily": "Software Engineering",
+     "JobFunction": "Technology",
+     "PrimaryLocation": "Bengaluru, Karnataka, India",
+     "ShortDescriptionStr": "We know that people want great value combined with an excellent experience from a bank they can trust, so we launched our digital bank.",
+     "secondaryLocations": []
+    },
+    {
+     "Id": "210745105",
+     "Title": "Asset Management \u2013 Operations Fund Accountant - Vice President",
+     "PostedDate": "2026-12-11",
+     "PrimaryLocationCountry": "CN",
+     "WorkplaceTypeCode": null,
+     "WorkplaceType": "",
+     "JobFamily": "Fund Servicing",
+     "JobFunction": "Operations",
+     "PrimaryLocation": "Shanghai, China",
+     "ShortDescriptionStr": "As an operation team member within our China Asset Management Company, you will be immersed in a fast-paced, dynamic, and intellectually stimulating environment. ",
+     "secondaryLocations": []
+    }
+   ]
+  }
+ ],
+ "count": 1,
+ "hasMore": false
+}

@@ -1,0 +1,858 @@
+// page.evaluate() below runs inside the page, so this file needs the browser's types.
+/// <reference lib="dom" />
+import { rm } from "node:fs/promises";
+import type { Browser, BrowserContext, Page } from "playwright-core";
+import { checkAddress, FORBIDDEN_HOST, isLocalHost, WORKDAY_HOST } from "../safety/addresses.ts";
+import { showsPrivate, touchesProtectedTopic } from "../safety/privacy.ts";
+import { looksSubmitted } from "./confirmation.ts";
+import { fillForm, type FilledField } from "./fill.ts";
+import {
+  choicesOf,
+  fillText,
+  findWayIn,
+  holdingSubmits,
+  pickFromSearch,
+  pickOption,
+  readFields,
+  refuseCookies,
+  sendsAForm,
+  unanswered,
+  valuesOf,
+  type FormRoot,
+  type WayIn,
+} from "./forms.ts";
+import { browserMissing, chromiumInstalled, CHROMIUM_SIZE, installChromium, launchChromium } from "./launch.ts";
+import {
+  applyWords,
+  chooseOption,
+  fieldFor,
+  isPrivateAsk,
+  isPrivateQuestion,
+  looksLikeApplication,
+  planField,
+  resumeField,
+  tickedBy,
+  tickLists,
+  type FormField,
+} from "./match.ts";
+import { describeCheck, mustClear, personChecks, type PersonCheck } from "./person-check.ts";
+import { escapeRegExp } from "../strings.ts";
+
+/**
+ * Application forms in Tukole's own Chromium (launch.ts): downloaded on first
+ * use, started hidden by default, and closed when the server stops. The
+ * user's own browser is never touched. Pages on LinkedIn, Indeed, Glassdoor,
+ * ZipRecruiter and Workday are blocked inside it, even when a form tries to
+ * load them.
+ *
+ * Filling types the user's saved answers into a form and stops. The form's own
+ * submit button is pressed only by `submit`, once, and only after the MCP has
+ * checked the user's own words. Nothing here ever ticks, solves or skips an
+ * "I am not a robot" check.
+ */
+
+const FORM_WAIT_MS = 12_000;
+const POLL_MS = 500;
+const NAVIGATION_TIMEOUT_MS = 30_000;
+const SUBMIT_WAIT_MS = 25_000;
+const TYPED_KINDS = new Set(["text", "email", "tel", "url", "textarea", "prefilled", "number", "date"]);
+const PAY = /\b(salary|compensation|pay expectations?|desired pay)\b/i;
+/** Choices that only a work-authorization or personal question offers: a race, a gender, a veteran or disability status. */
+const PRIVATE_CHOICES =
+  /\b(white|asian|black|african american|native hawaiian|pacific islander|american indian|alaska native|two or more races|hispanic|latin[oax]|male|female|man|woman|non-?binary|transgender|veteran|disabilit\w*|citizen\w*|green card|permanent resident)\b/i;
+const OWN_ONLY = "this one comes only from the user's own saved answers in facts.md (Private: form answers); they change it there, then the form is filled again";
+
+/**
+ * Whether a question, or the choices it offers, is about work authorization or a personal matter. Pay is not.
+ * Three readings count: the question's own words (match.ts), the privacy rules' protected topics, and choices
+ * that only such a question offers ("Caucasian", "Middle Eastern", "Genderqueer").
+ */
+export function privateAsk(question: string, options: readonly string[] = []): boolean {
+  const asked = question.replace(PAY, " ");
+  return (
+    isPrivateQuestion(asked) ||
+    touchesProtectedTopic(asked) ||
+    isPrivateAsk(asked, options) ||
+    options.filter((o) => PRIVATE_CHOICES.test(o) || isPrivateQuestion(o) || touchesProtectedTopic(o)).length >= 2
+  );
+}
+
+const lines = (text: string): string[] => text.split(/\n+/).map((l) => l.replace(/\s+/g, " ").trim()).filter(Boolean);
+
+// ------------------------------------------------------------------ the way into a form
+
+/** What a way in that findWayIn marked is: a tab that shows a panel of the page, a link, or a button to press. */
+type WayKind = "tab" | "link" | "button";
+
+interface MarkedWay {
+  mark: string;
+  words: string;
+  kind: WayKind;
+  /** Where a link goes, when it is followed by its address (findWayIn's rule: https, and not a jump down the page). */
+  href: string | null;
+  /** Where a link points, as the page wrote it (made whole), whether it is followed or pressed. */
+  points: string | null;
+}
+
+/** Every way in findWayIn marked on this frame, with its kind. */
+async function markedWays(root: FormRoot): Promise<MarkedWay[]> {
+  const rows = await root
+    .evaluate(() =>
+      Array.from(document.querySelectorAll("[data-tukole-way]"), (el) => ({
+        mark: el.getAttribute("data-tukole-way") ?? "",
+        words: ((el as HTMLElement).innerText || el.getAttribute("aria-label") || (el as HTMLInputElement).value || "").replace(/\s+/g, " ").trim(),
+        tab: el.getAttribute("role") === "tab",
+        href: el instanceof HTMLAnchorElement && el.hasAttribute("href") ? el.href : null,
+      })),
+    )
+    .catch(() => []);
+  return rows.map((row) => ({
+    mark: row.mark,
+    words: row.words,
+    kind: row.tab ? "tab" : row.href !== null ? "link" : "button",
+    href: row.href && /^https:\/\//i.test(row.href) && !row.href.includes("#") ? row.href : null,
+    points: row.href,
+  }));
+}
+
+/**
+ * Whether the marked element is a button inside a form that asks for answers (a file, or two or more boxes): that
+ * form's own send button, whatever its type. Kula's "Apply for this position" under its questions is a
+ * type="button" that sends the form by script, which sendsAForm cannot see. A link that is pressed (one that runs
+ * a script or jumps down the page) is judged the same way: inside such a form it can send it too. Only a tab is
+ * never one.
+ */
+async function buttonOfAForm(root: FormRoot, mark: string): Promise<boolean> {
+  return root
+    .locator(`[data-tukole-way="${mark}"]`)
+    .first()
+    .evaluate((el) => {
+      if (el.getAttribute("role") === "tab") return false;
+      const form = (el as HTMLButtonElement).form ?? el.closest("form");
+      if (!form) return false;
+      const asks = Array.from(form.querySelectorAll("input, textarea, select")).filter(
+        (box) => box.tagName !== "INPUT" || !["hidden", "submit", "button", "image", "reset"].includes((box as HTMLInputElement).type),
+      );
+      return asks.length >= 2 || asks.some((box) => (box as HTMLInputElement).type === "file");
+    })
+    .catch(() => true);
+}
+
+/** A way into the form found on one frame, or the words of a send button that was not taken for one. */
+type WayFound = { way: WayIn; kind: WayKind } | { refused: string };
+
+/** Words as a way in is known by, to tell whether it was refused or already pressed. */
+const plainWords = (words: string): string => words.replace(/\s+/g, " ").trim().toLowerCase();
+/** An address without its query, its #part or a closing slash: what a link under a posting's address starts with. */
+const bareAddress = (url: string): string => (url.split(/[?#]/)[0] ?? "").replace(/\/+$/, "");
+/** How a way in already pressed on a frame is remembered: pressing it again where it led nowhere is not tried. */
+const pressedKey = (root: FormRoot, words: string): string => `${bareAddress(root.url())}\n${plainWords(words)}`;
+
+/**
+ * The way into the application form on one frame, taken the safe way. A link, or a tab that shows the form
+ * (Kula's "Application form"), comes before any button: a button worded like apply may send what a form holds
+ * (Kula's "Apply for this position" does). Such a link must be this posting's own: a tab, a link that stays on the
+ * page, a link under the posting's address (Kula's ".../apply/"), or one whose words say it at least as plainly as
+ * the button. Another job's "Apply" further down the page is not this job's way in. Nothing that is pressed is
+ * ever a form's own send button, whatever its tag; then the next best way in is looked at. A way already pressed
+ * on this page (`pressed`) is not pressed again.
+ */
+async function wayInOn(root: FormRoot, pressed: ReadonlySet<string> = new Set()): Promise<WayFound | null> {
+  let first: string | null = null;
+  const refused: string[] = [];
+  const skip = (words: string): boolean => refused.includes(plainWords(words)) || pressed.has(pressedKey(root, words));
+  const here = bareAddress(root.url());
+  // A link that runs a script or jumps down this page stays on it; any other must point under this posting's address.
+  const ownPosting = (points: string | null): boolean =>
+    points === null || /^javascript:/i.test(points) || (here !== "" && (bareAddress(points) === here || bareAddress(points).startsWith(`${here}/`)));
+  // A way that is pressed, not followed by its address, may send a form; a tab only shows a panel.
+  const sends = async (way: WayIn, kind: WayKind): Promise<boolean> =>
+    kind === "tab" || way.href !== null ? false : (kind === "button" && (await sendsAForm(root, way.mark))) || (await buttonOfAForm(root, way.mark));
+  for (let tries = 0; tries < 3; tries++) {
+    // Marks left from an earlier look could name an element that has gone; each look starts clean.
+    await root.evaluate(() => document.querySelectorAll("[data-tukole-way]").forEach((el) => el.removeAttribute("data-tukole-way"))).catch(() => undefined);
+    const best = await findWayIn(root, (words) => (skip(words) ? 0 : applyWords(words))).catch(() => null);
+    if (!best) break;
+    const marked = await markedWays(root);
+    const kind: WayKind = best.href ? "link" : (marked.find((m) => m.mark === best.mark)?.kind ?? "button");
+    let pick: { way: WayIn; kind: WayKind } = { way: best, kind };
+    if (kind === "button") {
+      const shows = marked
+        .filter((m) => m.kind !== "button" && !skip(m.words) && applyWords(m.words) > 0 && (m.kind === "tab" || ownPosting(m.points) || applyWords(m.words) >= applyWords(best.words)))
+        .sort((a, b) => applyWords(b.words) - applyWords(a.words))[0];
+      if (shows) pick = { way: { words: shows.words, href: shows.href, mark: shows.mark }, kind: shows.kind };
+    }
+    if (await sends(pick.way, pick.kind)) {
+      first ??= pick.way.words;
+      refused.push(plainWords(pick.way.words));
+      continue;
+    }
+    return pick;
+  }
+  return first !== null ? { refused: first } : null;
+}
+
+/**
+ * Presses a way in (a tab, a button, or a link that runs a script) with form sending held, so a script behind it
+ * cannot send a form either. The one exception is a submit button whose form only opens a page (sent with GET,
+ * nothing to fill in), which sendsAForm let through: holding would stop it.
+ */
+async function pressWayIn(root: FormRoot, way: WayIn, kind: WayKind): Promise<void> {
+  const target = root.locator(`[data-tukole-way="${way.mark}"]`).first();
+  const press = (): Promise<void> => target.click({ timeout: 5000 }).catch(() => undefined);
+  const opensPage =
+    kind === "button" &&
+    (await target
+      .evaluate((el) => (el.tagName === "BUTTON" || el.tagName === "INPUT") && ["submit", "image"].includes((el as HTMLButtonElement).type) && ((el as HTMLButtonElement).form ?? el.closest("form")) !== null)
+      .catch(() => false));
+  if (opensPage) await press();
+  else await holdingSubmits(root, press);
+}
+
+// ------------------------------------------------------------------ pictures that never show a private answer
+
+/** What a picture of a form must never show: the user's private and protected answers. */
+export interface PictureGuard {
+  /** The answer keys that are private: work authorization, sponsorship, personal questions, and what the user marked private. */
+  keys: ReadonlySet<string>;
+  /** The values of those answers that can be told apart in a text (not "Yes" or "No"). */
+  values: readonly string[];
+}
+
+/** The attribute put, only while a picture is taken, on each part of a page that shows a private answer. */
+const MASKED = "data-tukole-masked";
+/** The style sheet that hides those parts, there only while the picture is taken. */
+const MASK_STYLE = "tukole-masked-style";
+/** The grey drawn over each hidden part, so the picture shows that something is there and held back. */
+const MASK_COLOR = "#9e9e9e";
+
+/** The label of one box of a tick-box question: "Which describe you: Asian" is "Asian". */
+const ownBox = (label: string): string => label.slice(label.lastIndexOf(": ") + 1).trim();
+
+/**
+ * The fields of an open form whose answer is private, read from the page as it stands, each with the question it
+ * answers: a question on work authorization or a personal matter (by its words or by its choices), one the filler
+ * answered from a private answer, and any field that now holds one of the user's private values, whoever typed it.
+ */
+async function privateFields(open: OpenForm, guard: PictureGuard): Promise<{ indexes: number[]; question: string }[]> {
+  const fields = await readFields(open.root);
+  if (fields.length === 0) return [];
+  const fromPrivate = new Set(
+    open.report.filter((f) => f.sensitive || (f.answerKey !== null && guard.keys.has(f.answerKey)) || privateAsk(f.label) || touchesProtectedTopic(f.note)).map((f) => f.label),
+  );
+  const values = await valuesOf(open.root, fields.map((f) => f.index));
+  const holdsPrivate = (index: number): boolean => {
+    const value = values.get(index) ?? null;
+    return value !== null && showsPrivate(value, guard.values);
+  };
+  const out: { indexes: number[]; question: string }[] = [];
+  const listed = new Set<number>();
+  for (const list of tickLists(fields)) {
+    for (const box of list.boxes) listed.add(box.index);
+    if (privateAsk(list.question, list.boxes.map((b) => b.option)) || fromPrivate.has(list.question)) {
+      out.push({ indexes: list.boxes.map((b) => b.index), question: list.question });
+      continue;
+    }
+    // One private choice in an ordinary list ("I am a protected veteran" among other boxes) is hidden on its own.
+    for (const box of list.boxes) {
+      const field = fields.find((f) => f.index === box.index);
+      if (PRIVATE_CHOICES.test(box.option) || (field && (fromPrivate.has(field.label) || holdsPrivate(field.index)))) out.push({ indexes: [box.index], question: list.question });
+    }
+  }
+  for (const field of fields) {
+    if (listed.has(field.index)) continue;
+    const ownChoice = field.kind === "checkbox" && PRIVATE_CHOICES.test(ownBox(field.label));
+    if (privateAsk(field.label, field.options) || ownChoice || fromPrivate.has(field.label) || holdsPrivate(field.index)) out.push({ indexes: [field.index], question: field.label });
+  }
+  return out;
+}
+
+/**
+ * Hides, on one frame, the answer part of each private field and every box whose value shows a private value, by
+ * marking them and adding a style sheet that hides what is marked. The question's own words stay readable: from
+ * each field it climbs to the largest block that holds no other question's field and not the question's words
+ * (a react-select shows its chosen value beside its input, a radio's choice is drawn in its label), and hides that.
+ * Returns how many parts were hidden, and how many private questions had no field left on the page to hide (the
+ * page drew them again since they were read): then no picture may be taken. unmaskPage undoes it.
+ */
+async function maskFrame(root: FormRoot, groups: readonly { indexes: number[]; question: string }[], sources: readonly string[]): Promise<{ hidden: number; missed: number }> {
+  return root.evaluate(
+    ({ groups, sources, field, masked, styleId }) => {
+      let count = 0;
+      let missed = 0;
+      const hide = (el: Element): void => {
+        if (el.hasAttribute(masked)) return;
+        el.setAttribute(masked, "");
+        count++;
+      };
+      const plain = (text: string | null | undefined): string => (text ?? "").replace(/[*✱]/g, " ").replace(/\s+/g, " ").trim().toLowerCase();
+      for (const group of groups) {
+        const own = new Set(group.indexes.map(String));
+        const question = plain(group.question).slice(0, 40);
+        // Whether a block shows the question's words outside the part already climbed.
+        const asksIt = (block: Element, inner: Element): boolean => {
+          if (question.length < 3) return false;
+          const all = block.textContent ?? "";
+          const part = inner.textContent ?? "";
+          const at = part === "" ? -1 : all.indexOf(part);
+          return plain(at < 0 ? all : all.slice(0, at) + " " + all.slice(at + part.length)).includes(question);
+        };
+        const fields = Array.from(document.querySelectorAll(`[${field}]`)).filter((one) => own.has(one.getAttribute(field) ?? ""));
+        if (fields.length === 0) missed++;
+        for (const el of fields) {
+          let part: Element = el;
+          let asker: Element | null = null;
+          for (let depth = 0; depth < 8; depth++) {
+            const parent = part.parentElement;
+            if (!parent || parent === document.body || parent === document.documentElement || parent.tagName === "FORM") break;
+            if (Array.from(parent.querySelectorAll(`[${field}]`)).some((other) => !own.has(other.getAttribute(field) ?? ""))) break;
+            if (asksIt(parent, part)) {
+              asker = parent;
+              break;
+            }
+            part = parent;
+          }
+          hide(part);
+          // The block that asks the question holds only this question's field: what else it shows beside the field
+          // (a styled list's chosen value drawn next to its hidden box, "Yes" in a span) is hidden too, all but the
+          // part that holds the question's words.
+          if (asker) {
+            for (const beside of Array.from(asker.children)) {
+              if (beside === part || beside.contains(part) || plain(beside.textContent).includes(question)) continue;
+              hide(beside);
+            }
+          }
+        }
+      }
+      // Any box showing a private value, read or not (typed by hand, or in a frame the reader did not read), and any
+      // words on the page that show one (a styled list's chosen value, a summary), but not a question's label.
+      if (sources.length > 0) {
+        const re = new RegExp(`(?<![\\p{L}\\p{N}])(?:${sources.join("|")})(?![\\p{L}\\p{N}])`, "iu");
+        for (const box of Array.from(document.querySelectorAll("input, textarea, select"))) {
+          const shown = box instanceof HTMLSelectElement ? (box.selectedOptions[0]?.textContent ?? "") : ((box as HTMLInputElement).value ?? "");
+          if (re.test(shown)) hide(box);
+        }
+        const walker = document.createTreeWalker(document.body ?? document.documentElement, NodeFilter.SHOW_TEXT);
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          const host = node.parentElement;
+          if (!host || host.closest(`label, legend, option, script, style, noscript, template, [${masked}]`)) continue;
+          // Words loose in a large block (the page, a block holding fields) are not hidden with all of that block.
+          if (host === document.body || host === document.documentElement || host.querySelector("input, select, textarea")) continue;
+          if (re.test(node.textContent ?? "")) hide(host);
+        }
+      }
+      if (count > 0 && !document.getElementById(styleId)) {
+        const style = document.createElement("style");
+        style.id = styleId;
+        style.textContent = `[${masked}], [${masked}] * { visibility: hidden !important; }`;
+        (document.head ?? document.documentElement).appendChild(style);
+      }
+      return { hidden: count, missed };
+    },
+    { groups: groups.map((g) => ({ indexes: [...g.indexes], question: g.question })), sources: [...sources], field: "data-tukole-field", masked: MASKED, styleId: MASK_STYLE },
+  );
+}
+
+/** Shows again everything maskFrame hid, in every frame of the page. */
+async function unmaskPage(page: Page): Promise<void> {
+  await Promise.all(
+    page.frames().map((frame) =>
+      frame
+        .evaluate(
+          ({ masked, styleId }) => {
+            document.querySelectorAll(`[${masked}]`).forEach((el) => el.removeAttribute(masked));
+            document.getElementById(styleId)?.remove();
+          },
+          { masked: MASKED, styleId: MASK_STYLE },
+        )
+        .catch(() => undefined),
+    ),
+  );
+}
+
+export interface BrowserOptions {
+  /** Pages on 127.0.0.1 may be opened. Only the tests turn this on. */
+  allowLocal: boolean;
+  /** Chromium may be downloaded when it is missing. */
+  download: boolean;
+  /** Where TUKOLE_CHROMIUM is read from. */
+  env: NodeJS.ProcessEnv;
+}
+
+/** One application form open in Tukole's browser. */
+export interface OpenForm {
+  jobId: number;
+  page: Page;
+  root: FormRoot;
+  /** Goes up with every fill and every change, so a form is known to be the one the user saw. */
+  state: number;
+  /** The state the submit button was last pressed at; it is pressed once per state. */
+  pressedAt: number | null;
+  /** Whether an application form was found. A page with none is never submitted. */
+  found: boolean;
+  checks: PersonCheck[];
+  /** What the filler did on it, so a picture knows which questions it answered from a private answer. */
+  report: FilledField[];
+}
+
+/** What happened when an answer on an open form was changed on the user's word. */
+export interface FormChange {
+  question: string;
+  done: boolean;
+  note: string;
+  /** What the box offers, when the answer given was not one of its choices. */
+  choices?: string[];
+}
+
+/** What happened when the user said to submit an open form. */
+export interface SubmitResult {
+  submitted: boolean;
+  /** What the page said was wrong, when it did not go in. */
+  problems: string[];
+  note: string;
+  /** The form has emailed the user a code and waits for them to type it in. */
+  needsCode?: boolean;
+}
+
+export interface FillOutcome {
+  found: boolean;
+  url: string;
+  report: FilledField[];
+  checks: PersonCheck[];
+  /** The ways in that were followed to reach the form ("Apply for this job"). */
+  followed: string[];
+  note: string;
+  state: number;
+}
+
+export class FormBrowser {
+  private readonly options: BrowserOptions;
+  private browser: Browser | null = null;
+  private context: BrowserContext | null = null;
+  private visible = false;
+  private stateCounter = 0;
+  readonly forms = new Map<number, OpenForm>();
+
+  constructor(options: BrowserOptions) {
+    this.options = options;
+  }
+
+  /** Makes sure Chromium is there, downloading it the first time when that is allowed. With mayDownload false it only looks. */
+  async ensureChromium(progress: (line: string) => void, mayDownload = true): Promise<void> {
+    if (chromiumInstalled(this.options.env)) return;
+    // A Chromium the user named is theirs to install; Tukole downloads only Playwright's own.
+    if (!this.options.download || !mayDownload || this.options.env["TUKOLE_CHROMIUM"]?.trim()) throw browserMissing(this.options.env);
+    progress(`downloading Tukole's own Chromium (${CHROMIUM_SIZE} on disk, one time)`);
+    await installChromium(progress);
+  }
+
+  private async open(visible: boolean): Promise<BrowserContext> {
+    if (this.context && this.visible === visible) return this.context;
+    // A window was asked for and a hidden browser is running, or the other way round: start again.
+    await this.close();
+    this.browser = await launchChromium(visible, this.options.env);
+    this.visible = visible;
+    this.context = await this.browser.newContext({ viewport: { width: 1280, height: 900 } });
+    // Sites Tukole never visits are blocked even when a form loads them (an "Apply with LinkedIn" button), and so is
+    // Workday, whose firewall turns this machine away: a redirect or a frame never reaches it. A page from the web
+    // never reaches this machine's own network either (a router's admin page, a local service).
+    const allowLocal = this.options.allowLocal;
+    await this.context.route(
+      (url) =>
+        FORBIDDEN_HOST.test(url.hostname) || WORKDAY_HOST.test(url.hostname) || (!allowLocal && /^(https?|wss?):$/.test(url.protocol) && isLocalHost(url.hostname)),
+      (route) => route.abort("blockedbyclient"),
+    );
+    this.browser.on("disconnected", () => {
+      this.browser = null;
+      this.context = null;
+      this.forms.clear();
+    });
+    return this.context;
+  }
+
+  async close(): Promise<void> {
+    const browser = this.browser;
+    this.browser = null;
+    this.context = null;
+    this.forms.clear();
+    await browser?.close().catch(() => undefined);
+  }
+
+  form(jobId: number): OpenForm | null {
+    const open = this.forms.get(jobId);
+    return open && !open.page.isClosed() ? open : null;
+  }
+
+  /**
+   * Opens a job's application form and types in the user's saved answers, then stops. It looks in every frame of
+   * the page for the form, and follows an "Apply" link or button when the form is not on the page.
+   */
+  async fill(
+    job: { id: number; applyUrl: string },
+    answers: ReadonlyMap<string, { label: string; value: string }>,
+    remembered: ReadonlyMap<string, string>,
+    resumePath: string | null,
+    visible: boolean,
+    signal: AbortSignal,
+  ): Promise<FillOutcome> {
+    checkAddress(job.applyUrl, this.options.allowLocal);
+    const before = this.forms.get(job.id);
+    this.forms.delete(job.id);
+    await before?.page.close().catch(() => undefined);
+    const context = await this.open(visible);
+    const page = await context.newPage();
+    try {
+      return await this.fillOn(page, job, answers, remembered, resumePath, signal);
+    } catch (err) {
+      // A form that could not be filled is not left open, so it can never be submitted.
+      this.forms.delete(job.id);
+      await page.close().catch(() => undefined);
+      throw err;
+    }
+  }
+
+  private async fillOn(
+    page: Page,
+    job: { id: number; applyUrl: string },
+    answers: ReadonlyMap<string, { label: string; value: string }>,
+    remembered: ReadonlyMap<string, string>,
+    resumePath: string | null,
+    signal: AbortSignal,
+  ): Promise<FillOutcome> {
+    page.setDefaultTimeout(NAVIGATION_TIMEOUT_MS);
+    await page.goto(job.applyUrl, { waitUntil: "domcontentloaded" });
+    checkAddress(page.url(), this.options.allowLocal);
+    const sleep = (ms: number): Promise<void> => page.waitForTimeout(ms);
+
+    const applicationOn = async (): Promise<{ root: FormRoot; fields: FormField[] } | null> => {
+      let fallback = false;
+      for (let waited = 0; waited <= FORM_WAIT_MS; waited += POLL_MS * 2) {
+        for (const root of page.frames()) {
+          const fields = await readFields(root).catch(() => []);
+          if (fields.length > 0 && looksLikeApplication(fields)) {
+            // Let a form that is still drawing finish before it is read for filling.
+            await sleep(POLL_MS * 2);
+            return { root, fields: await readFields(root).catch(() => fields) };
+          }
+          if (fields.length > 0) fallback = true;
+        }
+        if (waited >= 3000 && !fallback) break;
+        if (waited >= 5000) break;
+        await sleep(POLL_MS * 2);
+      }
+      return null;
+    };
+    let found = await applicationOn();
+    const followed: string[] = [];
+    // The ways in pressed so far, by page and words: one that led nowhere is not pressed again (it could send something each time).
+    const pressed = new Set<string>();
+    let sendButton: string | null = null;
+    for (let hop = 0; !found && hop < 3; hop++) {
+      // A cookie banner drawn over the page swallows the click on the way in: it is refused (never accepted) first.
+      if (hop === 0) await refuseCookies(page).catch(() => "");
+      let chosen: { way: WayIn; kind: WayKind; root: FormRoot } | null = null;
+      for (const root of page.frames()) {
+        // A button that sends a form is never pressed on the way in: sending is only ever done by submit, on the
+        // user's word. ("Apply" is a common name for a form's own send button.)
+        const got = await wayInOn(root, pressed);
+        if (!got) continue;
+        if ("refused" in got) {
+          sendButton ??= got.refused;
+          continue;
+        }
+        chosen = { ...got, root };
+        break;
+      }
+      if (!chosen) break;
+      followed.push(chosen.way.words);
+      pressed.add(pressedKey(chosen.root, chosen.way.words));
+      if (chosen.way.href) {
+        checkAddress(chosen.way.href, this.options.allowLocal);
+        await page.goto(chosen.way.href, { waitUntil: "domcontentloaded" }).catch(() => undefined);
+      } else await pressWayIn(chosen.root, chosen.way, chosen.kind);
+      await sleep(1500);
+      checkAddress(page.url(), this.options.allowLocal);
+      found = await applicationOn();
+    }
+    this.stateCounter++;
+    if (!found) {
+      const note =
+        sendButton !== null && followed.length === 0
+          ? `no application form was found on the page, and its "${sendButton}" button sends a form, so it was not pressed`
+          : (followed.length > 0 ? `followed ${followed.map((w) => `"${w}"`).join(", then ")} and still found no application form` : "no application form and no Apply button were found on the page") +
+            (sendButton ? `; the page's "${sendButton}" button sends a form, so it was not pressed` : "");
+      const checks = await personChecks(page).catch(() => []);
+      this.forms.set(job.id, { jobId: job.id, page, root: page.mainFrame(), state: this.stateCounter, pressedAt: null, checks, found: false, report: [] });
+      return { found: false, url: page.url(), report: [], checks, followed, note, state: this.stateCounter };
+    }
+    const { root, fields } = found;
+    const report = await fillForm(root, fields, answers, remembered, signal, resumePath);
+    // An answer can make the form show a further question. Look again, and fill only what was not there before.
+    for (let pass = 0; pass < 2; pass++) {
+      await sleep(600);
+      const seen = new Set(report.map((f) => f.label));
+      const again = await readFields(root).catch(() => []);
+      const done = new Set(tickLists(again).filter((list) => seen.has(list.question)).flatMap((list) => list.boxes.map((b) => b.index)));
+      const extra = again.filter((f) => f.label !== "" && !seen.has(f.label) && !done.has(f.index));
+      if (extra.length === 0) break;
+      report.push(...(await fillForm(root, extra, answers, remembered, signal, null)));
+    }
+    const checks = await personChecks(page).catch(() => []);
+    this.forms.set(job.id, { jobId: job.id, page, root, state: this.stateCounter, pressedAt: null, checks, found: true, report });
+    const filled = report.filter((f) => f.action === "filled").length;
+    return { found: true, url: page.url(), report, checks, followed, note: `filled ${filled} of ${report.length} questions; nothing was submitted`, state: this.stateCounter };
+  }
+
+  /**
+   * A picture of the whole open form, saved on this machine. While it is taken, the answers to private questions and
+   * every box showing one of the user's private values are hidden on the page (and drawn over in grey), then shown
+   * again, so the picture never shows them. When they cannot be hidden, no picture is taken.
+   */
+  async screenshot(jobId: number, file: string, guard: PictureGuard): Promise<string | null> {
+    const open = this.form(jobId);
+    if (!open) return null;
+    const { page, root } = open;
+    const sources = guard.values.filter((v) => v.trim() !== "").map(escapeRegExp);
+    const hidden: { frame: FormRoot; parts: number }[] = [];
+    try {
+      const own = await maskFrame(root, await privateFields(open, guard), sources);
+      // A private question the page drew again since it was read cannot be hidden: no picture.
+      if (own.missed > 0) throw new Error("a private question could not be found to hide");
+      if (own.hidden > 0) hidden.push({ frame: root, parts: own.hidden });
+      // Other frames on the page are looked at for a box showing a private value.
+      for (const frame of page.frames()) {
+        if (frame === root || sources.length === 0) continue;
+        const other = await maskFrame(frame, [], sources).catch(() => ({ hidden: 0, missed: 0 }));
+        if (other.hidden > 0) hidden.push({ frame, parts: other.hidden });
+      }
+    } catch {
+      await unmaskPage(page);
+      return null;
+    }
+    try {
+      const covered = { mask: hidden.map(({ frame }) => frame.locator(`[${MASKED}]`)), maskColor: MASK_COLOR, timeout: 15_000 };
+      await page
+        .screenshot({ ...covered, path: file, fullPage: true })
+        .catch(() => page.screenshot({ ...covered, path: file }))
+        // The grey boxes are a second layer: the style sheet alone already hides every marked part.
+        .catch(() => page.screenshot({ path: file, fullPage: true, timeout: 15_000 }));
+      // Still all hidden after the picture: a page that drew a hidden part again meanwhile may have shown it, and
+      // then the picture is not kept.
+      const still = await Promise.all(
+        hidden.map(({ frame }) =>
+          frame
+            .evaluate(({ masked, styleId }) => (document.getElementById(styleId) ? document.querySelectorAll(`[${masked}]`).length : 0), { masked: MASKED, styleId: MASK_STYLE })
+            .catch(() => 0),
+        ),
+      );
+      if (hidden.some((h, i) => (still[i] ?? 0) < h.parts)) {
+        await rm(file, { force: true });
+        return null;
+      }
+      return file;
+    } finally {
+      await unmaskPage(page);
+    }
+  }
+
+  /** The required questions still empty, read from the page as it stands now. */
+  async gaps(jobId: number): Promise<string[]> {
+    const open = this.form(jobId);
+    return open ? unanswered(open.root).catch(() => []) : [];
+  }
+
+  /** The person checks on the open form now, looked at only. */
+  async checksNow(jobId: number): Promise<PersonCheck[]> {
+    const open = this.form(jobId);
+    if (!open) return [];
+    open.checks = await personChecks(open.page).catch(() => open.checks);
+    return open.checks;
+  }
+
+  /**
+   * Changes one answer on an open form to what the user said. Work-authorization and personal questions are not
+   * changed here: those come only from the user's own saved answers. Nothing is submitted.
+   */
+  async change(jobId: number, question: string, answer: string): Promise<FormChange & { state: number }> {
+    const open = this.form(jobId);
+    if (!open) throw new Error("that job's form is not open; fill it first with fill_application");
+    const changed = await this.changeOn(open.root, question, answer);
+    if (changed.done) open.state = ++this.stateCounter;
+    return { ...changed, state: open.state };
+  }
+
+  private async changeOn(root: FormRoot, question: string, answer: string): Promise<FormChange> {
+    const fields = await readFields(root);
+    const lists = tickLists(fields);
+    const whichList = fieldFor(lists.map((list) => list.question), question);
+    if (whichList >= 0) {
+      const list = lists[whichList]!;
+      // "Which countries are you authorized to work in?" or "I identify as (tick all)": never ticked from the chat.
+      if (privateAsk(list.question, list.boxes.map((b) => b.option))) return { question: list.question, done: false, note: OWN_ONLY };
+      const none = /^(none|nothing|no)$/i.test(answer.trim());
+      const tick = none ? [] : tickedBy(list, answer);
+      if (tick.length === 0 && !none) return { question: list.question, done: false, note: `none of the choices matches. The choices are: ${list.boxes.map((b) => b.option).join(" | ")}`, choices: list.boxes.map((b) => b.option) };
+      for (const box of list.boxes) {
+        const el = root.locator(`[data-tukole-field="${box.index}"]`).first();
+        if (tick.includes(box.index)) await el.check({ timeout: 3000, force: true });
+        else await el.uncheck({ timeout: 3000, force: true }).catch(() => undefined);
+      }
+      return { question: list.question, done: true, note: `ticked: ${list.boxes.filter((b) => tick.includes(b.index)).map((b) => b.option).join(", ") || "none"}` };
+    }
+    const at = fieldFor(fields.map((f) => f.label), question);
+    if (at < 0) return { question, done: false, note: `no single question on the form matches that; the questions are: ${fields.map((f) => f.label).filter(Boolean).join(" | ").slice(0, 1500)}` };
+    const field = fields[at]!;
+    const plan = planField({ ...field, kind: field.kind === "prefilled" ? "text" : field.kind });
+    // Pay is the one personal question typed here: it is never stored and never guessed, so it reaches a form only
+    // when the user names the figure for this form. A question that mixes pay with anything private is not pay.
+    const pay = PAY.test(field.label) && TYPED_KINDS.has(field.kind) && !privateAsk(field.label);
+    // One box of a tick-box question is judged with its question and its sister boxes: "Which describe you: Asian".
+    const list = field.kind === "checkbox" ? lists.find((l) => l.boxes.some((b) => b.index === field.index)) : undefined;
+    const ownBox = field.kind === "checkbox" ? field.label.slice(field.label.lastIndexOf(": ") + 1) : "";
+    const own =
+      (plan.action === "fill" && plan.sensitive === true) ||
+      (plan.action === "leave" && /work-authorization|personal question/.test(plan.reason)) ||
+      privateAsk(field.label, field.options) ||
+      (list !== undefined && privateAsk(list.question, list.boxes.map((b) => b.option))) ||
+      (ownBox !== "" && PRIVATE_CHOICES.test(ownBox));
+    if (own && !pay) return { question: field.label, done: false, note: OWN_ONLY };
+    if (field.kind === "file" || resumeField(fields)?.index === field.index) return { question: field.label, done: false, note: "files are attached when the form is filled: approve a resume for this job, then fill the form again" };
+    try {
+      if (TYPED_KINDS.has(field.kind)) {
+        await fillText(root, field.index, answer);
+        return { question: field.label, done: true, note: "typed in" };
+      }
+      if (field.kind === "select" || field.kind === "radio" || field.kind === "yesno") {
+        const option = chooseOption(field.options, answer);
+        if (!option) return { question: field.label, done: false, note: `the choices are: ${field.options.join(" | ")}`, choices: field.options };
+        await pickOption(root, field, option);
+        return { question: field.label, done: true, note: `picked ${option}` };
+      }
+      if (field.kind === "combobox") {
+        if (await pickFromSearch(root, field.index, answer)) return { question: field.label, done: true, note: "picked" };
+        const choices = await choicesOf(root, field.index);
+        return { question: field.label, done: false, note: choices.length > 0 ? `that is not one of the choices. The choices are: ${choices.join(" | ")}` : "no choice in that box matches, and its list could not be read", choices };
+      }
+      if (field.kind === "checkbox") {
+        const box = root.locator(`[data-tukole-field="${field.index}"]`).first();
+        if (/^(no|off|untick|uncheck|false)$/i.test(answer.trim())) await box.uncheck({ timeout: 3000 });
+        else await box.check({ timeout: 3000 });
+        return { question: field.label, done: true, note: "set" };
+      }
+    } catch (err) {
+      return { question: field.label, done: false, note: `the form would not take it: ${err instanceof Error ? (err.message.split("\n")[0] ?? "") : String(err)}` };
+    }
+    return { question: field.label, done: false, note: "this kind of field has to be set in the browser window" };
+  }
+
+  /**
+   * Presses the form's own submit button, once, because the user said to. Refused while a required question is
+   * empty or a person check is waiting for the user: Tukole never ticks, solves or skips one. Then it waits for the
+   * job system to say the application went in. If the page asks for more, that is reported and the button is not
+   * pressed again.
+   */
+  async submit(jobId: number): Promise<SubmitResult & { pressed: boolean; waitingChecks: string[] }> {
+    const open = this.form(jobId);
+    if (!open) throw new Error("that job's form is not open; fill it and show it to the user first");
+    const { page, root } = open;
+    const formUrl = page.url();
+    if (!open.found) {
+      return { submitted: false, pressed: false, waitingChecks: [], problems: [], note: "no application form was found on that page, so nothing was pressed; the user applies on the site" };
+    }
+    if (open.pressedAt === open.state) {
+      return { submitted: false, pressed: false, waitingChecks: [], problems: [], note: "the submit button was already pressed on this form as it stands; Tukole presses it once. Look at the form (a fresh picture with fill_application) before trying again" };
+    }
+    const gaps = await unanswered(root).catch(() => [] as string[]);
+    const waiting = mustClear(await this.checksNow(jobId));
+    if (gaps.length > 0) {
+      return {
+        submitted: false,
+        pressed: false,
+        waitingChecks: waiting.map(describeCheck),
+        problems: gaps.map((label) => `no answer yet: ${label}`),
+        note:
+          "not sent: required questions are still empty; ask the user for these answers and put them in with change_form_answer, then they can say submit again" +
+          (waiting.length > 0 ? ". The form also has a check that a person is there, which only the user clears" : ""),
+      };
+    }
+    if (waiting.length > 0) {
+      return {
+        submitted: false,
+        pressed: false,
+        waitingChecks: waiting.map(describeCheck),
+        problems: [],
+        note: "not sent: the form has a check that a person is there, which only the user clears. Fill it again with visible: true to open it in a window, the user clears the check there, then they say submit",
+      };
+    }
+    let button = root.getByRole("button", { name: /submit/i }).filter({ visible: true });
+    if ((await button.count()) !== 1) button = root.locator('button[type="submit"], input[type="submit"]').filter({ visible: true });
+    if ((await button.count()) !== 1) {
+      return { submitted: false, pressed: false, waitingChecks: [], problems: [], note: "the form's submit button could not be told apart from its other buttons, so it was not pressed; the user submits this one on the site" };
+    }
+    // What the page already said before the press ("Thank you for your interest in Acme") is not a confirmation, and
+    // neither is a frame that was already at an address like ".../success-stories" before it.
+    const saidBefore = new Map<unknown, Set<string>>();
+    const wasAt = new Map<unknown, string>();
+    for (const frame of page.frames()) {
+      saidBefore.set(frame, new Set(lines(await frame.evaluate(() => document.body?.innerText ?? "").catch(() => ""))));
+      wasAt.set(frame, frame === page.mainFrame() ? formUrl : frame.url());
+    }
+    // One-letter boxes the form had before the press (a PIN, a date written in boxes) are not a code page.
+    const OWN_BOX = "data-tukole-own-box";
+    await root.evaluate((mark) => document.querySelectorAll("input[maxlength='1']").forEach((el) => el.setAttribute(mark, "")), OWN_BOX).catch(() => undefined);
+    const codeBox = `input[maxlength='1']:not([${OWN_BOX}]):visible`;
+    open.pressedAt = open.state;
+    await button.first().click({ timeout: 8000 });
+    const deadline = Date.now() + SUBMIT_WAIT_MS;
+    while (Date.now() < deadline) {
+      await page.waitForTimeout(1000);
+      for (const frame of page.frames()) {
+        const before = saidBefore.get(frame) ?? new Set<string>();
+        const text = lines(await frame.evaluate(() => document.body?.innerText ?? "").catch(() => ""))
+          .filter((line) => !before.has(line))
+          .join("\n")
+          .slice(0, 4000);
+        const at = frame === page.mainFrame() ? page.url() : frame.url();
+        if (looksSubmitted(wasAt.get(frame) ?? "", at, text)) {
+          return { submitted: true, pressed: true, waitingChecks: [], problems: [], note: "the job system showed its confirmation" };
+        }
+      }
+      const codeBoxes = await root.locator(codeBox).count().catch(() => 0);
+      const empty = codeBoxes >= 4 ? await root.locator(codeBox).evaluateAll((els) => els.some((el) => (el as HTMLInputElement).value === "")).catch(() => false) : false;
+      if (empty) {
+        const note = this.visible
+          ? "not finished yet: the site emailed the user a verification code and is waiting for it. Tukole does not read their mail; they type the code into the form in Tukole's window"
+          : "not finished: the site emailed the user a verification code and is waiting for it. Tukole does not read their mail, and nobody can type into its hidden browser, so this application cannot be finished here; the user finishes it on the site themselves";
+        return { submitted: false, pressed: true, waitingChecks: [], needsCode: true, problems: [], note };
+      }
+    }
+    const problems = await root
+      .evaluate(() => {
+        const texts = new Set<string>();
+        for (const el of document.querySelectorAll('[role="alert"], [aria-invalid="true"], [class*="error" i]')) {
+          // Only what shows: a hidden error template ("Please fill in this field") says nothing about this press.
+          const check = (el as Element & { checkVisibility?: (options?: Record<string, boolean>) => boolean }).checkVisibility;
+          if (typeof check === "function" ? !check.call(el, { visibilityProperty: true, checkVisibilityCSS: true }) : el.getClientRects().length === 0) continue;
+          const invalid = el.getAttribute("aria-invalid") === "true";
+          const label = invalid ? (el.getAttribute("aria-label") ?? document.querySelector(`label[for="${el.id}"]`)?.textContent ?? "") : "";
+          const text = (invalid ? `not answered: ${label}` : ((el as HTMLElement).innerText ?? "")).replace(/\s+/g, " ").trim();
+          if (text.length > 3 && text.length < 240) texts.add(text);
+        }
+        return [...texts].slice(0, 20);
+      })
+      .catch(() => [] as string[]);
+    const later = mustClear(await personChecks(page).catch(() => []));
+    return {
+      submitted: false,
+      pressed: true,
+      waitingChecks: later.map(describeCheck),
+      problems,
+      note:
+        problems.length > 0
+          ? "the form did not go in; it is asking for the things listed"
+          : later.length > 0
+            ? "the site is asking to confirm a person is there; the user finishes it in a visible window"
+            : "the page did not confirm the application; it may or may not have gone in, so it is recorded as not confirmed",
+    };
+  }
+}

@@ -1,0 +1,83 @@
+name: Bug report
+description: Something in Tukole does not work as the README says.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting this.
+
+        **This issue is public.** Remove your name, email, phone number, address, resume text and form answers from everything you paste below. If the problem could expose someone's data or send something they did not approve, do not open an issue: [report it privately](https://github.com/mathewisrich/TukoleMCP/security/advisories/new).
+  - type: dropdown
+    id: client
+    attributes:
+      label: MCP client
+      options:
+        - Claude Desktop
+        - Claude Code
+        - ChatGPT desktop app
+        - Codex CLI
+        - Cursor
+        - VS Code (GitHub Copilot)
+        - Gemini CLI
+        - MCP Inspector
+        - Other (say which below)
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Tukole version
+      description: The number in your config, such as tukole-mcp@0.1.0. Not "latest".
+      placeholder: tukole-mcp@0.1.0
+    validations:
+      required: true
+  - type: input
+    id: node
+    attributes:
+      label: Node.js version
+      description: The output of `node -v`.
+      placeholder: v24.24.0
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - macOS
+        - Windows
+        - Linux
+    validations:
+      required: true
+  - type: input
+    id: board
+    attributes:
+      label: Job board or company site, if it matters
+      description: For example Greenhouse, Lever, or the company's careers page address.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you asked, which tool ran, and what it did.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Ask "Find remote backend jobs posted this week"
+        2. ...
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or tool output
+      description: Claude Desktop keeps Tukole's log in ~/Library/Logs/Claude/mcp-server-tukole.log (macOS) or %APPDATA%\Claude\logs (Windows). Remove anything personal first.
+      render: shell

@@ -1,0 +1,66 @@
+{
+  "note": "How Tukole helps write resume lines and first messages. rules and phrases are given to the chat model; phrases and patterns are also checked by code in what it wrote, because a model told not to do something still does it now and then. editor is the method for resume lines, outreach the method for a short first message. Edit freely: nothing else needs to change.",
+  "rules": [
+    "Write the way the person talks about their own work: short sentences, plain words, first person where it fits.",
+    "Never use a dash (— or –) as punctuation. Use a comma, a period or parentheses.",
+    "No exclamation marks.",
+    "Say what was done and what came of it. Leave out how the person feels about it.",
+    "Use a number only when the person's own facts give it, written the way they wrote it.",
+    "One idea per sentence. Cut words that add nothing: various, successfully, responsible for, in order to.",
+    "No contrast built to sound deep (not just X but Y, it is not X, it is Y) and no line that comments on the line before it."
+  ],
+  "phrases": [
+    "i am excited",
+    "i'm excited",
+    "excited to apply",
+    "thrilled",
+    "passionate about",
+    "leverage",
+    "leveraged",
+    "leveraging",
+    "utilize",
+    "utilized",
+    "testament to",
+    "delve",
+    "seamless",
+    "seamlessly",
+    "cutting-edge",
+    "game-changer",
+    "game changer",
+    "unlock",
+    "robust",
+    "synergy",
+    "in today's fast-paced",
+    "hope this finds you well",
+    "hope you are well",
+    "i wanted to reach out",
+    "reaching out",
+    "would love to",
+    "a proven track record",
+    "results-driven",
+    "dynamic team"
+  ],
+  "patterns": [
+    { "name": "a dash used as punctuation", "pattern": "\\s[—–]\\s|\\w—\\w" },
+    { "name": "an exclamation mark", "pattern": "!" },
+    { "name": "a \"not just X, but Y\" contrast", "pattern": "\\bnot (?:just|only|merely)\\b[^.!?]{0,80}\\b(?:but|it'?s|it is|it was)\\b" },
+    { "name": "an \"it's not X, it's Y\" line", "pattern": "\\b(?:it|this|that) (?:isn'?t|is not|wasn'?t|was not)\\b[^.!?;]{1,60}[.!?;,]\\s*(?:it|this|that)(?:'s| is| was)\\b" },
+    { "name": "a trailing \"-ing\" phrase that comments on the sentence", "pattern": ",\\s(?:highlighting|underscoring|showcasing|reflecting|demonstrating|emphasizing|illustrating|cementing)\\b" },
+    { "name": "a colon reveal", "pattern": "\\b(?:the (?:best|real|key|hard|short|simple) (?:part|answer|truth|thing|reason)|here'?s the (?:thing|catch|kicker|deal)|the result|the takeaway)\\s*:" }
+  ],
+  "editor": [
+    "Read what the job asks for first. Put the bullets that answer it at the top of each role, and leave out the ones that do not help.",
+    "Each line says what was built or done and what it does, in plain words, then what came of it.",
+    "Name a tool by the job it did (\"a Postgres queue that retried failed payouts\"), not as a list of buzzwords.",
+    "Keep every number exactly as the person wrote it. Never round one up, never add one.",
+    "Use the job's own word for a skill only when the person's facts already show that skill.",
+    "Start each line with a verb the person would say out loud: built, wrote, ran, cut, moved, led, fixed.",
+    "Keep each line to about two printed lines. A shorter line that says the same thing is better."
+  ],
+  "outreach": [
+    "An email gets a subject line of at most 7 plain words, written as \"Subject: ...\" on the first line.",
+    "Three short parts: who the person is in one line, one thing they built that fits this team or role, and one plain ask.",
+    "Write about the reader's own work or team when the facts allow it, not about the company in general.",
+    "End with the person's first name. No signature block, no list of links."
+  ]
+}

@@ -1,0 +1,65 @@
+{
+ "jobs": [
+  {
+   "id": "8fb1615c-34bf-47c4-a1d1-b7b2f836bbd3",
+   "title": "Technical Program Manager, Compute Infrastructure",
+   "location": "San Francisco",
+   "isRemote": true,
+   "workplaceType": "Hybrid",
+   "isListed": true,
+   "department": "Technical Program Management",
+   "team": "Technical Program Management",
+   "publishedAt": "2026-11-05T02:20:02.702+00:00",
+   "jobUrl": "https://jobs.ashbyhq.com/openai/8fb1615c-34bf-47c4-a1d1-b7b2f836bbd3",
+   "descriptionPlain": "ABOUT THE TEAM\n\nThe Compute Infrastructure team runs the GPU fleet and large-scale compute clusters that serve the models backing ChatGPT and the API, while also supporting training workloads for our next generation of models. We provide a unified platform for OpenAI teams to run production Applied AI and Research training workloads.\n\nOur work spans cloud providers, bare metal infrastructure, data",
+   "compensation": {
+    "summaryComponents": [
+     {
+      "compensationType": "Salary",
+      "interval": "1 YEAR",
+      "currencyCode": "USD",
+      "minValue": 207000,
+      "maxValue": 285000
+     },
+     {
+      "compensationType": "EquityCashValue",
+      "interval": "1 YEAR",
+      "currencyCode": "USD",
+      "minValue": null,
+      "maxValue": null
+     }
+    ]
+   }
+  },
+  {
+   "id": "c414f15f-60c4-40b5-a896-d2ad6c7f4415",
+   "title": "Senior Technical Program Manager - Security",
+   "location": "US - Remote",
+   "isRemote": true,
+   "workplaceType": "Remote",
+   "isListed": true,
+   "department": "Security",
+   "team": "Security",
+   "publishedAt": "2026-06-25T17:30:54.205+00:00",
+   "jobUrl": "https://jobs.ashbyhq.com/openai/c414f15f-60c4-40b5-a896-d2ad6c7f4415",
+   "descriptionPlain": "About the Team\n\nOpenAI builds powerful AI systems like ChatGPT, the OpenAI API, and enterprise products that serve millions of users across the globe. As we scale, securing our infrastructure, protecting sensitive data, and meeting global compliance standards are essential to our success and societal impact.\n\n\n\nSecurity at OpenAI is a cross-cutting function that spans infrastructure, applied engin",
+   "compensation": {
+    "summaryComponents": [
+     {
+      "compensationType": "EquityCashValue",
+      "minValue": null,
+      "maxValue": null,
+      "interval": "1 YEAR"
+     },
+     {
+      "minValue": 165400,
+      "maxValue": 285000,
+      "currencyCode": "USD",
+      "interval": "1 YEAR",
+      "compensationType": "Salary"
+     }
+    ]
+   }
+  }
+ ]
+}

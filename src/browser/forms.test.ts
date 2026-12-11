@@ -1,0 +1,149 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { after, test } from "node:test";
+import { fillForm } from "./fill.ts";
+import { readFields } from "./forms.ts";
+import { NO_BROWSER } from "../testing/browser.ts";
+import { launchChromium } from "./launch.ts";
+import { fieldFor } from "./match.ts";
+
+
+const FORM = `<!doctype html><form id="f" action="https://example.invalid/submit" method="post">
+  <label for="a">First Name *</label><input id="a" required>
+  <label>Last Name <input name="last"></label>
+  <label for="c">Email</label><input id="c" type="email">
+  <label for="d">Phone</label><input id="d" type="tel">
+  <input aria-label="LinkedIn Profile" type="url">
+  <label for="g">Resume/CV</label><input id="g" type="file" style="display:none">
+  <label for="h">Why do you want to work here?</label><textarea id="h"></textarea>
+  <fieldset><legend>Are you legally authorized to work in the United States?</legend>
+    <label><input type="radio" name="auth" value="1"> Yes</label>
+    <label><input type="radio" name="auth" value="0"> No</label></fieldset>
+  <label for="s">Will you require visa sponsorship?</label>
+  <select id="s"><option value="">Select</option><option>Yes</option><option>No</option></select>
+  <label for="l">Location (City)</label><input id="l" role="combobox">
+  <label for="k">Gender</label><select id="k"><option>Decline</option><option>Male</option></select>
+  <label for="co">Current company</label><input id="co">
+  <label for="rl">Are you open to relocation?</label><select id="rl"><option value="">Select</option><option>Yes</option><option>No</option></select>
+  <label for="iv">Have you interviewed here before?</label><input id="iv" role="combobox">
+  <ul id="opts" style="display:none"><li role="option">Yes</li><li role="option">No</li></ul>
+  <label><input type="checkbox" name="agree"> I agree to the privacy policy</label>
+  <input type="hidden" name="token" value="x">
+  <button type="submit">Submit application</button>
+</form>
+<script>
+  const iv = document.getElementById("iv"), opts = document.getElementById("opts");
+  iv.addEventListener("focus", () => { opts.style.display = "block"; });
+  opts.addEventListener("click", (e) => { iv.dataset.chosen = e.target.textContent; opts.style.display = "none"; });
+  window.submitted = 0; document.getElementById("f").addEventListener("submit", (e) => { e.preventDefault(); window.submitted++; });</script>`;
+
+test("a form is read, the saved details are typed in, and nothing else is touched", { skip: NO_BROWSER }, async () => {
+  const browser = await launchChromium();
+  try {
+    const page = await browser.newPage();
+    // No request may leave the page during the test.
+    let requests = 0;
+    await page.route("**/*", (route) => {
+      requests++;
+      return route.abort();
+    });
+    await page.setContent(FORM);
+
+    const fields = await readFields(page);
+    assert.deepEqual(
+      fields.map((f) => [f.label, f.kind]),
+      [
+        ["First Name", "text"],
+        ["Last Name", "text"],
+        ["Email", "email"],
+        ["Phone", "tel"],
+        ["LinkedIn Profile", "url"],
+        ["Resume/CV", "file"],
+        ["Why do you want to work here?", "textarea"],
+        ["Are you legally authorized to work in the United States?", "radio"],
+        ["Will you require visa sponsorship?", "select"],
+        ["Location (City)", "combobox"],
+        ["Gender", "select"],
+        ["Current company", "text"],
+        ["Are you open to relocation?", "select"],
+        ["Have you interviewed here before?", "combobox"],
+        ["I agree to the privacy policy", "checkbox"],
+      ],
+    );
+    assert.equal(fields[0]!.required, true);
+    assert.deepEqual(fields[7]!.options, ["Yes", "No"]);
+
+    const answers = new Map([
+      ["first_name", { label: "First name", value: "Test" }],
+      ["last_name", { label: "Last name", value: "Candidate" }],
+      ["email", { label: "Email", value: "test@example.com" }],
+      ["phone", { label: "Phone", value: "" }],
+      ["linkedin", { label: "LinkedIn", value: "https://linkedin.com/in/test-candidate" }],
+      ["location", { label: "Location", value: "Austin, TX" }],
+      ["authorized_to_work", { label: "Authorized", value: "Yes" }],
+      ["requires_sponsorship", { label: "Sponsorship", value: "Yes" }],
+      ["gender", { label: "Gender", value: "Male" }],
+    ]);
+    // Answers given once before, including two that must never be used: eligibility and a personal question.
+    const remembered = new Map([
+      ["current company", "Acme"],
+      ["are you open to relocation", "yes"],
+      ["have you interviewed here before", "No"],
+      ["will you require visa sponsorship", "No"],
+      ["gender", "Male"],
+    ]);
+    const folder = mkdtempSync(path.join(os.tmpdir(), "tukole-test-"));
+    after(() => rmSync(folder, { recursive: true, force: true }));
+    const pdf = path.join(folder, "Resume_Acme.pdf");
+    writeFileSync(pdf, "%PDF-1.4 test");
+    const report = await fillForm(page, fields, answers, remembered, undefined, pdf);
+    assert.equal(report[5]!.note, "attached Resume_Acme.pdf");
+    assert.deepEqual(report.filter((f) => f.action === "filled").map((f) => f.answerKey ?? f.label), [
+      "first_name", "last_name", "email", "linkedin", "Resume/CV", "authorized_to_work", "requires_sponsorship", "gender", "Current company", "Are you open to relocation?", "Have you interviewed here before?",
+    ]);
+    assert.deepEqual(report.filter((f) => f.ask).map((f) => f.label), ["Are you open to relocation?", "Have you interviewed here before?"]);
+    assert.match(report[3]!.note, /not saved your phone/);
+
+    const state = await page.evaluate(() => ({
+      first: (document.getElementById("a") as HTMLInputElement).value,
+      last: (document.querySelector("[name=last]") as HTMLInputElement).value,
+      email: (document.getElementById("c") as HTMLInputElement).value,
+      essay: (document.getElementById("h") as HTMLTextAreaElement).value,
+      authChosen: document.querySelectorAll("[name=auth]:checked").length,
+      sponsorship: (document.getElementById("s") as HTMLSelectElement).value,
+      location: (document.getElementById("l") as HTMLInputElement).value,
+      gender: (document.getElementById("k") as HTMLSelectElement).selectedIndex,
+      agreed: (document.querySelector("[name=agree]") as HTMLInputElement).checked,
+      company: (document.getElementById("co") as HTMLInputElement).value,
+      relocate: (document.getElementById("rl") as HTMLSelectElement).value,
+      interviewed: document.getElementById("iv")!.dataset["chosen"],
+      files: (document.getElementById("g") as HTMLInputElement).files?.length,
+      submitted: (window as unknown as { submitted: number }).submitted,
+    }));
+    assert.deepEqual(state, {
+      first: "Test", last: "Candidate", email: "test@example.com", essay: "",
+      authChosen: 1, sponsorship: "Yes", location: "", gender: 1, agreed: false, company: "Acme", relocate: "Yes", interviewed: "No", files: 1, submitted: 0,
+    });
+    assert.equal(requests, 0);
+  } finally {
+    await browser.close();
+  }
+});
+
+test("a question in the user's words finds one field, or none", () => {
+  const labels = ["First Name", "Last Name", "Are you open to relocation for this role?", "What is the address from which you plan on working?", ""];
+  assert.equal(fieldFor(labels, "are you open to relocation for this role"), 2);
+  assert.equal(fieldFor(labels, "address"), 3);
+  assert.equal(fieldFor(labels, "name"), -1);
+  assert.equal(fieldFor(labels, "salary"), -1);
+  assert.equal(fieldFor(labels, ""), -1);
+});
+
+test("a date box gets the day the answer names, or thirty days from now when the answer is in words", async () => {
+  const { dayFor } = await import("./forms.ts");
+  const today = new Date(2026, 10, 18);
+  assert.equal(dayFor("3 to 4 weeks after an offer, so I can give notice", today).toDateString(), new Date(2026, 11, 18).toDateString());
+  assert.equal(dayFor("01/15/2027", today).toDateString(), new Date(2027, 0, 15).toDateString());
+});

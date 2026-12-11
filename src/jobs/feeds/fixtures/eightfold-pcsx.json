@@ -1,0 +1,55 @@
+{
+ "status": 200,
+ "error": {
+  "message": "",
+  "body": ""
+ },
+ "data": {
+  "positions": [
+   {
+    "id": 274922258344,
+    "displayJobId": "R0137462",
+    "name": "Account Manager, SMB",
+    "locations": [
+     "Milan, Milano, Italy"
+    ],
+    "standardizedLocations": [
+     "Milan, Lombardy, IT"
+    ],
+    "postedTs": 1796947200,
+    "solrScore": null,
+    "stars": 0,
+    "department": "Small & Medium Business",
+    "creationTs": 1788307200,
+    "isHot": 0,
+    "workLocationOption": "onsite",
+    "locationFlexibility": null,
+    "atsJobId": "R0137462",
+    "positionUrl": "/careers/job/274922258344"
+   },
+   {
+    "id": 274923892378,
+    "displayJobId": "R0139508",
+    "name": "Sr Legal Counsel",
+    "locations": [
+     "Central Singapore, Singapore"
+    ],
+    "standardizedLocations": [
+     "Singapore, SG"
+    ],
+    "postedTs": 1796947200,
+    "solrScore": null,
+    "stars": 0,
+    "department": "Legal Counsel",
+    "creationTs": 1796947200,
+    "isHot": 0,
+    "workLocationOption": "onsite",
+    "locationFlexibility": null,
+    "atsJobId": "R0139508",
+    "positionUrl": "/careers/job/274923892378"
+   }
+  ],
+  "count": 2
+ },
+ "metadata": null
+}

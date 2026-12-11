@@ -1,0 +1,30 @@
+name: Feature request
+description: Suggest something Tukole could do better.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: The task in your job search, and where Tukole gets in the way or falls short.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help
+      description: How you would like it to work, from your side.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What you do now instead
+  - type: checkboxes
+    id: rules
+    attributes:
+      label: Tukole's rules
+      description: Tukole keeps a few rules that protect the people who use it (see "The rules Tukole keeps" in the README).
+      options:
+        - label: This idea keeps every one of them. It does not send anything without the user's own words, work around a captcha, send private answers to a model, or scrape LinkedIn, Indeed, Glassdoor or ZipRecruiter.
+          required: true

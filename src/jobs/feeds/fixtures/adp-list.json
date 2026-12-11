@@ -1,0 +1,100 @@
+{
+ "meta": {
+  "startSequence": 0,
+  "totalNumber": 2
+ },
+ "jobRequisitions": [
+  {
+   "itemID": "9201170300230_82",
+   "clientRequisitionID": "1364",
+   "customFieldGroup": {
+    "stringFields": [
+     {
+      "nameCode": {
+       "codeValue": "ExternalJobID"
+      },
+      "stringValue": "578669"
+     },
+     {
+      "nameCode": {
+       "codeValue": "JobClass"
+      },
+      "stringValue": "Professional"
+     }
+    ],
+    "indicatorFields": [
+     {
+      "indicatorValue": false,
+      "nameCode": {
+       "codeValue": "InternalPostingFlag"
+      }
+     }
+    ]
+   },
+   "organizationalUnits": [],
+   "postDate": "2026-12-11T20:02:00",
+   "requisitionLocations": [
+    {
+     "address": {
+      "cityName": "Plantation",
+      "countrySubdivisionLevel1": {
+       "codeValue": "FL"
+      },
+      "postalCode": "33325"
+     },
+     "aliasNames": [],
+     "nameCode": {
+      "shortName": " Plantation, FL, US"
+     }
+    }
+   ],
+   "requisitionTitle": "High School Teacher"
+  },
+  {
+   "itemID": "9201170300230_15",
+   "clientRequisitionID": "1363",
+   "customFieldGroup": {
+    "stringFields": [
+     {
+      "nameCode": {
+       "codeValue": "ExternalJobID"
+      },
+      "stringValue": "578665"
+     },
+     {
+      "nameCode": {
+       "codeValue": "JobClass"
+      },
+      "stringValue": "Professional"
+     }
+    ],
+    "indicatorFields": [
+     {
+      "indicatorValue": false,
+      "nameCode": {
+       "codeValue": "InternalPostingFlag"
+      }
+     }
+    ]
+   },
+   "organizationalUnits": [],
+   "postDate": "2026-12-11T18:41:00",
+   "requisitionLocations": [
+    {
+     "address": {
+      "cityName": "Delray Beach",
+      "countrySubdivisionLevel1": {
+       "codeValue": "FL"
+      },
+      "postalCode": "33484"
+     },
+     "aliasNames": [],
+     "nameCode": {
+      "shortName": "Delray Beach, Delray Beach, FL, US"
+     }
+    }
+   ],
+   "requisitionTitle": "High School Teacher"
+  }
+ ]
+}

@@ -1,0 +1,563 @@
+import { withoutAccents } from "../strings.ts";
+
+/**
+ * Decides what an application-form field is asking for, from its label alone.
+ * Fixed rules, no model. A field that matches nothing is left for the user,
+ * and so is anything personal that a person should answer themselves.
+ */
+
+export interface FormField {
+  /** Position on the page, used to find the field again. */
+  index: number;
+  label: string;
+  /** text, email, tel, url, textarea, select, radio, checkbox, file, combobox. */
+  kind: string;
+  required: boolean;
+  /** The choices, for a select or a radio group. */
+  options: string[];
+  /** The field's own id or name in the page, when it has one. */
+  name?: string;
+  /** For a file box: the test or data name the job system gives it ("input-resume", "resume"). */
+  hint?: string;
+  /**
+   * Set when the field sits in one entry of an education or work list (Kula, Workable and Greenhouse
+   * draw one block per school or job): the entry's place in the list, 0 for the first.
+   */
+  entry?: number;
+  /** Which kind of list that entry is in, when the page says: a school, or a job. */
+  section?: "education" | "work";
+}
+
+export type FieldPlan =
+  | { action: "fill"; answerKey: string; sensitive?: true }
+  | { action: "leave"; reason: string; ask?: true; own?: true };
+
+/**
+ * The kinds of field that offer fixed choices. The user's own work-authorization, citizenship and
+ * personal answers are only ever picked from one of these, never typed into a box.
+ */
+export const CHOICE_KINDS: ReadonlySet<string> = new Set(["select", "radio", "yesno", "combobox"]);
+
+const RULES: readonly (readonly [key: string, pattern: RegExp])[] = [
+  // "First & Last Name" (Ashby), "First and last name", "Full legal name": the whole name, not its last part.
+  ["full_name", /\bfirst\b[^?]{0,20}\blast[ -]?name\b|\bfull (legal )?name\b|\blegal (full )?name\b/],
+  ["first_name",/\b(first|given|preferred first)\s*name\b|^preferred name\b/],
+  ["state", /\b(which|what) (u\.?s\.? )?state\b|state or (canadian )?province|^state\b|state of residence/],
+  ["last_name", /\b(last|family)\s*name\b|\bsurname\b/],
+  ["email", /\be-?mail\b/],
+  ["phone", /\b(phone|mobile|cell)\b/],
+  ["linkedin", /linkedin/],
+  ["github", /github/],
+  ["website", /^(?!other\b).*\b(website|portfolio|personal (site|url))\b/],
+  ["employed_before", /\b(ever|previously|formerly|before) (been )?(employed|worked)\b|\bpreviously been employed\b|\b(are|were) you (currently |ever )?(a |an )?(current |former )?[\w .&'-]{0,40}\bemployee\b|\bcurrent employee (with|of|at)\b|\bworked (for|at) [\w .&'-]{2,40} before\b/],
+  ["country", /^country$|country (of residence|where you (currently )?(reside|live))|country (in which|where) you (currently )?(reside|live)|select the country where you/],
+  ["current_company", /current (or (previous|most recent) )?(employer|company)|most recent (employer|company)|^(employer|company)( name)?$/],
+  ["current_title", /current (or (previous|most recent) )?(job )?title|most recent (job )?title|^(job )?title$/],
+  ["school", /^school\b|^university\b|^college\b|^institution\b|school name|name of (school|university|institution)/],
+  ["degree", /^degree\b|highest (level of )?(education|degree)/],
+  ["location", /\b(current location|location|city|where are you (currently |presently |now )?(based|located))\b|where do you plan (on|to) work(ing)? from/],
+  ["full_name", /^(full |legal |your )?name\b|\bfull name\b|\blegal name\b/],
+  ["home_address", /^(home |mailing |street |current )?address( line 1)?\b|^home address\b/],
+  ["postal_code", /\b(zip|postal)( ?code)?\b/],
+];
+
+const AUTHORIZED = /authori[sz]ed to work|legally (authori[sz]ed|eligible|permitted)|eligible to work|right to work|work authori[sz]ation/;
+const SPONSORSHIP = /sponsor/;
+/** The plain yes-or-no authorization question, not a request to describe a status. */
+const AUTHORIZED_PLAIN = /\b(are|am) (you|i)\b[^.?]{0,40}\b(authori[sz]ed|eligible|permitted|allowed) to work\b|\bwould you be legally (eligible|authori[sz]ed|permitted) to (begin|start) (employment|work)/;
+/** The plain sponsorship question: "will you (now or in the future) require/need ... sponsorship". */
+const NEEDS_SPONSORSHIP = /\b(require|need)\b[^.?]{0,80}sponsor/;
+/** Wording that turns the question round. */
+const TWISTED = /\bwithout\b|\bunless\b|\bnot (require|need)\b|\bno (need|requirement)\b|\bnever\b|\bonly if\b/;
+/**
+ * Visa, citizenship and immigration words: a question naming one is about the user's eligibility ("Are you on OPT?",
+ * "Are you a U.S. person under ITAR?"). "Opt in" and "CPT codes" are not.
+ */
+const VISA = /\bvisa\b|immigra|citizen|permanent residen|green card|work permit|\bh-?1b\b|\b(stem )?opt\b(?![ -]?(in|out)\b)|\bcpt\b(?! cod)|\bu\.? ?s\.? persons?\b|\bitar\b|\bexport control/;
+/** Questions a person should answer themselves. They are never filled. */
+const PERSONAL = /\b(gender|transgender|\bsex\b|lgbt|race|ethnic|hispanic|latino|veteran|military (service|status)|disab|pronouns?\b|sexual orientation|nationality|national origin|marital|religio|date of birth|age\b|how old|salary|compensation|pay expectation)/;
+/**
+ * A question about work in some place other than the United States, or in "the country you are applying
+ * for", which the form does not name. The saved answers are about the US, so such a question is left.
+ */
+const OTHER_PLACE = /\bthe (country|countries|location|region)\b|\bcountry (for which|where|in which|of the (role|job|position))\b|\bother than\b|\boutside\b|\b(canada|mexico|united kingdom|uk|england|scotland|ireland|germany|france|netherlands|spain|portugal|italy|poland|switzerland|sweden|norway|denmark|finland|belgium|austria|israel|india|singapore|japan|australia|new zealand|brazil|eu|european union|europe|emea|apac|latam)\b/;
+/** Words that make a question about a name ask how to say it, not what it is. */
+const PRONOUNCE = /\bpronunciation\b|\bpronounce\b|\bphonetic/;
+/** "Start date month", "End date year", "Graduation year": one part of a school entry's dates. */
+const EDUCATION_DATE = /^(start|from|end|to|graduation)(?: date)? (month|year)\b/;
+/** A phone number's country-code list, or a box for its area code. */
+const PHONE_CODE = /\b(phone|mobile) country\b|\b(country|calling|dial(l?ing)?|area) code\b/;
+
+/**
+ * The saved answers that may go into the first entry of an education or work list: the first school, its degree and
+ * dates, and the latest employer and title, all read from the resume. Nothing else is ever put into an entry.
+ */
+export const ENTRY_ANSWER_KEYS: ReadonlySet<string> = new Set([
+  "school", "degree", "current_company", "current_title",
+  "education_start_month", "education_start_year", "education_end_month", "education_end_year",
+]);
+/** The keys whose answers are links to the user's own pages. */
+const LINK_KEYS: ReadonlySet<string> = new Set(["linkedin", "github", "website"]);
+
+/** Why a private question in a box that takes typing is left. */
+export const PRIVATE_BOX = "a work-authorization or personal question in a box you type into; Tukole only ever picks your own saved answer from a list of choices, never types it, so this one is yours";
+
+/**
+ * Whether a question is about work authorization, citizenship, a visa, or a personal matter (gender,
+ * pronouns, race, veteran or disability status, pay, age). The filler never types anything into a box
+ * asking one of these; at most it picks the user's own saved answer from a list.
+ */
+export function isPrivateQuestion(label: string): boolean {
+  const l = label.toLowerCase().replace(/\s+/g, " ");
+  return PERSONAL.test(l) || SPONSORSHIP.test(l) || AUTHORIZED.test(l) || VISA.test(l);
+}
+
+/** Why a private question that has no saved answer of the user's is left. */
+const PRIVATE_LEFT = "a work-authorization or personal question with no saved answer of yours for it; yours to answer";
+
+export function planField(field: FormField): FieldPlan {
+  const plan = planByWords(field);
+  // The user's own work-authorization, citizenship and personal answers are used only on a
+  // plainly worded question with exactly one matching choice. A box that takes typing has no choices,
+  // so such an answer never goes into one, whatever the question says.
+  // (The words "work-authorization" and "personal question" in the reason are how the form browser knows
+  // to keep such a field's value out of what it shows a model.)
+  if (plan.action === "fill" && plan.sensitive === true) {
+    return CHOICE_KINDS.has(field.kind) ? plan : { action: "leave", reason: PRIVATE_BOX };
+  }
+  // Any other question on a private matter ("Are you a U.S. permanent resident?", "Do you identify as transgender?",
+  // or a list whose choices name one) is the user's alone: never a standing or remembered answer, never typed or
+  // picked, and its value is kept from a model like the others.
+  if (isPrivateQuestion(field.label) || field.options.some((option) => isPrivateQuestion(option))) {
+    return plan.action === "leave" && /work-authorization|personal question/.test(plan.reason) ? { action: "leave", reason: plan.reason } : { action: "leave", reason: PRIVATE_LEFT };
+  }
+  return plan;
+}
+
+function planByWords(field: FormField): FieldPlan {
+  // A search box read by its placeholder ("Search institution") asks for what it searches.
+  const label = field.label.toLowerCase().replace(/\s+/g, " ").trim().replace(/^search (for )?(?=\S)/, "");
+  if (label === "") return { action: "leave", reason: "the field has no label" };
+  if (field.kind === "file") {
+    return { action: "leave", reason: "attach this file yourself; Tukole only attaches the resume made for the job" };
+  }
+  // The user's own answers to the two plainly worded eligibility questions and to
+  // gender and veteran status. The wording has to be the plain form: a question
+  // that mixes the two ("authorized without sponsorship?") flips the meaning of
+  // yes, so anything else about eligibility is left for the person.
+  // Two plainly worded questions about citizenship, answered only from the user's own saved words.
+  if (/\b(become|became|are you|were you) (a |an )?(lawful |legal )?permanent resident (in|of) (any )?(other|another)\b/.test(label)) return { action: "fill", answerKey: "resident_elsewhere", sensitive: true };
+  if (/\bcountry(\/region)?( or countries)? of citizenship\b|\bwhich country(\/region)? do you (have|hold) citizenship\b|\bcountry(\/region)? (do|where) you (have|hold) citizenship\b|^citizenship$|^country of citizenship$/.test(label) && !/\bother than\b|\bdual\b|\bsecond\b/.test(label)) {
+    return { action: "fill", answerKey: "citizenship", sensitive: true };
+  }
+  // "In what countries are you legally authorized to work?": the user's own saved list, never guessed.
+  if (/\b(which|what) countr(y|ies)\b.*\b(legally )?authori[sz]ed to work\b|\bcountr(y|ies) (are you|you are) (legally )?authori[sz]ed to work\b/.test(label)) return { action: "fill", answerKey: "authorized_countries", sensitive: true };
+  const eligibility = SPONSORSHIP.test(label) || AUTHORIZED.test(label) || VISA.test(label);
+  if (eligibility) {
+    if (!TWISTED.test(label) && !OTHER_PLACE.test(label)) {
+      if (NEEDS_SPONSORSHIP.test(label) && (!AUTHORIZED.test(label) || /\bwill you (now|in the future|now or in the future|now, or in the future,?)[^.?]{0,40}\b(require|need)\b[^.?]{0,80}sponsor/.test(label))) return { action: "fill", answerKey: "requires_sponsorship", sensitive: true };
+      if (AUTHORIZED_PLAIN.test(label) && !SPONSORSHIP.test(label) && !VISA.test(label)) return { action: "fill", answerKey: "authorized_to_work", sensitive: true };
+    }
+    return { action: "leave", reason: "a work-authorization question worded in a way Tukole will not guess at; yours to answer" };
+  }
+  if (/\bveteran\b/.test(label)) return { action: "fill", answerKey: "veteran", sensitive: true };
+  // Asked before race, because forms often word it "Are you Hispanic/Latino?" next to a separate race question.
+  if (/\bhispanic\b|\blatin[oax]\b/.test(label) && !/\brace\b/.test(label)) return { action: "fill", answerKey: "hispanic_latino", sensitive: true };
+  if (/\brace\b|\bethnic/.test(label)) return { action: "fill", answerKey: "race", sensitive: true };
+  // "Will you need an accommodation for a disability?" asks about the interview, not the user's status: left as a personal question.
+  if (/\bdisab/.test(label) && !/accommodat/.test(label)) return { action: "fill", answerKey: "disability", sensitive: true };
+  // Pronouns before gender: "What are your preferred gender pronouns?" asks for pronouns.
+  if (/\bpronouns?\b/.test(label)) return { action: "fill", answerKey: "pronouns", sensitive: true };
+  if (/\bgender\b/.test(label) && !/transgender/.test(label)) return { action: "fill", answerKey: "gender", sensitive: true };
+  if (PERSONAL.test(label)) return { action: "leave", reason: "a personal question; yours to answer" };
+  if (field.kind === "prefilled") return { action: "leave", reason: "already has something typed in; left as it is" };
+  if (field.kind === "checkbox") return { action: "leave", reason: "a tick box; yours to decide" };
+  // The month and year a school entry began or ended (Greenhouse's education block) come from the first school on the
+  // user's resume, so only the first entry of a list the page marks as education takes them. Anywhere else the same
+  // words ask about something else, and are left as before: never a remembered "start date".
+  const schoolDate = EDUCATION_DATE.exec(label);
+  if (schoolDate && field.section === "education" && field.entry === 0) {
+    const when = /^(start|from)$/.test(schoolDate[1]!) ? "start" : "end";
+    return { action: "fill", answerKey: `education_${when}_${schoolDate[2]}` };
+  }
+  // A phone number's own country-code list (Rippling's, already showing "+1 US") is part of the phone question: the
+  // number never goes in it, and it is left as it is.
+  // "Phone number (with country code)" is the phone box itself.
+  if (PHONE_CODE.test(label) && !/\bnumber\b|\binclud\w*|\bwith\b/.test(label)) return { action: "leave", reason: "the phone number's country code; left as it is" };
+  // "Name (Last, First)" wants the parts the other way round from the saved full name.
+  if (/\bname\b/.test(label) && /\blast\b[^?]{0,15}\bfirst\b/.test(label)) return { action: "leave", reason: "asks for the name last part first; yours to write" };
+  for (const [key, pattern] of RULES) {
+    if (!pattern.test(label)) continue;
+    // "Name Pronunciation" asks how to say the name, not for the name.
+    if (/name/.test(key) && PRONOUNCE.test(label)) continue;
+    // "Have you worked here before?" takes the standing Yes or No only from a list of choices. A box asking
+    // a former employee to give their employee ID, or to say when or where, is not that question.
+    if (key === "employed_before" && (!CHOICE_KINDS.has(field.kind) || /\b(provide|enter|list|give|share|specify|which|when|where)\b|\b(e?id|number)\b/.test(label))) continue;
+    // A link goes into a box that asks for one: a short label ("GitHub", "LinkedIn Profile") or one that asks
+    // for the address. A long question that names GitHub ("share your open-source work with links") is not one.
+    if (LINK_KEYS.has(key) && label.length > 40 && !/\burl\b|\blink to\b|\blink (for|of)\b|\bprofile link\b|\b(web )?address of\b/.test(label)) continue;
+    // "Location" inside a long question ("...work from a remote location, do you...") is not a request for the city.
+    // "Location preference" asks where the person would work, not where they live.
+    // A question about someone else (who referred you, your manager, a reference, an emergency contact) asks for
+    // their name, phone or email, never the user's own.
+    if (/\b(referr\w+|referred|references?|recruiter|manager|supervisor|emergency contact|their (full )?name|who (told|referred))\b/.test(label) && /name|email|phone|linkedin/.test(key)) continue;
+    // "Have you contributed to a mobile app...?" (seen on an Ashby form) is not a request for a phone number: the phone
+    // goes only into a short label or one that asks for a number.
+    if (key === "phone" && (/\bmobile (apps?|applications?|engineer\w*|develop\w*|platforms?|devices?|features?|experience|teams?|products?|games?|web|first)\b|\bcell (biology|culture|line|therapy|types?)\b/.test(label) || (label.length > 40 && !/\b(phone|mobile|cell)( phone)? (number|no\b)|\bphone\b/.test(label)))) continue;
+    if (key === "location" && /\bpreferences?\b|\bpreferred\b/.test(label)) continue;
+    if (key === "location" && label.length > 48 && !/^(current )?(location|city)\b|where do you plan (on|to) work/.test(label)) continue;
+    return { action: "fill", answerKey: key };
+  }
+  if (field.kind === "combobox") return { action: "leave", reason: "a search-and-pick box; choose it yourself", ask: true };
+  // A question about this one company is drafted fresh each time. Only the user's own finished
+  // answer to this exact question is ever typed in again.
+  if (isOpenQuestion(field)) return { action: "leave", reason: "an open question; ask for a draft, then make it yours", own: true };
+  return { action: "leave", reason: "answer it once and Tukole will remember", ask: true };
+}
+
+const OPEN_QUESTION = /\bwhy\b|what (interests|excites|draws|motivates)|describe (a|an|your)\b|tell us about|proud of|a project you|what have you (built|shipped|made)|something you (built|shipped|made)|what are you (most )?(proud|excited)|share (a|an|your)\b|walk us through/;
+
+/**
+ * Whether a field the filler left is an open question that an answer can
+ * honestly be drafted for from the user's facts: motivation and experience.
+ * Dates, addresses and anything about eligibility or pay are not.
+ */
+export function isOpenQuestion(field: { label: string; kind: string }): boolean {
+  if (field.kind !== "textarea" && field.kind !== "text") return false;
+  if (isPrivateQuestion(field.label)) return false;
+  return OPEN_QUESTION.test(field.label.toLowerCase());
+}
+
+const norm = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+
+/**
+ * Picks the choice that says the same as one of the user's own eligibility or
+ * personal answers. Choices are worded many ways ("Yes, I am authorized",
+ * "I am not a protected veteran"), so each kind of answer has its own rule,
+ * and a choice is taken only when exactly one fits.
+ */
+export function chooseOwnOption(answerKey: string, options: readonly string[], answer: string): string | null {
+  const wanted = norm(answer);
+  if (wanted === "") return null;
+  const only = (fits: (option: string) => boolean): string | null => {
+    const matching = options.filter((option) => fits(norm(option)));
+    return matching.length === 1 ? matching[0]! : null;
+  };
+  const exact = only((option) => option === wanted);
+  if (exact) return exact;
+  if (answerKey === "authorized_countries") {
+    // "United States" also reads "I am legally authorized to work in the US." Only the one choice that names
+    // that country alone is taken: never one that adds another country or says "not".
+    if (/^(united states|usa|us|u s|united states of america)$/.test(wanted)) return only((o) => /\b(us|u s|usa|united states)\b/.test(o) && !/\bnot\b|\bboth\b|canada|mexico|\bneither\b|\beither\b/.test(o));
+    return null;
+  }
+  if (answerKey === "work_status") {
+    // Some forms list kinds of work status instead of Yes and No. Only the one choice that names the same
+    // status as the sentence the user chose is taken: the same sentence, or the only one naming that status.
+    const kinds: [string, RegExp][] = [["stem opt", /\bstem opt\b/], ["cpt", /\bcpt\b|curricular practical training/], ["opt", /(?<!stem )\bopt\b/], ["green card", /green card|permanent resident/], ["citizen", /\bu s citizen\b|\bus citizen\b/], ["h 1b", /\bh 1b\b/]];
+    const kind = kinds.find(([, test]) => test.test(wanted));
+    return kind ? only((o) => kind[1].test(o)) : null;
+  }
+  if (answerKey === "veteran") {
+    const isNo = /^(no|not a veteran|i am not a veteran|not a protected veteran)$/.test(wanted);
+    return isNo ? only((o) => /\bnot a (protected )?veteran\b/.test(o) || o === "no") : only((o) => o.startsWith(`${wanted} `));
+  }
+  if (answerKey === "gender") {
+    const same: Record<string, RegExp> = { male: /^(male|man)$/, female: /^(female|woman)$/ };
+    return same[wanted] ? only((o) => same[wanted]!.test(o)) : null;
+  }
+  if (answerKey === "hispanic_latino") {
+    // "No" also reads "Not Hispanic or Latino" or "I am not Hispanic or Latino".
+    if (wanted === "no" || wanted.startsWith("not ")) return only((o) => o === "no" || /\bnot (of )?hispanic\b|\bnot hispanic or latino\b/.test(o));
+    if (wanted === "yes") return only((o) => o === "yes" || /^(i am )?hispanic( or latino)?$/.test(o));
+    return null;
+  }
+  if (answerKey === "race") {
+    // The first word that names the group has to be in exactly one choice: "black" fits "Black or African American".
+    const key = wanted.split(" ")[0]!;
+    return key.length >= 4 ? only((o) => new RegExp(`\\b${key}\\b`).test(o) && !/two or more|decline|prefer not/.test(o)) : null;
+  }
+  if (answerKey === "disability") {
+    if (wanted === "no") return only((o) => /^no\b/.test(o) && !/prefer|wish|decline/.test(o));
+    if (wanted === "yes") return only((o) => /^yes\b/.test(o));
+    if (/prefer not|decline|do not wish|don t wish/.test(wanted)) return only((o) => /prefer not|decline|do not wish|don t wish|do not want/.test(o));
+    return null;
+  }
+  if (answerKey === "pronouns") {
+    const first = wanted.split(" ")[0]!;
+    return only((o) => o.split(" ")[0] === first);
+  }
+  if (answerKey === "employed_before") {
+    // "No" also reads "I have not previously been employed at ...".
+    if (wanted === "no") return only((o) => o === "no" || /^no\b/.test(o) || /\b(have|has|am|was) (not|never)\b|\bnever\b/.test(o));
+    if (wanted === "yes") return only((o) => o === "yes" || /^yes\b/.test(o));
+    return null;
+  }
+  // Yes or no: "Yes" also fits "Yes, I am authorized to work".
+  if (wanted === "yes" || wanted === "no") return only((o) => o === wanted || o.startsWith(`${wanted} `));
+  return null;
+}
+
+/**
+ * The wordings to look for in a search-and-pick box for one of the user's own
+ * answers. Such a box shows no list until it is typed into, so the usual
+ * wordings are tried one at a time; each must match a choice exactly.
+ */
+export function ownSearchTexts(answerKey: string, answer: string): string[] {
+  const wanted = norm(answer);
+  if (answerKey === "veteran" && /^(no|not a veteran|i am not a veteran|not a protected veteran)$/.test(wanted)) {
+    return ["I am not a protected veteran", "I am not a veteran", "No"];
+  }
+  if (answerKey === "pronouns" && wanted.startsWith("he")) return ["He/him", "He/Him", "He/him/his", "He/Him/His", "he"];
+  if (answerKey === "gender" && wanted === "male") return ["Male", "Man"];
+  if (answerKey === "gender" && wanted === "female") return ["Female", "Woman"];
+  if (answerKey === "hispanic_latino" && (wanted === "no" || wanted.startsWith("not "))) return ["No", "Not Hispanic or Latino", "I am not Hispanic or Latino"];
+  if (answerKey === "hispanic_latino" && wanted === "yes") return ["Yes", "Hispanic or Latino"];
+  if (answerKey === "race" && wanted.startsWith("black")) return ["Black or African American", "Black / African American", "Black", answer];
+  if (answerKey === "disability" && wanted === "no") return ["No, I do not have a disability and have not had one in the past", "No, I don't have a disability", "No"];
+  return [answer];
+}
+
+/** The id or name each job system gives its resume upload. */
+const RESUME_INPUT = /^(_systemfield_resume|resume|resume-upload-input|resume_file|cv)$/i;
+/** The test or data name a job system gives its resume upload (Rippling "input-resume", Workable "resume"). */
+const RESUME_HINT = /(^|\s)(input-resume|resume)(\s|$)/i;
+
+/** Text with its accents taken off, so "Résumé" reads as "Resume". */
+
+/**
+ * Which of a form's file fields takes the resume. A field the job system
+ * names as its resume upload wins; otherwise a single field labelled resume
+ * or CV. An "autofill from resume" helper or a cover-letter field never is.
+ */
+export function resumeField(fields: readonly FormField[]): FormField | null {
+  const files = fields.filter((f) => f.kind === "file");
+  const named = files.filter((f) => RESUME_INPUT.test(f.name ?? "") || RESUME_HINT.test(f.hint ?? ""));
+  if (named.length === 1) return named[0]!;
+  const labelled = files.filter((f) => /\b(resume|cv|curriculum)\b/i.test(withoutAccents(f.label)) && !/cover|autofill/i.test(f.label) && !/cover/i.test(f.name ?? ""));
+  return labelled.length === 1 ? labelled[0]! : null;
+}
+
+/** The same question worded the same way gets the same key, whatever its case or punctuation. */
+export function questionKey(label: string): string {
+  return label.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().slice(0, 200);
+}
+
+/**
+ * Picks the option that matches a saved answer, for a select or radio group.
+ * The match must be exact apart from case and punctuation; close is not enough.
+ */
+export function chooseOption(options: readonly string[], answer: string): string | null {
+  const norm = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  const wanted = norm(answer);
+  if (wanted === "") return null;
+  const exact = options.find((option) => norm(option) === wanted);
+  if (exact) return exact;
+  // "Other" also fits "Other (please specify)": the same words with a note in brackets after them. Anything
+  // looser is not taken here ("Yes" is not "Yes, I am authorized"): a longer choice may say more than was meant.
+  const bracketed = options.filter((option) => norm(option.replace(/\s*\([^)]*\)\s*$/, "")) === wanted && /\(/.test(option));
+  return bracketed.length === 1 ? bracketed[0]! : null;
+}
+
+/**
+ * Whether a set of fields is a job application, and not some other form that happens to be
+ * on the page: a newsletter box, a search bar, a cookie notice. An application asks who you
+ * are in at least two ways (name, email, phone, a resume, LinkedIn), or asks for a resume.
+ */
+export function looksLikeApplication(fields: readonly FormField[]): boolean {
+  const labels = fields.map((f) => withoutAccents(f.label).toLowerCase());
+  const asks = [
+    labels.some((l) => /\b(first|last|full|legal|preferred)?\s*name\b/.test(l) && !/company|business|user ?name/.test(l)),
+    labels.some((l) => /\be-?mail\b/.test(l)),
+    labels.some((l) => /\b(phone|mobile)\b/.test(l)),
+    labels.some((l) => /\blinkedin\b/.test(l)),
+    fields.some((f) => f.kind === "file") || labels.some((l) => /\b(resume|résumé|cv|curriculum)\b/.test(l)),
+  ].filter(Boolean).length;
+  return asks >= 2 || resumeField(fields) !== null;
+}
+
+/**
+ * How strongly the words on a link or button say "this leads to the application form".
+ * 0 means it does not. Words that send an application are never followed: those are only
+ * ever pressed on the user's word.
+ */
+export function applyWords(text: string): number {
+  const t = text.replace(/\s+/g, " ").trim().toLowerCase();
+  if (t === "" || t.length > 45) return 0;
+  if (/\b(submit|send)\b/.test(t) || /apply with (linkedin|indeed|seek|google)|easy apply|apply (later|filters?|coupon|code)|applied/.test(t)) return 0;
+  if (/^apply (for|to) (this|the) (role|job|position|opening)\b/.test(t)) return 5;
+  if (/^(apply now|apply here|apply today|apply for this|apply online|start (your |my )?application|begin application|apply manually|apply on company (web)?site)\b/.test(t)) return 4;
+  if (/^apply\b/.test(t) && t.split(" ").length <= 4) return 3;
+  if (/^(i'?m interested|continue to application|continue application|go to application)\b/.test(t)) return 2;
+  // The tab that shows the form on pages that draw the posting and the form as two tabs (Kula, Recruitee).
+  if (/^(application|application form|the application)$/.test(t)) return 2;
+  return 0;
+}
+
+const STATES: Record<string, string> = { AL: "Alabama", AK: "Alaska", AZ: "Arizona", AR: "Arkansas", CA: "California", CO: "Colorado", CT: "Connecticut", DE: "Delaware", FL: "Florida", GA: "Georgia", HI: "Hawaii", ID: "Idaho", IL: "Illinois", IN: "Indiana", IA: "Iowa", KS: "Kansas", KY: "Kentucky", LA: "Louisiana", ME: "Maine", MD: "Maryland", MA: "Massachusetts", MI: "Michigan", MN: "Minnesota", MS: "Mississippi", MO: "Missouri", MT: "Montana", NE: "Nebraska", NV: "Nevada", NH: "New Hampshire", NJ: "New Jersey", NM: "New Mexico", NY: "New York", NC: "North Carolina", ND: "North Dakota", OH: "Ohio", OK: "Oklahoma", OR: "Oregon", PA: "Pennsylvania", RI: "Rhode Island", SC: "South Carolina", SD: "South Dakota", TN: "Tennessee", TX: "Texas", UT: "Utah", VT: "Vermont", VA: "Virginia", WA: "Washington", WV: "West Virginia", WI: "Wisconsin", WY: "Wyoming", DC: "District of Columbia" };
+
+/**
+ * What to type into a search-and-pick box for a saved detail, most exact first. A city is
+ * searched by its name, since such boxes list "Syracuse, New York, United States".
+ */
+export function searchTextsFor(answerKey: string, answer: string): string[] {
+  const value = answer.trim();
+  if (answerKey === "location") return [...new Set([value, value.split(",")[0]!.trim()])].filter(Boolean);
+  if (answerKey === "country") return [...new Set([value, ...countryNames(value).map((n) => (n.length <= 3 ? n.toUpperCase() : n.replace(/\b\w/g, (c) => c.toUpperCase()).replace(/\bOf\b/, "of")))])].filter(Boolean);
+  if (answerKey === "degree") return [...new Set([value, value.replace(/'s degree$/i, "").trim(), value.replace(/ degree$/i, "").trim()])].filter(Boolean);
+  // School lists word a campus their own way ("University of Texas - Austin"): the name before the campus brings them up.
+  if (answerKey === "school") return [...new Set([value, value.split(/\s+(?:at|-|–|@)\s+|\s*,\s*|\s+@/)[0]!.trim()])].filter(Boolean);
+  return [value];
+}
+
+/** A school's name with the ways of joining a campus to it (" at ", " - ", ", ", "@") and a leading "The" made alike. */
+const schoolName = (text: string): string =>
+  withoutAccents(text).toLowerCase().replace(/^the\s+/, "").replace(/\s*(?:\bat\b|@|–|-|,)\s*/g, " ").replace(/[^a-z0-9& ]+/g, " ").replace(/\s+/g, " ").trim();
+
+/**
+ * Which listed school is the user's: the one whose name says the same once " at ", " - ", ", " and a
+ * leading "The" are treated alike ("University of Texas - Austin" for "University of Texas at Austin").
+ * -1 unless exactly one does.
+ */
+export function schoolChoice(shown: readonly string[], answer: string): number {
+  const wanted = schoolName(answer);
+  if (wanted === "") return -1;
+  const hits = shown.flatMap((text, i) => (schoolName(text) === wanted ? [i] : []));
+  return hits.length === 1 ? hits[0]! : -1;
+}
+
+/** The dialling code for a country, for the countries a phone box is most often set to. Null when not known. */
+export function diallingCode(country: string): string | null {
+  const c = country.trim().toLowerCase().replace(/\./g, "");
+  const codes: Record<string, string> = {
+    "united states": "+1", "united states of america": "+1", usa: "+1", us: "+1", canada: "+1",
+    "united kingdom": "+44", uk: "+44", "great britain": "+44", ireland: "+353", netherlands: "+31", germany: "+49", france: "+33", spain: "+34", portugal: "+351", italy: "+39",
+    india: "+91", nigeria: "+234", kenya: "+254", uganda: "+256", ghana: "+233", "south africa": "+27", egypt: "+20", rwanda: "+250", tanzania: "+255",
+    mexico: "+52", brazil: "+55", australia: "+61", singapore: "+65", israel: "+972", "united arab emirates": "+971",
+  };
+  return codes[c] ?? null;
+}
+
+/**
+ * The dialling code for the user's own phone: from their saved country, or, when none is saved, from a
+ * saved place that names a US state ("Austin, TX", "Austin, Texas, United States"). Null when neither says.
+ */
+export function ownDiallingCode(country: string, location = ""): string | null {
+  const byCountry = country.trim() ? diallingCode(country) : null;
+  if (byCountry || country.trim()) return byCountry;
+  const parts = location.split(",").map((p) => p.trim()).filter(Boolean);
+  if (parts.length < 2) return null;
+  const last = parts[parts.length - 1]!;
+  if (diallingCode(last)) return diallingCode(last);
+  const names = new Set(Object.values(STATES).map((s) => s.toLowerCase()));
+  return STATES[last.toUpperCase()] || names.has(last.toLowerCase()) ? "+1" : null;
+}
+
+/**
+ * Which listed place is the user's city: it starts with the city and names the same state,
+ * written short or in full. -1 unless exactly one does.
+ */
+export function placeChoice(shown: readonly string[], answer: string): number {
+  const [city, region] = answer.split(",").map((part) => part.trim().toLowerCase());
+  if (!city) return -1;
+  const state = region ? [region, (STATES[region.toUpperCase()] ?? "").toLowerCase()].filter(Boolean) : [];
+  const hits = shown.flatMap((text, i) => {
+    const t = text.replace(/\s+/g, " ").trim().toLowerCase();
+    const parts = t.split(",").map((p) => p.trim());
+    return parts[0] === city && (state.length === 0 || parts.slice(1).some((p) => state.includes(p))) ? [i] : [];
+  });
+  if (hits.length === 1) return hits[0]!;
+  if (hits.length > 1 || state.length === 0) return -1;
+  // The list has no such city (some forms only list regions): the user's own state is the honest nearest choice.
+  const regions = shown.flatMap((text, i) => {
+    const parts = text.replace(/\s+/g, " ").trim().toLowerCase().split(",").map((p) => p.trim());
+    return state.includes(parts[0]!) && (parts.length === 1 || /united states|usa|^us$/.test(parts[parts.length - 1]!)) ? [i] : [];
+  });
+  return regions.length === 1 ? regions[0]! : -1;
+}
+
+/** The ways a country is written on forms. Only the user's own country needs telling apart. */
+export function countryNames(country: string): string[] {
+  const c = country.trim().toLowerCase().replace(/\./g, "");
+  const us = ["united states", "united states of america", "usa", "us"];
+  const uk = ["united kingdom", "uk", "great britain"];
+  if (us.includes(c)) return us;
+  if (uk.includes(c)) return uk;
+  return [c];
+}
+
+/** One question whose choices are tick boxes: any number of them may be ticked. */
+export interface TickList {
+  question: string;
+  required: boolean;
+  boxes: { index: number; option: string }[];
+}
+
+/**
+ * Finds the tick-box questions on a form. A box read as "Question: choice" belongs to that question; a long
+ * run of boxes with short labels and no question of their own is one unnamed list.
+ */
+export function tickLists(fields: readonly FormField[]): TickList[] {
+  const named = new Map<string, TickList>();
+  const loose: FormField[] = [];
+  for (const field of fields) {
+    if (field.kind !== "checkbox" || field.label === "") continue;
+    const cut = field.label.lastIndexOf(": ");
+    if (cut >= 10) {
+      const question = field.label.slice(0, cut);
+      const list = named.get(question) ?? { question, required: false, boxes: [] };
+      list.boxes.push({ index: field.index, option: field.label.slice(cut + 2) });
+      list.required = list.required || field.required;
+      named.set(question, list);
+    } else if (field.label.length <= 22) {
+      loose.push(field);
+    }
+  }
+  const lists = [...named.values()].filter((list) => list.boxes.length >= 2);
+  if (loose.length >= 8) lists.push({ question: `a list of ${loose.length} tick boxes`, required: loose.some((f) => f.required), boxes: loose.map((f) => ({ index: f.index, option: f.label })) });
+  return lists;
+}
+
+/** Which boxes of a tick-box question an answer names: "NYC, open to relo to SF" names two. */
+export function tickedBy(list: TickList, answer: string): number[] {
+  const wanted = answer.split(/[,;\n]| and /i).map((part) => norm(part)).filter(Boolean);
+  const hits: number[] = [];
+  for (const want of wanted) {
+    const exact = list.boxes.filter((b) => norm(b.option) === want);
+    const close = exact.length > 0 ? exact : list.boxes.filter((b) => norm(b.option).includes(want) || want.includes(norm(b.option)));
+    if (close.length === 1) hits.push(close[0]!.index);
+  }
+  return [...new Set(hits)];
+}
+
+/** Choices that only a work-authorization or personal question offers: a race, a gender, a veteran, disability or citizenship status. */
+const PRIVATE_CHOICE =
+  /\b(white|caucasian|asian|black|african american|native hawaiian|pacific islander|american indian|alaskan? native|indigenous|two or more races|multiracial|middle eastern|hispanic|latin[oaxe]|male|female|non-?binary|transgender|genderqueer|veteran|disabilit\w*|disabled|citizen\w*|green card|permanent resident)\b/i;
+
+/**
+ * Whether a question, or the choices it offers, is the user's own private matter: work authorization,
+ * citizenship, a visa, or a personal question. A question worded so it names nothing ("Which of these describe
+ * you") is known by its choices: one choice isPrivateQuestion names, or two that only such a question offers
+ * ("White", "Asian").
+ */
+export function isPrivateAsk(question: string, choices: readonly string[] = []): boolean {
+  return isPrivateQuestion(question) || choices.some((c) => isPrivateQuestion(c)) || choices.filter((c) => PRIVATE_CHOICE.test(c)).length >= 2;
+}
+
+const plainText = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+
+/**
+ * Which field of a form a question in the user's words means: the one whose label is the same, or failing that
+ * the only one that contains it. -1 when none or more than one fits.
+ */
+export function fieldFor(labels: readonly string[], question: string): number {
+  const wanted = plainText(question);
+  if (wanted === "") return -1;
+  const all = labels.map(plainText);
+  const only = (test: (label: string) => boolean): number => {
+    const hits = all.flatMap((label, i) => (label !== "" && test(label) ? [i] : []));
+    return hits.length === 1 ? hits[0]! : -1;
+  };
+  const same = only((label) => label === wanted);
+  return same >= 0 ? same : only((label) => label.includes(wanted));
+}

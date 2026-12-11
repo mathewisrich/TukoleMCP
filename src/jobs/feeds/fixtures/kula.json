@@ -1,0 +1,120 @@
+{
+ "data": [
+  {
+   "id": 9825,
+   "account_id": 1167,
+   "title": "Sales Lead ",
+   "listed": true,
+   "kind": "internal_and_external",
+   "is_confidential": false,
+   "on_career_page": true,
+   "launch_at": "2025-07-10T08:36:01.000Z",
+   "end_at": null,
+   "eeoc": {
+    "enabled": false
+   },
+   "coordinator_enabled": null,
+   "jobs_cbv_settings_enabled": false,
+   "ats_job": {
+    "job_description": "<p dir=\"auto\">As Sales Lead – APAC, you’ll own our growth across the Asia Pacific region. You’ll run the full sales cycle, from prospecting and outbound campaigns to navigating complex stakeholder conversations and closing high ACV deals. This is a hands-on, entrepreneurial role where you’ll work cl",
+    "workplace": "remote",
+    "employment_type": "full_time",
+    "work_type_name": "Full time",
+    "ats_department": {
+     "id": 1605,
+     "name": "Sales",
+     "depth": 0
+    },
+    "offices": [
+     {
+      "id": 480,
+      "name": "Kula Chennai",
+      "location": "Chennai, Tamil Nadu, India",
+      "location_key": "chennai, tamil nadu, india",
+      "country": "India",
+      "country_code": "IN",
+      "state": "Tamil Nadu",
+      "city": "Chennai",
+      "remote": false,
+      "workplace": "remote"
+     },
+     {
+      "id": 819,
+      "name": "Bengaluru",
+      "location": "Bengaluru, Karnataka, India",
+      "location_key": "bengaluru, karnataka, india",
+      "country": "India",
+      "country_code": "IN",
+      "state": "Karnataka",
+      "city": "Bengaluru",
+      "remote": true,
+      "workplace": "remote"
+     }
+    ]
+   }
+  },
+  {
+   "id": 19162,
+   "account_id": 1167,
+   "title": "Account Executive",
+   "listed": true,
+   "kind": "internal_and_external",
+   "is_confidential": false,
+   "on_career_page": true,
+   "launch_at": "2025-11-13T17:25:55.000Z",
+   "end_at": null,
+   "eeoc": {
+    "enabled": true,
+    "include_gender": true,
+    "include_race": true,
+    "include_veteran_status": true,
+    "include_disability_status": false
+   },
+   "coordinator_enabled": null,
+   "jobs_cbv_settings_enabled": false,
+   "ats_job": {
+    "job_description": "<p dir=\"auto\">As an Account Executive, you’ll run the full sales cycle, from prospecting and outbound campaigns to navigating complex stakeholder conversations and closing small to mid ACV deals. This is a hands-on, entrepreneurial role where you’ll work closely with the founders, GTM leadership, an",
+    "workplace": "office",
+    "employment_type": "full_time",
+    "work_type_name": "Full time",
+    "ats_department": {
+     "id": 1605,
+     "name": "Sales",
+     "depth": 0
+    },
+    "offices": [
+     {
+      "id": 585,
+      "name": "San Francisco",
+      "location": "San Francisco, California, United States",
+      "location_key": "san francisco, california, united states",
+      "country": "United States",
+      "country_code": "US",
+      "state": "California",
+      "city": "San Francisco",
+      "remote": false,
+      "workplace": "office"
+     }
+    ],
+    "compensation": {
+     "base_salary": {
+      "currency": "USD",
+      "currency_name": "US Dollar",
+      "currency_symbol": "$",
+      "interval": "yearly",
+      "min_amount": "65000.00",
+      "mid_amount": "0.00",
+      "max_amount": "75000.00"
+     }
+    }
+   }
+  }
+ ],
+ "meta": {
+  "count": 2,
+  "page": 1,
+  "items": 99,
+  "pages": 1
+ },
+ "errors": []
+}

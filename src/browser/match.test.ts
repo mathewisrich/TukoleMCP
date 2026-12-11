@@ -1,0 +1,375 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { chooseOption, chooseOwnOption, isPrivateQuestion, planField, resumeField, type FormField } from "./match.ts";
+
+const field = (label: string, kind = "text", options: string[] = []): FormField => ({ index: 0, label, kind, required: false, options });
+const key = (label: string, kind?: string): string | null => {
+  const plan = planField(field(label, kind));
+  return plan.action === "fill" ? plan.answerKey : null;
+};
+
+test("ordinary contact fields map to the right saved answer", () => {
+  assert.equal(key("First Name *"), "first_name");
+  assert.equal(key("Last name"), "last_name");
+  assert.equal(key("Full name"), "full_name");
+  assert.equal(key("Name"), "full_name");
+  assert.equal(key("Email address", "email"), "email");
+  assert.equal(key("Phone number", "tel"), "phone");
+  assert.equal(key("LinkedIn Profile URL"), "linkedin");
+  assert.equal(key("GitHub"), "github");
+  assert.equal(key("Portfolio or website"), "website");
+  assert.equal(key("Current location"), "location");
+});
+
+test("the two plain eligibility questions use the user's own answers; any other wording is left", () => {
+  assert.equal(key("Are you legally authorized to work in the United States?", "radio"), "authorized_to_work");
+  assert.equal(key("Will you now or in the future require visa sponsorship?", "select"), "requires_sponsorship");
+  assert.equal(key("Do you require visa sponsorship?", "combobox"), "requires_sponsorship");
+  for (const [label, kind] of [
+    ["Are you authorized to work in the US without sponsorship?", "radio"],
+    ["Can you work in the US without needing sponsorship?", "radio"],
+    ["What is your current visa status?", "text"],
+    ["Work authorization", "text"],
+    ["Are you a US citizen?", "radio"],
+  ] as const) {
+    const plan = planField(field(label, kind));
+    assert.equal(plan.action, "leave", label);
+    assert.match(plan.action === "leave" ? plan.reason : "", /work-authorization/);
+  }
+});
+
+test("gender and veteran status use the user's own answers; other personal questions are left", () => {
+  assert.equal(key("Gender", "select"), "gender");
+  assert.equal(key("Are you a protected veteran?", "select"), "veteran");
+  assert.equal(key("Are you Hispanic/Latino?", "select"), "hispanic_latino");
+  assert.equal(key("Race", "select"), "race");
+  assert.equal(key("Race/Ethnicity", "combobox"), "race");
+  assert.equal(key("Disability status", "select"), "disability");
+  // Still nobody's to guess: pay, age, orientation.
+  assert.equal(planField(field("What are your salary expectations?", "text")).action, "leave");
+  assert.equal(planField(field("Sexual orientation", "select")).action, "leave");
+});
+
+test("a choice is taken for the user's own answer only when exactly one says the same", () => {
+  assert.equal(chooseOwnOption("authorized_to_work", ["Yes, I am authorized", "No"], "Yes"), "Yes, I am authorized");
+  assert.equal(chooseOwnOption("requires_sponsorship", ["Yes", "No"], "yes"), "Yes");
+  assert.equal(chooseOwnOption("requires_sponsorship", ["Yes, now", "Yes, in the future", "No"], "Yes"), null);
+  assert.equal(chooseOwnOption("veteran", ["I am a protected veteran", "I am not a protected veteran", "I don't wish to answer"], "No"), "I am not a protected veteran");
+  assert.equal(chooseOwnOption("gender", ["Man", "Woman", "Decline to self-identify"], "Male"), "Man");
+  assert.equal(chooseOwnOption("gender", ["Male", "Female"], ""), null);
+});
+
+test("files, tick boxes and personal questions are left for the person", () => {
+  for (const [label, kind] of [
+    ["Resume/CV", "file"],
+    ["Cover letter", "file"],
+    ["Sexual orientation", "select"],
+    ["What are your salary expectations?", "text"],
+    ["I agree to the privacy policy", "checkbox"],
+    ["Why do you want to work here?", "textarea"],
+    ["", "text"],
+  ] as const) {
+    assert.equal(planField(field(label, kind)).action, "leave", label);
+  }
+});
+
+test("an option is chosen only on an exact match", () => {
+  assert.equal(chooseOption(["Yes", "No"], "yes"), "Yes");
+  assert.equal(chooseOption(["Yes", "No"], "No."), "No");
+  assert.equal(chooseOption(["Yes, I am authorized", "No"], "Yes"), null);
+  assert.equal(chooseOption(["Yes", "No"], ""), null);
+});
+
+test("the resume goes in the job system's resume field, never the autofill helper or the cover letter", () => {
+  const file = (label: string, name: string, index: number): FormField => ({ index, label, kind: "file", required: false, options: [], name });
+  assert.equal(resumeField([file("Resume", "", 0), file("Resume", "_systemfield_resume", 1)])?.index, 1);
+  assert.equal(resumeField([file("Attach", "resume", 0), file("Attach", "cover_letter", 1)])?.index, 0);
+  assert.equal(resumeField([file("Resume/CV", "resume-upload-input", 0)])?.index, 0);
+  assert.equal(resumeField([file("Resume/CV", "upload1", 0), file("Cover letter", "upload2", 1)])?.index, 0);
+  // Two unnamed candidates: do not guess.
+  assert.equal(resumeField([file("Resume", "a", 0), file("CV", "b", 1)]), null);
+  assert.equal(resumeField([file("Portfolio", "work", 0)]), null);
+});
+
+test("race, Hispanic or Latino and disability are picked only when one choice says the same", () => {
+  const races = ["American Indian or Alaska Native", "Asian", "Black or African American", "Hispanic or Latino", "White", "Two or More Races", "Decline to self-identify"];
+  assert.equal(chooseOwnOption("race", races, "Black or African American"), "Black or African American");
+  assert.equal(chooseOwnOption("race", races, "Black"), "Black or African American");
+  assert.equal(chooseOwnOption("race", ["Asian", "White"], "Black or African American"), null);
+  assert.equal(chooseOwnOption("hispanic_latino", ["Yes", "No", "Decline to self-identify"], "No"), "No");
+  assert.equal(chooseOwnOption("hispanic_latino", ["Hispanic or Latino", "Not Hispanic or Latino"], "No"), "Not Hispanic or Latino");
+  assert.equal(chooseOwnOption("disability", ["Yes, I have a disability", "No, I do not have a disability", "I do not want to answer"], "No"), "No, I do not have a disability");
+  assert.equal(chooseOwnOption("disability", ["Yes, I have a disability", "No, I do not have a disability", "I do not want to answer"], "Prefer not to say"), "I do not want to answer");
+});
+
+test("the user's own finished answer to an open question may be kept and typed in again", () => {
+  const plan = planField({ index: 0, label: "Why Anthropic?", kind: "textarea", required: true, options: [] });
+  assert.equal(plan.action, "leave");
+  assert.equal(plan.action === "leave" && plan.own, true);
+  assert.equal(plan.action === "leave" && plan.ask, undefined);
+});
+
+test("a search box choice is picked only when one choice says the same as the answer", async () => {
+  const { searchChoice } = await import("./forms.ts");
+  assert.equal(searchChoice(["United States +1", "United States Minor Outlying Islands +1", "United Kingdom +44"], "United States"), 0);
+  assert.equal(searchChoice(["Canada", "United States"], "united states"), 1);
+  assert.equal(searchChoice(["New York, NY", "New York Mills, MN"], "New York"), -1);
+  assert.equal(searchChoice(["Yes, I agree", "No"], "Maybe"), -1);
+  assert.equal(searchChoice(["United States"], ""), -1);
+});
+
+test("a real application form is told apart from a newsletter box", async () => {
+  const { looksLikeApplication, applyWords } = await import("./match.ts");
+  const f = (label: string, kind = "text") => ({ index: 0, label, kind, required: false, options: [] });
+  assert.equal(looksLikeApplication([f("Get industry insights and updates from Stripe", "checkbox"), f("Enter your company website")]), false);
+  assert.equal(looksLikeApplication([f("Search jobs")]), false);
+  assert.equal(looksLikeApplication([f("First Name"), f("Last Name"), f("Email"), f("Resume/CV", "file")]), true);
+  assert.equal(looksLikeApplication([f("Full name"), f("Email address")]), true);
+  assert.equal(looksLikeApplication([f("Company name"), f("Work email")]), false);
+  assert.ok(applyWords("Apply for this role") > applyWords("Apply"));
+  assert.ok(applyWords("Apply now") > 0);
+  assert.equal(applyWords("Submit application"), 0);
+  assert.equal(applyWords("Apply with LinkedIn"), 0);
+  assert.equal(applyWords("See all jobs"), 0);
+  assert.equal(applyWords("Apply filters"), 0);
+});
+
+test("a saved detail is tried in a search-and-pick box, and a city is matched by its state", async () => {
+  const { placeChoice, searchTextsFor } = await import("./match.ts");
+  const plan = planField(field("Location (City)", "combobox"));
+  assert.equal(plan.action === "fill" && plan.answerKey, "location");
+  assert.equal(planField(field("Who is your current or previous employer?", "text")).action, "fill");
+  assert.equal(planField(field("Please select the country where you currently reside.", "combobox")).action, "fill");
+  assert.deepEqual(searchTextsFor("location", "Syracuse, NY"), ["Syracuse, NY", "Syracuse"]);
+  assert.equal(placeChoice(["Syracuse, Sicily, Italy", "Syracuse, New York, United States", "Syracuse, Utah, United States"], "Syracuse, NY"), 1);
+  assert.equal(placeChoice(["Syracuse, Sicily, Italy", "Syracuse, Utah, United States"], "Syracuse, NY"), -1);
+});
+
+test("the standing answer to 'have you worked here before' fits each company's wording", async () => {
+  const { chooseOwnOption } = await import("./match.ts");
+  for (const label of ["Have you previously been employed at Affirm for any length of time?", "Are you currently a Twitch employee?", "Have you ever been employed by Stripe or a Stripe affiliate?", "Are you a current employee with Amazon or any Amazon subsidiary (outside of Twitch)?", "Have you previously been employed by Amazon or any Amazon subsidiary?"]) {
+    const plan = planField(field(label, "combobox"));
+    assert.equal(plan.action === "fill" && plan.answerKey, "employed_before", label);
+  }
+  assert.equal(planField(field("Have you previously applied to Amazon or any Amazon subsidiary?", "combobox")).action, "leave");
+  assert.equal(chooseOwnOption("employed_before", ["I have not previously been employed at Affirm", "I have been employed at Affirm as a full-time employee", "I have been employed at Affirm as an intern"], "No"), "I have not previously been employed at Affirm");
+  assert.equal(chooseOwnOption("employed_before", ["Yes", "No"], "No"), "No");
+});
+
+test("'legally eligible to begin employment' is the plain authorization question", () => {
+  const plan = planField(field("If offered employment by Amazon, would you be legally eligible to begin employment immediately?", "combobox"));
+  assert.equal(plan.action === "fill" && plan.answerKey, "authorized_to_work");
+});
+
+test("plain citizenship questions use the user's own saved words", () => {
+  for (const [label, key] of [
+    ["In which country/region do you have citizenship?", "citizenship"],
+    ["For the sole purpose of determining export licensing requirements, please provide your country of citizenship or legal permanent residence, whichever is most recent.", "citizenship"],
+    ["Since obtaining your most recent citizenship, did you afterwards become a permanent resident in any other country/region?", "resident_elsewhere"],
+  ] as const) {
+    const plan = planField(field(label, "combobox"));
+    assert.equal(plan.action === "fill" && plan.answerKey, key, label);
+    assert.equal(plan.action === "fill" && plan.sensitive, true);
+  }
+});
+
+test("the sponsorship question is still plain after a sentence about work authorization", () => {
+  const plan = planField(field("Zip may agree to sponsor individuals to obtain work authorization (such as H-1B, TN or O-1 visa status). Will you now or in the future require sponsorship to work in the United States?", "yesno"));
+  assert.equal(plan.action === "fill" && plan.answerKey, "requires_sponsorship");
+  assert.equal(planField(field("Are you authorized to work in the US without sponsorship?", "select")).action, "leave");
+});
+
+test("a list with no such city falls back to the user's state, and Other fits Other (please specify)", async () => {
+  const { placeChoice } = await import("./match.ts");
+  assert.equal(placeChoice(["New York, United States", "Syracuse, Italy", "Nyandarua, Kenya"], "Syracuse, NY"), 0);
+  assert.equal(placeChoice(["Syracuse, Italy", "Cork, Ireland"], "Syracuse, NY"), -1);
+  assert.equal(chooseOption(["I'm a user", "LinkedIn", "Other (please specify)"], "Other"), "Other (please specify)");
+  assert.equal(chooseOption(["Yes and I am local", "Yes but I would need to relocate"], "Yes"), null);
+});
+
+test("a list of kinds of work status takes only the choice naming the status the user chose", () => {
+  const list = ["I am a U.S. citizen or permanent resident (Green Card holder)", "I am authorized to work in the U.S. under CPT (Curricular Practical Training) for the duration of my academic program", "I currently hold OPT and will require H-1B sponsorship in the future", "I currently hold STEM OPT and will require H-1B sponsorship in the future", "I am not currently authorized to work in the U.S."];
+  const saved = "I am a U.S. citizen or permanent resident (Green Card holder)";
+  assert.equal(chooseOwnOption("work_status", list, saved), list[0]);
+  assert.equal(chooseOwnOption("work_status", list, "I am on CPT"), list[1]);
+  assert.equal(chooseOwnOption("work_status", list, "I currently hold OPT"), list[2]);
+  assert.equal(chooseOwnOption("work_status", list, "I currently hold STEM OPT"), list[3]);
+  assert.equal(chooseOwnOption("work_status", ["Yes", "No"], saved), null);
+  assert.equal(chooseOwnOption("work_status", list, "something else"), null);
+});
+
+test("a question about someone else's name is never filled with the user's own", () => {
+  const ask = (label: string) => planField({ index: 0, label, kind: "text", required: false, options: [] });
+  assert.notEqual((ask("If you were referred by someone, please put their full name here.") as { answerKey?: string }).answerKey, "full_name");
+  assert.notEqual((ask("Referrer name") as { answerKey?: string }).answerKey, "full_name");
+  assert.equal((ask("Full name") as { answerKey?: string }).answerKey, "full_name");
+});
+
+test("a question listing countries the user may work in is picked from their own saved list, never typed", () => {
+  const ask = (kind: string) => planField({ index: 0, label: "In what countries are you legally authorized to work in?", kind, required: true, options: [] }) as { action: string; answerKey?: string; sensitive?: true };
+  assert.equal(ask("combobox").action, "fill");
+  assert.equal(ask("combobox").answerKey, "authorized_countries");
+  assert.equal(ask("combobox").sensitive, true);
+  // In a box that takes typing, it is the user's to write.
+  assert.equal(ask("text").action, "leave");
+});
+
+/** Private questions copied from live forms, each of which has a saved answer the filler may pick from a list. */
+const PRIVATE_QUESTIONS: readonly (readonly [label: string, key: string])[] = [
+  ["What are your preferred gender pronouns? (She/Her/Hers; He/Him/His; They/Them/Theirs, etc.)", "pronouns"],
+  ["Pronouns", "pronouns"],
+  ["Gender", "gender"],
+  ["What is your gender?", "gender"],
+  ["Are you a protected veteran?", "veteran"],
+  ["Veteran Status:", "veteran"],
+  ["Race/Ethnicity", "race"],
+  ["Are you Hispanic/Latino?", "hispanic_latino"],
+  ["Disability status", "disability"],
+  ["Are you legally authorized to work in the United States?", "authorized_to_work"],
+  ["Will you now or in the future require visa sponsorship?", "requires_sponsorship"],
+  ["Country of citizenship", "citizenship"],
+  ["In what countries are you legally authorized to work?", "authorized_countries"],
+  ["Since obtaining your most recent citizenship, did you afterwards become a permanent resident in any other country/region?", "resident_elsewhere"],
+];
+/** Every kind of field that takes typing, as the field reader names them. */
+const TYPED_KINDS = ["text", "textarea", "email", "tel", "url", "number", "date", "prefilled", "password"];
+
+test("no private answer is ever planned for a box that takes typing, whatever it asks", () => {
+  for (const [label, wanted] of PRIVATE_QUESTIONS) {
+    for (const kind of TYPED_KINDS) {
+      const plan = planField(field(label, kind));
+      assert.equal(plan.action, "leave", `${label} (${kind})`);
+      // The form browser keeps the value of such a field out of what a model sees by these words.
+      assert.match(plan.action === "leave" ? plan.reason : "", /work-authorization|personal question/, `${label} (${kind})`);
+      assert.equal(plan.action === "leave" && !!(plan.ask || plan.own), false, `${label} (${kind}) must not be remembered`);
+    }
+    // The same question with a list of choices uses the user's own saved answer.
+    for (const kind of ["select", "radio", "yesno", "combobox"]) {
+      const plan = planField(field(label, kind));
+      assert.equal(plan.action === "fill" && plan.answerKey, wanted, `${label} (${kind})`);
+      assert.equal(plan.action === "fill" && plan.sensitive, true, `${label} (${kind})`);
+    }
+    assert.equal(isPrivateQuestion(label), true, label);
+  }
+});
+
+test("pronouns are read before gender, and a pronouns box never gets the gender answer", () => {
+  assert.equal(key("What are your preferred gender pronouns? (She/Her/Hers; He/Him/His; They/Them/Theirs, etc.)", "select"), "pronouns");
+  assert.equal(key("Gender pronouns", "combobox"), "pronouns");
+  assert.equal(key("What are your preferred gender pronouns?", "text"), null);
+});
+
+test("a former employee's ID, how to say a name, and a long question naming GitHub are not standing answers", () => {
+  assert.equal(key("If you currently work, or have previously worked, at Northwind or a company acquired by Northwind, please provide your Employee ID (EID).", "text"), null);
+  assert.equal(key("Have you previously worked at Northwind?", "text"), null);
+  assert.equal(key("Have you previously worked at Northwind?", "select"), "employed_before");
+  assert.equal(key("Name Pronunciation"), null);
+  assert.equal(key("Phonetic spelling of your name"), null);
+  // How to say a name is not a personal question like pronouns: once answered, it may be remembered and typed again.
+  const pronounce = planField(field("Name Pronunciation | How do you pronounce your name?"));
+  assert.equal(pronounce.action === "leave" && pronounce.ask, true);
+  assert.equal(isPrivateQuestion("Name Pronunciation | How do you pronounce your name?"), false);
+  assert.equal(key("Share 2–3 of your open-source contributions with links (GitHub PRs, issues, or projects you maintain), and a quick note on your role.", "textarea"), null);
+  assert.equal(key("GitHub profile URL"), "github");
+  assert.equal(key("Please share a link to your GitHub profile so we can see your work", "text"), "github");
+});
+
+test("a question naming mobile apps is not the phone box", () => {
+  // Seen on a live Ashby form: a phone number must never be typed into this box.
+  assert.equal(key("Have you contributed to a mobile app(s) and/or several features that reached at least 100,000 users?", "text"), null);
+  assert.equal(key("Do you have a minimum of 2 years of mobile engineering experience, not including internships?", "yesno"), null);
+  assert.equal(key("Mobile phone", "tel"), "phone");
+  assert.equal(key("Mobile", "tel"), "phone");
+  assert.equal(key("Cell"), "phone");
+  assert.equal(key("Phone number (we will only call you about this application)"), "phone");
+});
+
+test("a phone box already set to the user's country takes the number as saved; one set elsewhere gets the code", async () => {
+  const { phoneSetTo } = await import("./forms.ts");
+  const us = ["united states", "united states of america", "usa", "us"];
+  assert.equal(phoneSetTo("Select country. Currently United States +1", "+1", us), true);
+  assert.equal(phoneSetTo("United States: +1", "+1", us), true);
+  assert.equal(phoneSetTo("+31", "+1", us), false);
+  assert.equal(phoneSetTo("Select country calling code: Netherlands", "+1", us), false);
+  assert.equal(phoneSetTo("+12", "+1", us), false);
+  assert.equal(phoneSetTo("United States Minor Outlying Islands", "+1", us), false);
+  assert.equal(phoneSetTo("a country list", "+1", us), false);
+});
+
+test("a phone's country code comes from the user's saved country, or a place in a US state", async () => {
+  const { ownDiallingCode } = await import("./match.ts");
+  assert.equal(ownDiallingCode("United States"), "+1");
+  assert.equal(ownDiallingCode("Kenya"), "+254");
+  assert.equal(ownDiallingCode("", "Austin, TX"), "+1");
+  assert.equal(ownDiallingCode("", "Austin, Texas, United States"), "+1");
+  assert.equal(ownDiallingCode("", "Austin"), null);
+  assert.equal(ownDiallingCode("", ""), null);
+  // A saved country Tukole has no code for is not overruled by the place.
+  assert.equal(ownDiallingCode("Atlantis", "Austin, TX"), null);
+});
+
+test("the user's saved country is matched only to the choice naming that country alone", () => {
+  const list = ["I am legally authorized to work in the US.", "I am legally authorized to work in Canada.", "I am legally authorized to work in both the US and Canada.", "No, I am not legally authorized to work in either the US or Canada."];
+  assert.equal(chooseOwnOption("authorized_countries", list, "United States"), list[0]);
+  assert.equal(chooseOwnOption("authorized_countries", list, "Kenya"), null);
+});
+
+test("every private question is the user's alone: never remembered, never a standing answer, kept from a model", async () => {
+  const { isOpenQuestion } = await import("./match.ts");
+  // The first three are seen on live forms (Greenhouse, Recruitee). None may be answered once and remembered,
+  // typed or picked again, or read back to a model.
+  for (const label of [
+    "What is your military status?",
+    "Do you identify as part of the LGBTQ+ community?",
+    "If you selected valid work permit, please specify which type",
+    "Are you a U.S. permanent resident?",
+    "Do you have any immigration restrictions?",
+    "Do you identify as transgender?",
+    "Sex",
+    "Nationality",
+    "Do you currently hold an H-1B?",
+    "Are you on OPT or CPT?",
+    "Do you have a green card?",
+    "Do you hold permanent residence in the United States?",
+    "Are you a U.S. person as defined by ITAR/EAR?",
+    "This role is subject to export control regulations. Please confirm your status.",
+    "How old are you?",
+    "Marital status",
+    "Religion",
+    "Why are you applying? Please also describe your visa situation.",
+  ]) {
+    for (const kind of ["text", "textarea", "select", "radio", "combobox", "yesno"]) {
+      const plan = planField(field(label, kind, kind === "select" || kind === "radio" ? ["Yes", "No"] : []));
+      assert.equal(plan.action, "leave", `${label} (${kind})`);
+      assert.match(plan.action === "leave" ? plan.reason : "", /work-authorization|personal question/, `${label} (${kind})`);
+      assert.equal(plan.action === "leave" && !!(plan.ask || plan.own), false, `${label} (${kind}) must not be remembered`);
+    }
+    assert.equal(isPrivateQuestion(label), true, label);
+    assert.equal(isOpenQuestion({ label, kind: "textarea" }), false, label);
+  }
+  // A list whose choices name a private matter is private, whatever its label reads (an unlabelled EEO group).
+  const unlabelled = planField(field("Please select", "radio", ["I am a protected veteran", "I am not a protected veteran", "I don't wish to answer"]));
+  assert.equal(unlabelled.action === "fill" ? unlabelled.sensitive : unlabelled.action === "leave" && /work-authorization|personal question/.test(unlabelled.reason), true);
+  const byOptions = planField(field("How did you hear about us?", "select", ["Company website", "Veterans job fair"]));
+  assert.equal(byOptions.action === "leave" && !byOptions.ask, true);
+  // Ordinary words that only look alike are not private.
+  for (const label of ["Would you like to opt in to text messages about your application?", "Experience with CPT coding?", "Name Pronunciation", "Essex office or remote?", "Years of experience with mobile apps"]) {
+    assert.equal(isPrivateQuestion(label), false, label);
+  }
+});
+
+test("a disability accommodation question and sponsorship for another country are not the saved answers", () => {
+  // The saved disability answer is about the user's status, not what the interview needs.
+  const accommodation = planField(field("Will you require any reasonable accommodations during the interview process due to a disability?", "select", ["Yes", "No"]));
+  assert.equal(accommodation.action, "leave");
+  assert.match(accommodation.action === "leave" ? accommodation.reason : "", /personal question/);
+  // The saved sponsorship answer is about the US.
+  for (const label of ["Will you require sponsorship now or in the future to work in a country other than the US?", "Will you need visa sponsorship to work outside your home country?"]) {
+    const plan = planField(field(label, "select", ["Yes", "No"]));
+    assert.equal(plan.action, "leave", label);
+    assert.match(plan.action === "leave" ? plan.reason : "", /work-authorization/, label);
+  }
+  // The plain questions still use the saved answers.
+  assert.equal(key("Disability status", "select"), "disability");
+  assert.equal(key("Will you now or in the future require visa sponsorship?", "select"), "requires_sponsorship");
+});

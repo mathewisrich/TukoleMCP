@@ -1,0 +1,37 @@
+# Security
+
+Tukole handles personal data: resumes, contact details and private answers to application questions. It also opens web pages and fills forms. Reports about anything that could expose that data, send something the user did not approve, or let a web page steer Tukole are taken seriously.
+
+## Reporting a problem
+
+Report security problems privately through GitHub: open [Report a vulnerability](https://github.com/mathewisrich/TukoleMCP/security/advisories/new) (the repository's **Security** tab). Please do not open a public issue, discussion or pull request about it.
+
+Include:
+
+- the Tukole version (`tukole-mcp@x.y.z`, not "latest") and your Node.js version,
+- the MCP client you used and your operating system,
+- the steps to reproduce it, with a job posting or page that shows it if there is one,
+- what it could expose or cause.
+
+Leave out your own resume, answers and contact details. Use the test applicant (Test Candidate, test@example.com) instead.
+
+## What happens next
+
+- You get a reply within 72 hours saying the report has arrived.
+- We confirm the problem, agree on its severity with you, and work on a fix in a private fork.
+- The fix ships in a new release. The advisory is published with it and credits you, unless you ask not to be named.
+
+## Supported versions
+
+Only the latest release gets security fixes. Pin your install to it, as the README's configs do, and update when a new release comes out.
+
+## What counts
+
+- A private answer, or a line marked private, reaching the model, a tool result, a log or a picture of a form.
+- A form submitted, a message sent or a file overwritten without the user's own approval.
+- Text in a job posting or web page changing what Tukole does.
+- Tukole opening a page it should never open: LinkedIn, Indeed, Glassdoor, ZipRecruiter, Workday, or an address on the user's own network.
+- Tukole's browser reusing a profile, cookies or logins from the user's own browser.
+- A captcha or bot check being worked around.
+
+Bugs in the [MCP TypeScript SDK](https://github.com/modelcontextprotocol/typescript-sdk/security), [Playwright](https://github.com/microsoft/playwright/security) or Chromium belong with those projects. Tell us too if Tukole needs to update or work around one.

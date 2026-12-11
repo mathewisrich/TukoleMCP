@@ -1,0 +1,14 @@
+{
+ "status": 200,
+ "data": {
+  "id": 274922258344,
+  "name": "Account Manager, SMB",
+  "department": "Small & Medium Business",
+  "postedTs": 1796947200,
+  "locations": [
+   "Milan, Milano, Italy"
+  ],
+  "jobDescription": "<p style=\"text-align:left\"><b>The Company</b></p><p style=\"text-align:inherit\"></p><p style=\"text-align:left\">PayPal has been revolutionizing commerce globally for more than 25 years. Creating innovative experiences that make moving money, selling, and shopping simple, personalized, and secure, PayPal empowers consumers and businesses in approximately 200 markets to join and thrive in the global economy. </p><p style=\"text-align:inherit\"></p><p style=\"text-align:left\">We operate a global, two-sided network at scale that connects hundreds of millions of merchants and consumers. We help merchants and consumers connect, transact, and complete payments, whether they are online or in person. PayP",
+  "workLocationOption": "onsite"
+ }
+}

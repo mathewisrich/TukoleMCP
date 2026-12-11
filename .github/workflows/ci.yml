@@ -1,0 +1,105 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Typecheck, docs and package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - name: The README's tool list matches the code
+        run: npm run docs:check
+      - name: The version is the same everywhere
+        run: npm run version:check
+      - name: Nothing in src writes to standard output, which carries the MCP protocol
+        run: |
+          if grep -rn --include='*.ts' 'console\.log(' src; then
+            echo "::error::Write logs with console.error. Standard output is the MCP channel."
+            exit 1
+          fi
+      - name: The package installs and runs
+        run: npm run verify:pack
+
+  test:
+    name: Test (${{ matrix.os }}, Node ${{ matrix.node }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        node: [22, 24, 26]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci
+      - name: Install Chromium and its system libraries for the browser tests
+        if: runner.os == 'Linux'
+        run: npm run browser -- --with-deps
+      - name: Install Chromium for the browser tests
+        if: runner.os != 'Linux'
+        run: npm run browser
+      - run: npm test
+      - run: npm run build
+      - name: The built server over stdio, with recorded jobs
+        run: npm run smoke -- --offline
+
+  oldest-node:
+    name: Built package on Node 22.13, the oldest supported
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22.13.0
+      - name: The built server over stdio on Node 22.13, with recorded jobs
+        run: node --experimental-strip-types scripts/smoke.ts --offline
+
+  ci-ok:
+    name: CI passed
+    if: always()
+    needs: [check, test, oldest-node]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every job passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          for result in $RESULTS; do
+            if [ "$result" != "success" ]; then
+              echo "::error::A job did not pass: $RESULTS"
+              exit 1
+            fi
+          done

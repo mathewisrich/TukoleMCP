@@ -1,0 +1,458 @@
+import path from "node:path";
+import { attachFile, clearBox, dayFor, fillText, holdingSubmits, listChoices, phoneCountry, phoneSetTo, pickOption, presentMarks, refuseCookies, searchChoice, searchPick, valuesOf, type FormRoot } from "./forms.ts";
+import {
+  chooseOption,
+  chooseOwnOption,
+  countryNames,
+  ENTRY_ANSWER_KEYS,
+  isPrivateQuestion,
+  ownDiallingCode,
+  ownSearchTexts,
+  placeChoice,
+  planField,
+  questionKey,
+  resumeField,
+  schoolChoice,
+  searchTextsFor,
+  tickedBy,
+  tickLists,
+  type FormField,
+} from "./match.ts";
+import { withoutAccents } from "../strings.ts";
+
+/** What happened to one field of an application form. */
+export interface FilledField {
+  label: string;
+  kind: string;
+  required: boolean;
+  /** filled: typed in from a saved answer. needs_you: left for the user. */
+  action: "filled" | "needs_you";
+  /** Which saved answer was used, when one was. */
+  answerKey: string | null;
+  /** Why it was left, or what was typed. */
+  note: string;
+  /** True when what was put in is a legal or personal statement the user should look at before sending. */
+  sensitive: boolean;
+  /** True when the user can answer this once and have it remembered for every later form. */
+  ask: boolean;
+}
+
+/** Fields that take typing. A number box ("Start date year", "Years of experience") and a date box are among them. */
+const TYPED = new Set(["text", "email", "tel", "url", "textarea", "number", "date"]);
+
+/**
+ * In one entry of an education or work list, only these saved answers are used, and only in the first
+ * entry: the school, degree, employer and title the user saved are their latest, and the first school's
+ * dates as the resume gives them (ENTRY_ANSWER_KEYS in match.ts). Any other date, a place or a summary there
+ * belongs to that one school or job, so it is never taken from a saved or remembered answer.
+ */
+const ENTRY_KEYS: ReadonlySet<string> = ENTRY_ANSWER_KEYS;
+/** Saved answers that may be added to a search box's list when the list does not have them (Kula's Add and select). */
+const ADDABLE_KEYS: ReadonlySet<string> = new Set(["school", "current_company"]);
+
+/** What a field should hold once the fill is done, so it can be read back. */
+type Want =
+  | { how: "text" | "choice"; value: string }
+  | { how: "phone"; value: string; code: string | null }
+  | { how: "date"; value: string; day: Date }
+  | { how: "file" | "ticked"; value: string };
+
+const digits = (text: string): string => text.replace(/\D+/g, "");
+const words = (text: string): string => withoutAccents(text.toLowerCase()).replace(/^https?:\/\/(www\.)?/, "").replace(/\/+$/, "").replace(/[^a-z0-9@]+/g, " ").trim();
+const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+
+/**
+ * Whether a question asks which country the user lives in ("Country", "Country of residence", "Which country are
+ * you based in?"), and not where they would move to, work from or may work: only then is their saved country an answer.
+ */
+export function livesIn(question: string): boolean {
+  const q = question.toLowerCase().replace(/\s+/g, " ").trim();
+  if (!/\bcountr(y|ies)\b/.test(q) || /relocat|\bmove\b|willing|open to|prefer|interested|\bwork(ing)?\b|travel|hire|hiring/.test(q)) return false;
+  return /^(your )?(current )?country( of residence)?\??$/.test(q) || /\b(live|living|reside|residing|residence|based|located)\b/.test(q);
+}
+
+/** A phone number with the user's own country code in front, unless it already has one. */
+export function withCode(phone: string, code: string): string {
+  if (/^\s*\+/.test(phone)) return phone.trim();
+  const own = digits(code);
+  // "1 555 555 0100" already starts with the US code; the rest is the number.
+  const national = digits(phone).length > 10 && digits(phone).startsWith(own) ? phone.trim().replace(new RegExp(`^\\(?${own}\\)?[\\s.-]*`), "") : phone.trim();
+  return `${code} ${national}`;
+}
+
+/**
+ * Whether what a field holds after the fill is what was put in. Null when it is; otherwise why not.
+ * A box that is empty once it loses focus did not keep the answer; a phone box that shows another
+ * country's code, or a calendar that shows another month, holds a wrong one.
+ */
+export function heldWrong(want: Want, got: string | null): "empty" | "wrong" | "cut" | null {
+  if (got === null || got.trim() === "") return "empty";
+  switch (want.how) {
+    case "file":
+      return /^a file/.test(got) ? null : "wrong";
+    case "ticked":
+      return got === "ticked" ? null : "wrong";
+    case "phone": {
+      const typed = digits(want.value);
+      const shown = digits(got);
+      if (/^\s*\+/.test(got)) {
+        const full = /^\s*\+/.test(want.value) ? typed : want.code ? digits(want.code) + typed : null;
+        return full !== null && shown === full ? null : "wrong";
+      }
+      // The whole number must be there: a box that kept only "555-0100" lost the area code.
+      return shown.length >= Math.min(typed.length, 10) && (typed.endsWith(shown) || shown.endsWith(typed)) ? null : "wrong";
+    }
+    case "date": {
+      const year = String(want.day.getFullYear());
+      if (!got.includes(year)) return "wrong";
+      const month = want.day.getMonth();
+      const name = MONTHS[month]!;
+      if (new RegExp(`\\b(${name}|${name.slice(0, 3)})`, "i").test(got)) return null;
+      const numbers = (got.match(/\d+/g) ?? []).map(Number);
+      return numbers.includes(month + 1) ? null : "wrong";
+    }
+    case "choice": {
+      const a = words(got);
+      const w = words(want.value);
+      return a === w || ` ${a} `.includes(` ${w} `) || ` ${w} `.includes(` ${a} `) ? null : "wrong";
+    }
+    default: {
+      const a = words(got);
+      const w = words(want.value);
+      if (a === w) return null;
+      return w.startsWith(a) && a.length >= 1 ? "cut" : "wrong";
+    }
+  }
+}
+
+/** Raised when the filler is about to type into a box asking a private question. It never does. */
+class PrivateBox extends Error {}
+
+/**
+ * Types the saved answers into the fields they belong to and reports on every
+ * field. It only ever types into a field, picks a choice, or refuses a cookie
+ * banner that covers the form; it presses nothing else, so it cannot submit a
+ * form. Once done it reads every answer back after the box has lost focus, and
+ * one that the box did not keep, or kept wrong, is reported as left for the user.
+ */
+export async function fillForm(
+  root: FormRoot,
+  fields: readonly FormField[],
+  answers: ReadonlyMap<string, { label: string; value: string }>,
+  /** Answers the user gave before, by question key. */
+  remembered: ReadonlyMap<string, string> = new Map(),
+  signal?: AbortSignal,
+  /** The resume made for this job, as a file on this machine, when there is one. */
+  resumePath: string | null = null,
+): Promise<FilledField[]> {
+  // No click made while filling (a Yes/No button, a choice, a calendar day) may send the form.
+  return holdingSubmits(root, () => fillHeld(root, fields, answers, remembered, signal, resumePath));
+}
+
+async function fillHeld(
+  root: FormRoot,
+  fields: readonly FormField[],
+  answers: ReadonlyMap<string, { label: string; value: string }>,
+  remembered: ReadonlyMap<string, string>,
+  signal: AbortSignal | undefined,
+  resumePath: string | null,
+): Promise<FilledField[]> {
+  const report: FilledField[] = [];
+  // What each filled field should hold, by its mark, with the line of the report that says it was filled.
+  const wants = new Map<number, { line: FilledField; want: Want; typed: boolean }>();
+  const filled = (line: FilledField, index: number, want: Want, typed: boolean): void => {
+    report.push(line);
+    wants.set(index, { line, want, typed });
+  };
+  // A cookie banner over the form swallows clicks and, as a modal, the typing too. It is refused first.
+  await refuseCookies(root).catch(() => "");
+
+  // Every word the filler types goes through here. A box asking about work authorization, citizenship
+  // or a personal matter never gets anything typed into it, whatever plan or remembered answer led here.
+  const typeInto = async (field: FormField, value: string): Promise<void> => {
+    if (isPrivateQuestion(field.label)) throw new PrivateBox();
+    await fillText(root, field.index, value);
+  };
+  const typedWant = (field: FormField, value: string): Want => (field.kind === "date" ? { how: "date", value, day: dayFor(value) } : { how: "text", value });
+
+  const resume = resumeField(fields);
+  // A question whose choices are tick boxes is handled as one question, not box by box. It is answered from
+  // what the user said before for that question; a list of countries is answered with the user's own country.
+  // Either way it is shown back as one line, and the other boxes are not listed as things left to do.
+  const partOfList = new Set<number>();
+  const tickedLines: { line: FilledField; indexes: number[] }[] = [];
+  for (const list of tickLists(fields)) {
+    for (const box of list.boxes) partOfList.add(box.index);
+    // "Which countries are you authorized to work in? (tick all)" or "I identify my race as (mark all that apply)":
+    // a private question is never ticked for the user, from a remembered answer or from where they live.
+    if (isPrivateQuestion(list.question) || list.boxes.some((b) => isPrivateQuestion(b.option))) {
+      report.push({ label: list.question, kind: "tick boxes", required: list.required, sensitive: true, ask: false, action: "needs_you", answerKey: null, note: "a work-authorization or personal question; yours to tick" });
+      continue;
+    }
+    const before = remembered.get(questionKey(list.question));
+    const country = answers.get("country")?.value ?? "";
+    const names = country ? countryNames(country) : [];
+    const mine = list.boxes.filter((b) => names.includes(b.option.trim().toLowerCase().replace(/\./g, "")));
+    // Only a question that names itself and asks which country the user lives in gets their country; a loose run of
+    // boxes whose question could not be read, or one asking where they would move or work, is theirs to say.
+    const named = !/^a list of \d+ tick boxes$/.test(list.question);
+    const tick = before !== undefined ? tickedBy(list, before) : named && mine.length === 1 && livesIn(list.question) ? [mine[0]!.index] : [];
+    const base = { label: list.question, kind: "tick boxes", required: list.required, sensitive: false };
+    if (tick.length === 0) {
+      report.push({ ...base, ask: true, action: "needs_you", answerKey: null, note: `tick any that apply: ${list.boxes.map((b) => b.option).join(" | ").slice(0, 300)}` });
+      continue;
+    }
+    try {
+      for (const index of tick) await root.locator(`[data-tukole-field="${index}"]`).first().check({ timeout: 3000, force: true });
+      const said = list.boxes.filter((b) => tick.includes(b.index)).map((b) => b.option).join(", ");
+      const line: FilledField = { ...base, ask: false, action: "filled", answerKey: before !== undefined ? null : "country", note: before !== undefined ? `ticked ${said}, as you answered before` : `ticked ${said}, from your saved country; check it is right for this question` };
+      report.push(line);
+      tickedLines.push({ line, indexes: tick });
+    } catch {
+      report.push({ ...base, ask: true, action: "needs_you", answerKey: null, note: "the boxes would not take a tick; do it yourself" });
+    }
+  }
+  for (const field of fields) {
+    signal?.throwIfAborted();
+    if (partOfList.has(field.index)) continue;
+    if (resume && field.index === resume.index) {
+      const base = { label: field.label || "Resume", kind: field.kind, required: field.required, ask: false };
+      if (!resumePath) {
+        report.push({ ...base, sensitive: false, action: "needs_you", answerKey: null, note: "no resume is approved for this job yet; make one and approve it, then fill again, or attach your own" });
+        continue;
+      }
+      try {
+        await attachFile(root, field.index, resumePath);
+        filled({ ...base, sensitive: true, action: "filled", answerKey: null, note: `attached ${path.basename(resumePath)}` }, field.index, { how: "file", value: path.basename(resumePath) }, false);
+      } catch {
+        report.push({ ...base, sensitive: false, action: "needs_you", answerKey: null, note: "the form would not take the file; attach it yourself" });
+      }
+      continue;
+    }
+    const plan = planField(field);
+    const sensitive = plan.action === "fill" && plan.sensitive === true;
+    const base = { label: field.label, kind: field.kind, required: field.required, sensitive, ask: plan.action === "leave" && plan.ask === true && field.entry === undefined };
+    const leave = (note: string, answerKey: string | null = null): void => {
+      report.push({ ...base, action: "needs_you", answerKey, note });
+    };
+    const inEntry = field.entry !== undefined;
+    if (plan.action === "leave") {
+      // An answer remembered for a question ("Start date") is never put into an education or work entry: there
+      // the same words ask about that one school or job.
+      const before = (plan.ask || plan.own) && !inEntry ? remembered.get(questionKey(field.label)) : undefined;
+      if (before === undefined) {
+        leave(inEntry && (plan.ask || plan.own) ? "part of an education or work entry; fill it from your resume" : plan.reason);
+        continue;
+      }
+      // The user answered this very question before: put the same answer in, exactly.
+      let want: Want | null = null;
+      let opened = true;
+      try {
+        if (TYPED.has(field.kind)) {
+          await typeInto(field, before);
+          want = typedWant(field, before);
+        } else if (field.kind === "select" || field.kind === "radio" || field.kind === "yesno") {
+          const option = chooseOption(field.options, before);
+          if (option) {
+            await pickOption(root, field, option);
+            want = { how: "choice", value: option };
+          }
+        } else if (field.kind === "combobox") {
+          let pick = await searchPick(root, field.index, before);
+          opened = pick.opened;
+          if (!pick.picked && pick.opened) {
+            const offered = await listChoices(root, field.index);
+            const same = chooseOption(offered.choices, before) ?? chooseOwnOption("", offered.choices, before);
+            if (same) pick = await searchPick(root, field.index, same);
+          }
+          if (pick.picked) want = { how: "choice", value: pick.picked };
+        }
+      } catch {
+        want = null;
+      }
+      if (want) filled({ ...base, action: "filled", answerKey: null, note: plan.own ? "your own written answer to this question; read it once more" : "your remembered answer" }, field.index, want, TYPED.has(field.kind));
+      else if (!opened) leave(`you answered “${before}” before, but the list would not open; pick it yourself`);
+      else leave(`you answered “${before}” before, but the form has no choice worded exactly so; pick it yourself`);
+      continue;
+    }
+    // In an education or work entry, only the first entry's school, degree, employer and title come from saved answers.
+    if (inEntry && (field.entry! > 0 || !ENTRY_KEYS.has(plan.answerKey))) {
+      leave("part of an education or work entry; fill it from your resume", plan.answerKey);
+      continue;
+    }
+    // Pronouns are given only where a form will not go in without them.
+    if (plan.answerKey === "pronouns" && !field.required) {
+      report.push({ ...base, ask: false, action: "needs_you", answerKey: "pronouns", note: "optional, so left empty as you asked" });
+      continue;
+    }
+    const answer = answers.get(plan.answerKey);
+    if (!answer || answer.value === "") {
+      // No saved detail, but the user may have answered this very question on an earlier form.
+      const before = sensitive || inEntry ? undefined : remembered.get(questionKey(field.label));
+      if (before !== undefined && TYPED.has(field.kind)) {
+        try {
+          await typeInto(field, before);
+          filled({ ...base, action: "filled", answerKey: null, note: "your remembered answer" }, field.index, typedWant(field, before), true);
+          continue;
+        } catch {
+          // Fall through to leaving it for the user.
+        }
+      }
+      leave(`you have not saved your ${answer?.label.toLowerCase() ?? plan.answerKey} yet`, plan.answerKey);
+      continue;
+    }
+    try {
+      let want: Want;
+      let note = sensitive ? `${answer.label}: ${answer.value}` : answer.label;
+      if (TYPED.has(field.kind)) {
+        // Never reached for a private answer (planField leaves those on a typed box); checked once more here.
+        if (sensitive) {
+          leave("a private question in a box you type into; yours to answer", plan.answerKey);
+          continue;
+        }
+        let text = answer.value;
+        if (plan.answerKey === "phone") {
+          // A phone box that carries a country code reads the number by the country it is set to: the number
+          // goes in with the user's own code ("+1 555 555 0100"), or not at all.
+          const code = ownDiallingCode(answers.get("country")?.value ?? "", answers.get("location")?.value ?? "");
+          const shown = /^\s*\+/.test(text) ? null : await phoneCountry(root, field.index);
+          if (shown !== null) {
+            if (!code) {
+              leave("the phone box asks for a country code, and neither your saved country nor your location says which; type the number yourself", "phone");
+              continue;
+            }
+            // A box already set to the user's own country takes the number as saved (Kula's box, set to the US, read
+            // "+1 555…" as "1 (555) 555-010"); a box set to another country, or one that does not say, gets the code.
+            const saved = answers.get("country")?.value.trim() ?? "";
+            // With no saved country, the code came from a place in a US state.
+            const names = saved ? countryNames(saved) : countryNames("United States");
+            if (!phoneSetTo(shown, code, names)) text = withCode(text, code);
+          }
+          want = { how: "phone", value: text, code };
+          if (text !== answer.value) note = `${answer.label}, with your country's code ${code}`;
+        } else {
+          want = typedWant(field, text);
+        }
+        await typeInto(field, text);
+      } else if (field.kind === "select" || field.kind === "radio" || field.kind === "yesno") {
+        const ownStatus = plan.answerKey === "authorized_to_work" ? (answers.get("work_status")?.value ?? "") : "";
+        const option =
+          sensitive || plan.answerKey === "employed_before"
+            ? (chooseOwnOption(plan.answerKey, field.options, answer.value) ?? (ownStatus ? chooseOwnOption("work_status", field.options, ownStatus) : null))
+            : chooseOption(field.options, answer.value);
+        if (!option) {
+          leave(
+            sensitive
+              ? `your saved answer is “${answer.value}”, but no single choice says exactly that; pick it yourself`
+              : "none of the choices matches your saved answer exactly",
+            plan.answerKey,
+          );
+          continue;
+        }
+        await pickOption(root, field, option);
+        want = { how: "choice", value: option };
+      } else if (field.kind === "combobox" && sensitive) {
+        let picked: string | null = null;
+        let opened = false;
+        for (const text of ownSearchTexts(plan.answerKey, answer.value)) {
+          const pick = await searchPick(root, field.index, text);
+          opened = opened || pick.opened;
+          picked = pick.picked;
+          if (picked || !pick.opened) break;
+        }
+        if (!picked && opened) {
+          // The box may word it its own way ("Black/African American (not Hispanic)"). Read what it offers and
+          // take the one choice that says the same, by the same rules as an ordinary list.
+          const offered = await listChoices(root, field.index);
+          // A list of kinds of work status takes the user's own chosen sentence, when they have saved one.
+          const status = plan.answerKey === "authorized_to_work" ? (answers.get("work_status")?.value ?? "") : "";
+          const same = chooseOwnOption(plan.answerKey, offered.choices, answer.value) ?? (status ? chooseOwnOption("work_status", offered.choices, status) : null);
+          if (same) picked = (await searchPick(root, field.index, same)).picked;
+        }
+        if (!picked) {
+          leave(opened ? `your saved answer is “${answer.value}”, but the list has no choice worded exactly so; pick it yourself` : "the list would not open; pick it yourself", plan.answerKey);
+          continue;
+        }
+        want = { how: "choice", value: picked };
+      } else if (field.kind === "combobox") {
+        // A saved detail goes into a search-and-pick box only when the list shows one choice that says the same.
+        let picked: string | null = null;
+        let added = false;
+        let opened = false;
+        const choose = plan.answerKey === "location" ? placeChoice : plan.answerKey === "school" ? (shown: readonly string[], wanted: string): number => { const exact = searchChoice(shown, wanted); return exact >= 0 ? exact : schoolChoice(shown, wanted); } : searchChoice;
+        const texts = searchTextsFor(plan.answerKey, answer.value);
+        for (const text of texts) {
+          const pick = await searchPick(root, field.index, text, { choose, wanted: answer.value });
+          opened = opened || pick.opened;
+          if (pick.picked) {
+            picked = pick.picked;
+            added = pick.added;
+            break;
+          }
+          if (!pick.opened) break;
+        }
+        if (!picked && opened) {
+          const offered = await listChoices(root, field.index);
+          const same = chooseOwnOption(plan.answerKey, offered.choices, answer.value) ?? chooseOption(offered.choices, answer.value);
+          if (same) picked = (await searchPick(root, field.index, same)).picked;
+          // Kula adds a name its list lacks: offered last, with the user's own words, and said so.
+          if (!picked && ADDABLE_KEYS.has(plan.answerKey)) {
+            const pick = await searchPick(root, field.index, answer.value, { choose: () => -1, allowAdd: true });
+            picked = pick.picked;
+            added = pick.added;
+          }
+        }
+        if (!picked) {
+          leave(opened ? `your saved ${answer.label.toLowerCase()} is “${answer.value}”, but the list has no single matching choice; pick it yourself` : `the list would not open; pick your ${answer.label.toLowerCase()} yourself`, plan.answerKey);
+          continue;
+        }
+        want = { how: "choice", value: picked };
+        if (added) note = `${answer.label}: the list did not have “${answer.value}”, so it was added as you wrote it; check it`;
+        else if (words(picked) !== words(answer.value)) note = `${answer.label}: picked “${picked}”`;
+      } else {
+        leave("a kind of field Tukole does not fill", plan.answerKey);
+        continue;
+      }
+      filled({ ...base, action: "filled", answerKey: plan.answerKey, note }, field.index, want, TYPED.has(field.kind));
+    } catch (err) {
+      leave(err instanceof PrivateBox ? "a private question in a box you type into; yours to answer" : "the field would not take the answer", plan.answerKey);
+    }
+  }
+
+  // Read every answer back once the boxes have lost focus: a box that throws typed words away on blur, or a
+  // calendar that picked another month, must not be reported as filled.
+  if (wants.size > 0 || tickedLines.length > 0) {
+    await root.evaluate(() => (document.activeElement as HTMLElement | null)?.blur?.()).catch(() => undefined);
+    await new Promise((resolve) => setTimeout(resolve, 800));
+    const indexes = [...wants.keys(), ...tickedLines.flatMap((t) => t.indexes)];
+    const present = await presentMarks(root, indexes).catch(() => new Set(indexes));
+    const held = await valuesOf(root, indexes).catch(() => null);
+    if (held) {
+      for (const [index, { line, want, typed }] of wants) {
+        // A field the page took away (it redrew the form) cannot be read back; it is left as reported.
+        if (!present.has(index)) continue;
+        const got = held.get(index) ?? null;
+        const problem = heldWrong(want, got);
+        if (!problem) continue;
+        line.action = "needs_you";
+        if (problem === "empty") {
+          line.note = typed ? "the box did not keep what was typed; type or pick it yourself" : "the choice did not stay; pick it yourself";
+          continue;
+        }
+        // A wrong value is taken out again where it can be, so a wrong answer never waits in the form.
+        const cleared = typed && (await clearBox(root, index));
+        const shown = (got ?? "").slice(0, 80);
+        line.note = problem === "cut"
+          ? `the box kept only “${shown}” of the answer${cleared ? " and was emptied" : ""}; put it in yourself`
+          : `the box shows “${shown}”, not what was put in${cleared ? ", so it was emptied" : ""}; put in the right one yourself`;
+      }
+      for (const { line, indexes: boxes } of tickedLines) {
+        if (boxes.some((i) => present.has(i) && held.get(i) !== "ticked")) {
+          line.action = "needs_you";
+          line.note = "the tick did not stay; tick it yourself";
+        }
+      }
+    }
+  }
+  return report;
+}

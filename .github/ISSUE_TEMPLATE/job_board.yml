@@ -1,0 +1,50 @@
+name: Job board not supported
+description: A company's jobs are on a job board or applicant tracking system that Tukole does not read.
+labels: [job board]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Tukole reads public job boards, the ones anyone can see without an account. It does not read LinkedIn, Indeed, Glassdoor, ZipRecruiter or Workday, and it does not get past captchas or bot checks.
+  - type: input
+    id: system
+    attributes:
+      label: Job board or applicant tracking system
+      description: Its name, if you know it.
+      placeholder: Example ATS
+    validations:
+      required: true
+  - type: input
+    id: example
+    attributes:
+      label: A public job board that uses it
+      description: The address of a company's job list on this system.
+      placeholder: https://jobs.example-ats.com/acme
+    validations:
+      required: true
+  - type: input
+    id: posting
+    attributes:
+      label: One job posting on it
+      placeholder: https://jobs.example-ats.com/acme/12345
+  - type: textarea
+    id: api
+    attributes:
+      label: Public API or feed, if you know one
+      description: Some systems publish a JSON or XML feed of a company's open jobs. A link to its documentation helps.
+  - type: dropdown
+    id: forms
+    attributes:
+      label: Do you also want Tukole to fill this system's application forms?
+      options:
+        - "No, finding the jobs is enough"
+        - "Yes"
+  - type: checkboxes
+    id: public
+    attributes:
+      label: Checks
+      options:
+        - label: The job list opens in a private browser window without logging in.
+          required: true
+        - label: It is not LinkedIn, Indeed, Glassdoor, ZipRecruiter or Workday.
+          required: true

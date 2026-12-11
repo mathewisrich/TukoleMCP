@@ -1,0 +1,692 @@
+{
+  "note": "The words Tukole recognises as skills, grouped by area. Each skill lists the ways it is written. Used to read job postings and to check that a reworded resume line names no skill the user's facts do not hold. Add to it freely: nothing else needs to change. looseInPostings lists everyday words that are left out when skills are counted across job postings, where \"pay\" and \"product\" are not skills.",
+  "looseInPostings": [
+    "pay",
+    "roles",
+    "product",
+    "customer",
+    "lead",
+    "led",
+    "performance",
+    "founder",
+    "founded",
+    "co-founder",
+    "cto"
+  ],
+  "skills": {
+    "languages": {
+      "TypeScript": [
+        "typescript",
+        "ts"
+      ],
+      "JavaScript": [
+        "javascript",
+        "js"
+      ],
+      "Python": [
+        "python"
+      ],
+      "SQL": [
+        "sql"
+      ],
+      "PHP": [
+        "php"
+      ],
+      "C++": [
+        "c++",
+        "cpp",
+        "c++17"
+      ],
+      "Java": [
+        "java"
+      ],
+      "Go": [
+        "go",
+        "golang"
+      ],
+      "Rust": [
+        "rust"
+      ],
+      "Kotlin": [
+        "kotlin"
+      ],
+      "Swift": [
+        "swift"
+      ],
+      "Ruby": [
+        "ruby"
+      ],
+      "Scala": [
+        "scala"
+      ],
+      "C#": [
+        "c#"
+      ]
+    },
+    "frontend": {
+      "React": [
+        "react",
+        "react.js",
+        "reactjs",
+        "react 19"
+      ],
+      "Next.js": [
+        "next.js",
+        "nextjs",
+        "next"
+      ],
+      "Tailwind CSS": [
+        "tailwind",
+        "tailwind css"
+      ],
+      "HTML/CSS": [
+        "html",
+        "css"
+      ],
+      "Three.js": [
+        "three.js",
+        "threejs",
+        "webgl"
+      ],
+      "Vue": [
+        "vue",
+        "vue.js"
+      ],
+      "Angular": [
+        "angular"
+      ],
+      "Redux": [
+        "redux"
+      ],
+      "Design systems": [
+        "design system",
+        "design systems",
+        "component library"
+      ],
+      "Accessibility": [
+        "accessibility",
+        "a11y",
+        "wcag"
+      ],
+      "Frontend": [
+        "frontend",
+        "front-end",
+        "front end",
+        "ui engineering",
+        "user interface",
+        "user interfaces"
+      ],
+      "Web performance": [
+        "web performance",
+        "core web vitals"
+      ],
+      "State management": [
+        "state management",
+        "zustand"
+      ],
+      "Internationalization": [
+        "internationalization",
+        "internationalisation",
+        "next-intl"
+      ],
+      "Design tokens": [
+        "design tokens",
+        "design token"
+      ],
+      "Responsive design": [
+        "responsive design",
+        "responsive"
+      ],
+      "Theming": [
+        "theming",
+        "dark mode"
+      ],
+      "Data visualization": [
+        "data visualization",
+        "data visualisation",
+        "chart.js",
+        "d3"
+      ],
+      "Container queries": [
+        "container queries"
+      ]
+    },
+    "mobile": {
+      "React Native": [
+        "react native"
+      ],
+      "Expo": [
+        "expo"
+      ],
+      "iOS": [
+        "ios",
+        "app store"
+      ],
+      "Android": [
+        "android",
+        "google play"
+      ],
+      "Mobile": [
+        "mobile",
+        "mobile app",
+        "mobile apps"
+      ]
+    },
+    "backend": {
+      "Node.js": [
+        "node.js",
+        "nodejs",
+        "node"
+      ],
+      "FastAPI": [
+        "fastapi"
+      ],
+      "Flask": [
+        "flask"
+      ],
+      "NestJS": [
+        "nestjs"
+      ],
+      "Django": [
+        "django"
+      ],
+      "Rails": [
+        "rails",
+        "ruby on rails"
+      ],
+      "Drupal": [
+        "drupal"
+      ],
+      "GraphQL": [
+        "graphql"
+      ],
+      "REST APIs": [
+        "rest",
+        "rest api",
+        "rest apis",
+        "restful",
+        "api design",
+        "apis"
+      ],
+      "gRPC": [
+        "grpc"
+      ],
+      "Webhooks": [
+        "webhook",
+        "webhooks"
+      ],
+      "Microservices": [
+        "microservices",
+        "microservice"
+      ],
+      "Distributed systems": [
+        "distributed systems",
+        "distributed system"
+      ],
+      "Backend": [
+        "backend",
+        "back-end",
+        "back end",
+        "server-side"
+      ],
+      "Full stack": [
+        "full stack",
+        "full-stack",
+        "fullstack"
+      ],
+      "Realtime": [
+        "realtime",
+        "real-time",
+        "websocket",
+        "websockets",
+        "socket.io"
+      ],
+      "Queues": [
+        "queue",
+        "queues",
+        "job queue",
+        "kafka",
+        "rabbitmq",
+        "sqs",
+        "skip locked"
+      ],
+      "Idempotency": [
+        "idempotent",
+        "idempotency",
+        "idempotency key"
+      ]
+    },
+    "data": {
+      "PostgreSQL": [
+        "postgresql",
+        "postgres"
+      ],
+      "MySQL": [
+        "mysql"
+      ],
+      "SQLite": [
+        "sqlite"
+      ],
+      "Supabase": [
+        "supabase"
+      ],
+      "Prisma": [
+        "prisma"
+      ],
+      "Redis": [
+        "redis"
+      ],
+      "MongoDB": [
+        "mongodb",
+        "mongo"
+      ],
+      "Row-level security": [
+        "row-level security",
+        "row level security",
+        "rls"
+      ],
+      "Data modeling": [
+        "data model",
+        "data modeling",
+        "data modelling",
+        "schema design",
+        "star schema",
+        "star-schema"
+      ],
+      "Migrations": [
+        "migration",
+        "migrations"
+      ],
+      "ETL / pipelines": [
+        "etl",
+        "data pipeline",
+        "data pipelines",
+        "ingestion",
+        "pipeline"
+      ],
+      "Pandas": [
+        "pandas"
+      ],
+      "Data warehouse": [
+        "data warehouse",
+        "warehouse",
+        "snowflake",
+        "bigquery"
+      ],
+      "Analytics": [
+        "analytics",
+        "dashboards",
+        "dashboard"
+      ]
+    },
+    "infrastructure": {
+      "AWS": [
+        "aws",
+        "amazon web services"
+      ],
+      "GCP": [
+        "gcp",
+        "google cloud"
+      ],
+      "Azure": [
+        "azure"
+      ],
+      "Docker": [
+        "docker",
+        "ddev"
+      ],
+      "Kubernetes": [
+        "kubernetes",
+        "k8s"
+      ],
+      "Terraform": [
+        "terraform"
+      ],
+      "CI/CD": [
+        "ci/cd",
+        "ci",
+        "continuous integration",
+        "github actions",
+        "deploy pipeline"
+      ],
+      "Vercel": [
+        "vercel"
+      ],
+      "Cloudflare": [
+        "cloudflare",
+        "cloudflare r2",
+        "cloudflare workers"
+      ],
+      "Linux": [
+        "linux",
+        "nginx",
+        "systemd",
+        "apache"
+      ],
+      "Observability": [
+        "observability",
+        "monitoring",
+        "logging",
+        "tracing",
+        "datadog"
+      ],
+      "Edge functions": [
+        "edge functions",
+        "edge function",
+        "deno",
+        "serverless"
+      ],
+      "Infrastructure": [
+        "infrastructure",
+        "platform engineering"
+      ],
+      "Reliability": [
+        "reliability",
+        "sre",
+        "uptime",
+        "incident",
+        "incident response",
+        "on-call"
+      ],
+      "Performance": [
+        "performance",
+        "latency",
+        "optimization",
+        "optimisation"
+      ]
+    },
+    "ai": {
+      "LLMs": [
+        "llm",
+        "llms",
+        "large language model",
+        "large language models",
+        "generative ai",
+        "genai"
+      ],
+      "AI agents": [
+        "agent",
+        "agents",
+        "agentic",
+        "multi-agent",
+        "ai agent",
+        "ai agents",
+        "agent harness"
+      ],
+      "Claude": [
+        "claude",
+        "anthropic",
+        "claude code"
+      ],
+      "OpenAI API": [
+        "openai",
+        "openai api",
+        "gpt"
+      ],
+      "Prompt engineering": [
+        "prompt",
+        "prompts",
+        "prompt engineering",
+        "prompt caching"
+      ],
+      "RAG": [
+        "rag",
+        "retrieval-augmented",
+        "retrieval augmented",
+        "retrieval"
+      ],
+      "Evals": [
+        "eval",
+        "evals",
+        "evaluation",
+        "evaluations",
+        "benchmark",
+        "benchmarks"
+      ],
+      "Fine-tuning": [
+        "fine-tuning",
+        "fine-tuned",
+        "fine tuning",
+        "qlora",
+        "lora",
+        "peft"
+      ],
+      "PyTorch": [
+        "pytorch"
+      ],
+      "Hugging Face": [
+        "hugging face",
+        "huggingface",
+        "transformers"
+      ],
+      "Machine learning": [
+        "machine learning",
+        "ml",
+        "deep learning",
+        "model training"
+      ],
+      "NLP": [
+        "nlp",
+        "tokenizer",
+        "tokenization",
+        "natural language"
+      ],
+      "Tool use": [
+        "tool use",
+        "tool calling",
+        "function calling"
+      ],
+      "Guardrails": [
+        "guardrail",
+        "guardrails",
+        "safety"
+      ],
+      "Ollama / local models": [
+        "ollama",
+        "local model",
+        "local models"
+      ],
+      "Groq": [
+        "groq",
+        "llama"
+      ],
+      "MCP": [
+        "mcp",
+        "model context protocol"
+      ]
+    },
+    "payments": {
+      "Payments": [
+        "payment",
+        "payments",
+        "pay",
+        "checkout",
+        "payouts",
+        "payout"
+      ],
+      "Ledger": [
+        "ledger",
+        "ledgers",
+        "double-entry",
+        "accounting"
+      ],
+      "Billing / subscriptions": [
+        "billing",
+        "subscription",
+        "subscriptions",
+        "recurring",
+        "invoicing",
+        "dunning"
+      ],
+      "Mobile money": [
+        "mobile money",
+        "momo",
+        "mtn",
+        "m-pesa",
+        "mpesa"
+      ],
+      "Payment gateways": [
+        "paystack",
+        "stripe",
+        "adyen",
+        "payment gateway",
+        "gateway",
+        "gateways",
+        "pawapay"
+      ],
+      "Reconciliation": [
+        "reconciliation",
+        "reconciler",
+        "settlement"
+      ],
+      "Fintech": [
+        "fintech",
+        "financial services",
+        "banking",
+        "money movement",
+        "treasury"
+      ],
+      "Fraud / risk": [
+        "fraud",
+        "risk",
+        "kyc",
+        "aml",
+        "compliance"
+      ],
+      "Cards": [
+        "card",
+        "cards",
+        "issuing"
+      ],
+      "Crypto": [
+        "crypto",
+        "blockchain",
+        "wallet",
+        "ecdsa"
+      ]
+    },
+    "security": {
+      "Security": [
+        "security",
+        "secure",
+        "vulnerability",
+        "vulnerabilities",
+        "cve"
+      ],
+      "Cryptography": [
+        "cryptography",
+        "encryption",
+        "aes",
+        "hmac",
+        "sha-256",
+        "pbkdf2",
+        "openssl"
+      ],
+      "Authentication": [
+        "authentication",
+        "auth",
+        "oauth",
+        "sso",
+        "saml"
+      ],
+      "Access control": [
+        "access control",
+        "permissions",
+        "roles",
+        "rbac"
+      ]
+    },
+    "practice": {
+      "Testing": [
+        "test",
+        "tests",
+        "testing",
+        "unit tests",
+        "vitest",
+        "jest",
+        "pytest"
+      ],
+      "Playwright": [
+        "playwright",
+        "end-to-end",
+        "e2e"
+      ],
+      "System design": [
+        "system design",
+        "architecture",
+        "architected",
+        "architect"
+      ],
+      "Code review": [
+        "code review",
+        "code reviews"
+      ],
+      "Mentoring": [
+        "mentor",
+        "mentoring",
+        "mentorship"
+      ],
+      "Leadership": [
+        "lead",
+        "led",
+        "leadership",
+        "founder",
+        "founded",
+        "co-founder",
+        "cto"
+      ],
+      "Product sense": [
+        "product",
+        "user research",
+        "customer"
+      ],
+      "Open source": [
+        "open source",
+        "open-source",
+        "npm"
+      ],
+      "Upgrades / migration": [
+        "upgrade",
+        "upgraded",
+        "legacy"
+      ],
+      "Startups": [
+        "startup",
+        "startups",
+        "zero to one",
+        "0 to 1",
+        "early-stage"
+      ],
+      "Multi-tenant SaaS": [
+        "multi-tenant",
+        "multitenant",
+        "saas"
+      ],
+      "E-commerce": [
+        "e-commerce",
+        "ecommerce",
+        "shopify"
+      ],
+      "Localization": [
+        "localization",
+        "localisation",
+        "i18n",
+        "translation"
+      ],
+      "Compliance reporting": [
+        "ipeds",
+        "ferpa",
+        "compliance reporting"
+      ],
+      "3D / graphics": [
+        "3d",
+        "graphics",
+        "rendering"
+      ],
+      "Desktop apps": [
+        "electron",
+        "desktop app"
+      ]
+    }
+  }
+}

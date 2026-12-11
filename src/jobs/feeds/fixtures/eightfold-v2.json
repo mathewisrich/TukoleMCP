@@ -1,0 +1,41 @@
+{
+ "count": 2,
+ "positions": [
+  {
+   "id": 790298014263,
+   "name": "AI Engineer 6 - AI Foundation & Tooling, Ads Platform",
+   "posting_name": "AI Engineer 6 - AI Foundation & Tooling, Ads Platform",
+   "location": "Los Gatos,California,United States of America",
+   "locations": [
+    "Los Gatos,California,United States of America"
+   ],
+   "department": "Data & Insights",
+   "business_unit": "Streaming",
+   "t_update": 1779148800,
+   "t_create": 1721692800,
+   "ats_job_id": "AJRT30201",
+   "display_job_id": "AJRT30201",
+   "job_description": "",
+   "work_location_option": "onsite",
+   "canonicalPositionUrl": "https://explore.jobs.netflix.net/careers/job/790298014263"
+  },
+  {
+   "id": 790320005409,
+   "name": "Engineering Manager - Telemetry and Data Infrastructure",
+   "posting_name": "Engineering Manager - Telemetry and Data Infrastructure",
+   "location": "Remote, United States",
+   "locations": [
+    "Remote, United States"
+   ],
+   "department": "Engineering",
+   "business_unit": "Streaming",
+   "t_update": 1796860800,
+   "t_create": 1796860800,
+   "ats_job_id": "JR44070",
+   "display_job_id": "JR44070",
+   "job_description": "",
+   "work_location_option": "remote_local",
+   "canonicalPositionUrl": "https://explore.jobs.netflix.net/careers/job/790320005409"
+  }
+ ]
+}

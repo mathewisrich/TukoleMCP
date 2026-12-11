@@ -1,0 +1,74 @@
+{
+ "id": "744000166240314",
+ "name": "Sales Operations Manager",
+ "uuid": "a488636d-5cd5-43f4-af43-e35563b09251",
+ "jobId": "48879d69-d936-42b2-a1d8-4d81c8cbaa89",
+ "jobAdId": "ccdba97a-f464-4933-bdf4-b53ae6ff4432",
+ "defaultJobAd": true,
+ "refNumber": "JB0076182",
+ "company": {
+  "name": "ServiceNow",
+  "identifier": "ServiceNow"
+ },
+ "location": {
+  "city": "New York",
+  "region": "NEW YORK",
+  "country": "us",
+  "address": "50 Hudson Yards, 74th Floor",
+  "postalCode": "10001",
+  "remote": true,
+  "hybrid": false,
+  "fullLocation": "New York, NEW YORK, United States"
+ },
+ "releasedDate": "2026-12-09T14:28:53.054Z",
+ "creator": {
+  "name": "",
+  "avatarUrl": ""
+ },
+ "postingUrl": "https://jobs.smartrecruiters.com/ServiceNow/744000166240314-sales-operations-manager",
+ "applyUrl": "https://jobs.smartrecruiters.com/ServiceNow/744000166240314-sales-operations-manager?oga=true",
+ "referralUrl": "https://jobs.smartrecruiters.com/external-referrals/company/ServiceNow/publication/a488636d-5cd5-43f4-af43-e35563b09251?dcr_ci=ServiceNow",
+ "jobAd": {
+  "sections": {
+   "companyDescription": {
+    "title": "Company Description",
+    "text": "<p>It all started when engineer Fred Luddy wrote code that automated a tedious task for his coworker, Phyllis. She cried tears of joy. That moment inspired Fred to build a company that could do that for everyone—freeing people from busywork so they could focus on meaningful work. Today, ServiceNow i"
+   },
+   "jobDescription": {
+    "title": "Job Description",
+    "text": "<p><strong>What you get to do in this role:</strong></p><ul><li><strong>Optimize Sales Processes &amp; Efficiency:</strong>&#xa0;Identify systemic bottlenecks and collaborate with BI and Tech Systems teams to design, test, and implement scalable, automated solutions.</li><li><strong>Master Sales For"
+   },
+   "qualifications": {
+    "title": "Qualifications",
+    "text": "<p><strong>To be successful in this role you have:</strong></p><ul><li><strong>Experience:</strong>&#xa0;5+ years in a Sales Operations, Commercial Operations, or Revenue Operations role—ideally within a high-growth SaaS or tech environment.</li><li><strong>Technical Capability:</strong>&#xa0;Advanc"
+   },
+   "additionalInformation": {
+    "title": "Additional Information",
+    "text": "<p><strong>Work Personas</strong></p><p>We approach our distributed world of work with flexibility and trust. Work personas (flexible, remote, or required in office) are categories that are assigned to ServiceNow employees depending on the nature of their work and their assigned work location. "
+   }
+  }
+ },
+ "active": true,
+ "visibility": "PUBLIC",
+ "industry": {
+  "id": "it_and_services",
+  "label": "Information Technology And Services"
+ },
+ "function": {
+  "id": "sales",
+  "label": "Sales"
+ },
+ "experienceLevel": {
+  "id": "not_applicable",
+  "label": "Not Applicable"
+ },
+ "typeOfEmployment": {
+  "id": "permanent",
+  "label": "Full-time"
+ },
+ "language": {
+  "code": "en",
+  "label": "English",
+  "labelNative": "English (US)"
+ }
+}

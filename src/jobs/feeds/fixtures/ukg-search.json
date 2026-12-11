@@ -1,0 +1,85 @@
+{
+ "opportunities": [
+  {
+   "Id": "8e6a5b6b-3b67-4ae1-a084-68f7d6bf14e8",
+   "Featured": false,
+   "Title": "Seasonal Holiday Retail Assistant Manager - Dolphin Mall",
+   "RequisitionNumber": "SEASO029030",
+   "FullTime": false,
+   "JobCategoryName": "Management",
+   "Locations": [
+    {
+     "Id": "0a58d5ab-24ae-5344-b7e6-3deaca989dc6",
+     "LocalizedName": "Dolphin Mall #0563",
+     "LocalizedLocationId": "0563",
+     "LocalizedDescription": "0563_Dolphin Mall",
+     "Address": {
+      "Line1": "11401 NW 12th Street",
+      "Line2": null,
+      "City": "Miami",
+      "PostalCode": "33172",
+      "State": {
+       "Code": "FL",
+       "Name": "Florida"
+      },
+      "Country": {
+       "Code": "USA",
+       "Name": "United States"
+      }
+     },
+     "DisplayName": true,
+     "DisplayAddress": true
+    }
+   ],
+   "PostedDate": "2026-12-11T03:27:24.776Z",
+   "BriefDescription": "We're looking for an energetic, customer-focused leader who can support and inspire a seasonal team, help oversee a high-volume Santa photo set, maintain smooth",
+   "MatchScore": 1,
+   "MatchedLocations": [],
+   "Distance": null,
+   "JobLocationType": null,
+   "OpportunityType": 0
+  },
+  {
+   "Id": "0328ab82-d549-4e01-bae8-06c03145542f",
+   "Featured": false,
+   "Title": "Seasonal Holiday Sales Associate - Dolphin Mall",
+   "RequisitionNumber": "SEASO029143",
+   "FullTime": false,
+   "JobCategoryName": "Sales",
+   "Locations": [
+    {
+     "Id": "0a58d5ab-24ae-5344-b7e6-3deaca989dc6",
+     "LocalizedName": "Dolphin Mall #0563",
+     "LocalizedLocationId": "0563",
+     "LocalizedDescription": "0563_Dolphin Mall",
+     "Address": {
+      "Line1": "11401 NW 12th Street",
+      "Line2": null,
+      "City": "Miami",
+      "PostalCode": "33172",
+      "State": {
+       "Code": "FL",
+       "Name": "Florida"
+      },
+      "Country": {
+       "Code": "USA",
+       "Name": "United States"
+      }
+     },
+     "DisplayName": true,
+     "DisplayAddress": true
+    }
+   ],
+   "PostedDate": "2026-12-11T03:27:01.007Z",
+   "BriefDescription": "We're looking for a Sales Associate/Photographer to help create unforgettable experiences on our Santa photo sets. In this role, you'll welcome families, engage",
+   "MatchScore": 1,
+   "MatchedLocations": [],
+   "Distance": null,
+   "JobLocationType": null,
+   "OpportunityType": 0
+  }
+ ],
+ "totalCount": 2,
+ "initialTotalOpportunitiesCount": 2,
+ "locations": []
+}

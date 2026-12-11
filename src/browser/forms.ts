@@ -1,0 +1,1075 @@
+// The functions passed to evaluate() run inside the page, so this one file needs the browser's types.
+/// <reference lib="dom" />
+import type { Frame, Page } from "playwright-core";
+import { tickLists, type FormField } from "./match.ts";
+import { escapeRegExp } from "../strings.ts";
+
+/** A page, or one frame inside it: many company sites show the form in a frame. */
+export type FormRoot = Page | Frame;
+
+/** The attribute that marks each field the reader found, so the filler can find it again. */
+const MARK = "data-tukole-field";
+/** The attribute put on the choices a search-and-pick box is showing, so one can be clicked. */
+const CHOICE = "data-tukole-choice";
+/** The attribute put for a moment on an element to be pressed in place of a field (its control, its label). */
+const PRESS = "data-tukole-press";
+
+/**
+ * Reads the fields of the form on a page: each one's label, kind, whether it
+ * is required, and its choices. It only looks; it changes nothing but a marker
+ * attribute on each field. A radio group is reported once, as one field.
+ */
+export async function readFields(page: FormRoot): Promise<FormField[]> {
+  return page.evaluate((mark) => {
+    const clean = (text: string | null | undefined): string => (text ?? "").replace(/\s+/g, " ").replace(/[*✱]+\s*$/, "").trim();
+    // Labels a widget gives itself that say what it is, not what it asks: they are no question.
+    const GENERIC = /^(textbox|text box|text field|input|search|search\.\.\.|search…|select|select\.\.\.|select…|select an option\.*…?|choose\.*|combobox|null|undefined)$/i;
+    const real = (text: string): string => (GENERIC.test(text) ? "" : text);
+
+    // Words a person can read: an svg's fallback text ("SVGs not supported by this browser.") is not part of a label.
+    const skipped = (node: Node): boolean => !!node.parentElement?.closest("svg, script, style, noscript");
+    const textOf = (el: Element | null | undefined): string => {
+      if (!el) return "";
+      let out = "";
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) if (!skipped(node)) out += node.textContent ?? "";
+      return clean(out);
+    };
+
+    // A label that wraps its field often wraps help text too; the question is its first piece of text.
+    const labelText = (label: Element): string => {
+      if (!label.querySelector("input, textarea, select")) return textOf(label);
+      const walker = document.createTreeWalker(label, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if (!skipped(node) && clean(node.textContent)) return clean(node.textContent);
+      }
+      return "";
+    };
+
+    // The words of the elements an aria-labelledby names. When some of them are the question's own label
+    // (an id ending in -label or _label), those alone: the others are help text ("Total 0 file selected").
+    const byIds = (ids: string | null | undefined): string => {
+      if (!ids) return "";
+      const parts = ids.split(/\s+/).map((id) => document.getElementById(id)).filter((p): p is HTMLElement => p !== null);
+      const own = parts.filter((p) => /[-_]label$/i.test(p.id));
+      return clean((own.length > 0 ? own : parts).map((p) => textOf(p)).join(" "));
+    };
+
+    // A file box is often labelled by its button ("Attach", "Upload"), with what it is for ("Resume/CV",
+    // "Cover Letter") written on the group around it. Two boxes both called "Attach" cannot be told apart.
+    const BUTTON_WORD = /^((attach|upload|choose|browse|select|add)( an?)?( new)?( files?)?s?|enter manually|dropbox|google drive|paste|drop or select\b.*|drag and drop\b.*|click to upload\b.*)$/i;
+    const fileHeading = (el: Element): string => {
+      const wrapped = byIds(el.closest("label")?.getAttribute("aria-labelledby"));
+      if (wrapped && !BUTTON_WORD.test(wrapped)) return wrapped;
+      const group = el.closest("[role='group'], fieldset, [class*='upload' i], [class*='file' i]");
+      const named = byIds(group?.getAttribute("aria-labelledby"));
+      if (named && !BUTTON_WORD.test(named)) return named;
+      const id = clean(`${el.getAttribute("id") ?? ""} ${el.getAttribute("name") ?? ""}`).toLowerCase();
+      if (/resume|cv\b/.test(id)) return "Resume/CV";
+      if (/cover/.test(id)) return "Cover Letter";
+      for (let node: Element | null = el.parentElement, depth = 0; node && depth < 5; node = node.parentElement, depth++) {
+        for (const near of Array.from(node.querySelectorAll("legend, label, [class*='label' i]"))) {
+          const text = textOf(near);
+          if (!near.contains(el) && text && text.length < 60 && !BUTTON_WORD.test(text)) return text;
+        }
+      }
+      return "";
+    };
+
+    // The block a field sits in on systems that draw a label and its box apart (Chakra on Kula: the label's
+    // "for" names another id), and Lever's question blocks.
+    const blockLabel = (el: Element): string => {
+      const block = el.closest(".chakra-form-control, [role='group']");
+      const label = block ? Array.from(block.querySelectorAll("label")).find((l) => !l.contains(el) && !l.querySelector("input, select, textarea")) : undefined;
+      if (label && real(textOf(label))) return real(textOf(label));
+      const lever = el.closest(".application-question")?.querySelector(".application-label .text, .application-label");
+      if (lever && !lever.contains(el) && real(textOf(lever))) return real(textOf(lever));
+      return "";
+    };
+
+    const labelOf = (el: Element): string => {
+      const input = el as HTMLInputElement;
+      const own = input.labels && input.labels.length > 0 ? real(labelText(input.labels[0]!)) : "";
+      if (own && input.type === "file" && BUTTON_WORD.test(own)) return fileHeading(el) || own;
+      if (own) return own;
+      // The names the page gives the field for screen readers: aria-labelledby first, as the accessibility rules do.
+      const labelled = real(byIds(el.getAttribute("aria-labelledby")));
+      if (labelled) return labelled;
+      const aria = real(clean(el.getAttribute("aria-label")));
+      if (aria) return aria;
+      // A choice drawn over a hidden radio or tick box (Rippling's sms_opt_in) is named by what stands for it.
+      const standIn = el.closest("[role='radio'], [role='checkbox']");
+      const drawn = standIn && standIn !== el ? real(byIds(standIn.getAttribute("aria-labelledby"))) || real(clean(standIn.getAttribute("aria-label"))) : "";
+      if (drawn) return drawn;
+      if (input.type === "file") {
+        const heading = fileHeading(el);
+        if (heading) return heading;
+      }
+      const block = blockLabel(el);
+      if (block) return block;
+      // Fall back to the nearest label-like text in the field's own block.
+      for (let node: Element | null = el.parentElement, depth = 0; node && depth < 4; node = node.parentElement, depth++) {
+        const near = node.querySelector("label, legend, [class*='label' i]");
+        if (near && !near.contains(el) && real(textOf(near))) return real(textOf(near));
+      }
+      // A name made up by the page ("FnqjrCE2FL", Rippling's phone country list) says nothing a person can read.
+      const name = clean(el.getAttribute("name"));
+      const madeUp = /^[A-Za-z0-9]{8,}$/.test(name) && /[A-Z]/.test(name) && /[a-z]/.test(name) && /\d/.test(name);
+      const placeholder = real(clean(el.getAttribute("placeholder")));
+      if (placeholder) return placeholder;
+      // A list with no words of its own inside a phone number's block (Rippling's, showing "+1 US") is that number's
+      // country code, whatever name the page made up for it.
+      if ((el.getAttribute("role") === "combobox" || el.tagName === "SELECT") && el.closest("[data-testid*='phone' i], [class*='phone' i], [id*='phone' i]")) return "Phone country code";
+      return madeUp ? "" : real(name);
+    };
+
+    const groupLabel = (el: Element): string => {
+      const group = el.closest("fieldset, [role='radiogroup'], [role='group']");
+      if (group) {
+        if (real(clean(group.getAttribute("aria-label")))) return clean(group.getAttribute("aria-label"));
+        const named = real(byIds(group.getAttribute("aria-labelledby")));
+        if (named) return named;
+        const legend = group.querySelector("legend, [class*='label' i], label");
+        if (legend && !legend.querySelector("input") && real(textOf(legend))) return textOf(legend);
+      }
+      // Lever writes the question in the block's .application-label, outside the labels round each choice.
+      const lever = el.closest(".application-question")?.querySelector(".application-label .text, .application-label");
+      if (lever && !lever.querySelector("input")) return textOf(lever);
+      return "";
+    };
+
+    // The first sentence of the paragraph just before a block, when no other field stands between them.
+    const explanationBefore = (node: Element): string => {
+      for (let at: Element | null = node, depth = 0; at && depth < 5; at = at.parentElement, depth++) {
+        for (let prev = at.previousElementSibling, n = 0; prev && n < 2; prev = prev.previousElementSibling, n++) {
+          if (prev.querySelector("input, select, textarea, [role='combobox'], [role='radio'], [role='checkbox']")) return "";
+          const text = textOf(prev);
+          if (text) return (/^.{10,}?[.!?](?=\s|$)/.exec(text)?.[0] ?? text).slice(0, 150);
+        }
+      }
+      return "";
+    };
+
+    // Showing on the page: not inside a closed tab panel or any other hidden block. display:none on a block is
+    // not inherited, so a box's own style says nothing about the panel around it; checkVisibility does.
+    const visible = (el: Element | null | undefined): boolean => {
+      if (!el) return false;
+      const check = (el as Element & { checkVisibility?: (options?: Record<string, boolean>) => boolean }).checkVisibility;
+      if (typeof check === "function") return check.call(el, { visibilityProperty: true, checkVisibilityCSS: true });
+      const style = getComputedStyle(el);
+      return style.display !== "none" && style.visibility !== "hidden" && el.getClientRects().length > 0;
+    };
+
+    // Not part of the application: a cookie banner's own tick boxes, a phone box's country search, a page's "autofill from resume".
+    const NOT_FORM = "#CybotCookiebotDialog, #onetrust-consent-sdk, #onetrust-banner-sdk, #usercentrics-root, .cc-window, [id*='cookie' i][role='dialog'], [aria-label*='cookie' i], [class*='cookie-banner' i], [class*='cookieBanner'], .iti__dropdown-content, .iti__country-list";
+    const autofillBox = (el: Element): boolean => {
+      if (el.getAttribute("data-testid") === "resume-upload-input") return true;
+      if (el.closest("[class*='autofill' i]:not([class*='no-autofill' i])")) return true;
+      // A box whose nearest heading offers to fill the form from a resume.
+      for (let node: Element | null = el.parentElement, depth = 0; node && depth < 5; node = node.parentElement, depth++) {
+        const heading = node.querySelector("p, h1, h2, h3, h4, h5, h6, legend, label, span");
+        if (heading && !heading.contains(el) && /^autofill\b/i.test(textOf(heading))) return true;
+        if (node.querySelectorAll("input, select, textarea").length > 2) break;
+      }
+      return false;
+    };
+
+    // Which entry of an education or work list a field sits in, or -1 when it is not in one.
+    const ENTRY = "[data-test-id='education'], [data-test-id='experience'], [data-test-id='employment'], [data-ui='education'] li, [data-ui='experience'] li, [class*='education--' i], [class*='employment--' i]";
+    const entryOf = (el: Element): number => {
+      const id = `${el.getAttribute("id") ?? ""} ${el.getAttribute("name") ?? ""}`;
+      const numbered = /\b(?:education|experience|employment|work_?history|jobs?|schools?)\s*\[(\d+)\]/i.exec(id) ?? /--(\d+)\b/.exec(id);
+      if (numbered) return Number(numbered[1]);
+      const block = el.closest(ENTRY);
+      if (block) {
+        const parent = block.parentElement;
+        const same = parent ? Array.from(parent.children).filter((c) => c.tagName === block.tagName && c.getAttribute("data-test-id") === block.getAttribute("data-test-id")) : [block];
+        return Math.max(0, same.indexOf(block));
+      }
+      return -1;
+    };
+    // Whether that list is of schools or of jobs, when the page says so.
+    const sectionOf = (el: Element): "education" | "work" | "" => {
+      if (el.closest("[data-test-id='education'], [data-ui='education'], [class*='education--' i]")) return "education";
+      if (el.closest("[data-test-id='experience'], [data-test-id='employment'], [data-ui='experience'], [class*='employment--' i]")) return "work";
+      const id = `${el.getAttribute("id") ?? ""} ${el.getAttribute("name") ?? ""}`;
+      return /\b(?:education|schools?)\s*\[/i.test(id) ? "education" : /\b(?:experience|employment|work_?history|jobs?)\s*\[/i.test(id) ? "work" : "";
+    };
+
+    const fields: { index: number; label: string; kind: string; required: boolean; options: string[]; name?: string; hint?: string; entry?: number; section?: "education" | "work" }[] = [];
+    const seenGroups = new Set<string>();
+    // Lists drawn without an input (Rippling's EEO questions) are a div with role=combobox.
+    const controls = Array.from(document.querySelectorAll("input, textarea, select, [role='combobox']:not(input):not(select):not(textarea)")).filter(
+      (el) => !(el.tagName !== "INPUT" && el.tagName !== "SELECT" && el.tagName !== "TEXTAREA" && el.querySelector("input, select, textarea")),
+    );
+
+    // Some job systems mark a question as required on its label, with a class, and nowhere on the input.
+    const markedRequired = (label: Element | null | undefined): boolean => !!label && (/required/i.test(String(label.className)) || /[*✱]\s*$/.test((label.textContent ?? "").trim()));
+    // A star drawn beside the label rather than in it (Rippling: <span id="field-4-label">Résumé</span><span>*</span>).
+    const starBeside = (el: Element): boolean => {
+      const ids = (el.getAttribute("aria-labelledby") ?? el.closest("label")?.getAttribute("aria-labelledby") ?? "").split(/\s+/).filter((id) => /[-_]label$/i.test(id));
+      return ids.some((id) => {
+        const label = document.getElementById(id);
+        const next = label?.nextElementSibling;
+        return !!label && (/^[*✱]$/.test((next?.textContent ?? "").trim()) || /^[*✱]$/.test((label.previousElementSibling?.textContent ?? "").trim()));
+      });
+    };
+    const questionLabel = (el: Element): Element | null => {
+      const input = el as HTMLInputElement;
+      if (input.labels && input.labels.length > 0) return input.labels[0]!;
+      const named = input.name ? document.querySelector(`label[for="${CSS.escape(input.name)}"]`) : null;
+      if (named) return named;
+      const entry = el.closest("fieldset, [role='radiogroup'], [role='group'], [class*='field-entry' i], [class*='fieldEntry' i]");
+      return entry?.querySelector("legend, label, [class*='question-title' i]") ?? el.closest(".application-question")?.querySelector(".application-label .text, .application-label") ?? null;
+    };
+
+    // A yes-or-no question drawn as two buttons (with a hidden tick box behind them) is one question with two choices.
+    for (const widget of Array.from(document.querySelectorAll("[class*='yesno' i]"))) {
+      const buttons = Array.from(widget.querySelectorAll(":scope > button, :scope > [role='button']")).filter((b) => /^(yes|no)$/i.test((b.textContent ?? "").trim()));
+      if (buttons.length !== 2 || !visible(widget)) continue;
+      const hidden = widget.querySelector("input");
+      const label = (hidden && questionLabel(hidden)) || questionLabel(widget);
+      const index = fields.length;
+      widget.setAttribute(mark, String(index));
+      fields.push({ index, label: textOf(label), kind: "yesno", required: markedRequired(label), options: buttons.map((b) => clean(b.textContent)) });
+    }
+
+    for (const el of controls) {
+      const input = el as HTMLInputElement;
+      const tag = el.tagName;
+      let type = tag === "TEXTAREA" ? "textarea" : tag === "SELECT" ? "select" : tag !== "INPUT" ? "combobox" : (input.type || "text").toLowerCase();
+      // A text box that is really a search-and-pick list cannot simply be typed into.
+      if (el.getAttribute("role") === "combobox" || el.hasAttribute("aria-autocomplete")) type = "combobox";
+      if (["hidden", "submit", "button", "reset", "image", "search", "password"].includes(type)) continue;
+      if (el.closest(NOT_FORM)) continue;
+      // A phone box's own country button (Recruitee's "Select country calling code: Netherlands", the country list of
+      // react-phone-number-input) is part of the phone question, not one of its own: the filler sets the number's code.
+      if (el.closest(".PhoneInputCountry") || (tag !== "INPUT" && el.closest(".PhoneInput")) || /^select country (calling )?code\b/i.test(el.getAttribute("aria-label") ?? "")) continue;
+      // A box that only offers to fill the form from a resume is not a question on the form.
+      if (type === "file" && autofillBox(el)) continue;
+      // A radio or tick box drawn over (Workable, styled Yes/No) is kept when what stands for it is showing.
+      const standIn = type === "radio" || type === "checkbox" ? (el.closest("[role='radio'], [role='checkbox']") ?? input.labels?.[0] ?? null) : null;
+      const drawnOver = standIn !== null && visible(standIn);
+      // File inputs are often hidden behind a styled button, so the block they sit in must be showing; every
+      // other field must be showing itself.
+      if (type === "file" ? !visible(el) && !visible(el.parentElement) : !visible(el) && !drawnOver) continue;
+      // A hidden twin that a styled drop-down keeps for its own checks is not a field.
+      if (type !== "file" && !drawnOver && (el.getAttribute("aria-hidden") === "true" || input.tabIndex === -1) && tag === "INPUT") continue;
+
+      if (type === "text" || type === "combobox") {
+        // Only a block that holds this one field says anything about it: a form or a group of fields holds others' parts too.
+        const alone = (node: Element | null | undefined): Element | null => (node && node.querySelectorAll("input:not([type='hidden']), select, textarea, [role='combobox']:not(input)").length <= 1 ? node : null);
+        const block = alone(el.closest(".chakra-form-control, [role='group']"));
+        // Kula's search boxes open a Chakra popover of choices; Lever's location box a list of places.
+        if (type === "text" && (el.getAttribute("aria-haspopup") === "dialog" || el.closest(".chakra-popover__anchor, [id^='popover-trigger']") || block?.querySelector(".chakra-popover__popper, .chakra-popover__content, [id^='popover-content']") || alone(el.parentElement)?.querySelector(".dropdown-container, .dropdown-results"))) type = "combobox";
+        // A box that opens a calendar takes a date picked from it, not typed words.
+        const cls = String(input.className ?? "");
+        const placeholder = el.getAttribute("placeholder") ?? "";
+        if (type === "text" && (el.closest(".react-datepicker-wrapper, .react-datepicker__input-container") || /(^|[\s_-])date|datepicker/i.test(cls) || /^(mm|dd|yyyy)[\/.-](mm|dd|yy|yyyy)\b|^select (a )?date$|^pick (a )?date$/i.test(placeholder.trim()) || el.parentElement?.querySelector("[data-ui='calendar-icon'], [class*='calendar-icon' i]"))) type = "date";
+      }
+
+      const index = fields.length;
+      if (type === "radio") {
+        const name = input.name || `radio-${index}`;
+        if (seenGroups.has(name)) continue;
+        seenGroups.add(name);
+        const members = controls.filter((c) => (c as HTMLInputElement).type === "radio" && (c as HTMLInputElement).name === input.name && (input.name !== "" || c === el));
+        members.forEach((member) => member.setAttribute(mark, String(index)));
+        // A lone consent choice sits beside its explanation, not under a question of its own.
+        const consent = el.closest("[class*='consent' i]");
+        const group = el.closest("fieldset, [role='radiogroup'], [role='group']");
+        let consentLabel = "";
+        if (consent) {
+          // Ashby: the channel ("SMS") is written above its two choices; the choice reads "Yes - I consent to ...".
+          const channel = textOf(el.closest("li")?.querySelector("p[class*='consentRadioGroupItemLabel' i], [class*='ItemLabel' i]"));
+          const said = (members[0]?.closest("label") ? textOf(members[0].closest("label")) : "") || textOf(consent);
+          const what = said.replace(/^yes\s*[-–,:]?\s*/i, "").replace(/\s*no\s*[-–].*$/i, "");
+          consentLabel = `Consent: ${[channel, what].filter(Boolean).join(" – ")}`.slice(0, 100);
+        } else if (!groupLabel(el) && /\bconsent\b|\bopt[ _-]?in\b|\bagree/i.test(`${input.name} ${members.map((m) => labelOf(m)).join(" ")}`)) {
+          // Rippling: two consent choices ("Yes - I consent to receiving text messages") with no label of their own,
+          // under the paragraph that says what is asked.
+          const said = explanationBefore(group ?? el);
+          if (said) consentLabel = `Consent: ${said}`;
+        }
+        fields.push({
+          index,
+          label: groupLabel(el) || consentLabel || labelOf(el),
+          kind: "radio",
+          required: members.some((m) => (m as HTMLInputElement).required || m.getAttribute("aria-required") === "true") || markedRequired(group?.querySelector("legend, label")) || markedRequired(el.closest(".application-question")?.querySelector(".application-label .text")),
+          options: members.map((m) => labelOf(m)),
+        });
+        continue;
+      }
+
+      // Tick boxes that are the choices of one question carry the question in front of their own words.
+      if (type === "checkbox") {
+        const group = el.closest("fieldset, [role='group'], .application-question");
+        const boxes = group ? group.querySelectorAll("input[type='checkbox']").length : 0;
+        const askedEl = group ? (group.querySelector("legend, label[class*='title' i], label[class*='heading' i], [class*='question-title' i], .application-label .text") ?? null) : null;
+        const asked = askedEl ? textOf(askedEl) : "";
+        const own = labelOf(el);
+        if (boxes >= 2 && asked && asked !== own) {
+          el.setAttribute(mark, String(index));
+          fields.push({ index, label: `${asked}: ${own}`.slice(0, 200), kind: "checkbox", required: markedRequired(askedEl) || input.required, options: [], name: input.id || input.name || "" });
+          continue;
+        }
+      }
+
+      if (type === "text" && input.value.trim() !== "") type = "prefilled";
+      el.setAttribute(mark, String(index));
+      const rawLabel = input.labels?.[0]?.textContent ?? "";
+      const entry = type === "file" ? -1 : entryOf(el);
+      const section = entry >= 0 ? sectionOf(el) : "";
+      const hint = type === "file" ? clean(["data-testid", "data-ui", "data-qa"].map((a) => el.getAttribute(a) ?? "").join(" ")) : "";
+      fields.push({
+        index,
+        label: labelOf(el),
+        kind: type,
+        required: input.required || el.getAttribute("aria-required") === "true" || /[*✱]\s*$/.test(rawLabel.trim()) || markedRequired(questionLabel(el)) || starBeside(el),
+        options: type === "select" ? Array.from((el as HTMLSelectElement).options).map((o) => clean(o.textContent)).filter(Boolean) : [],
+        name: input.id || input.name || "",
+        ...(hint ? { hint } : {}),
+        ...(entry >= 0 ? { entry } : {}),
+        ...(section ? { section } : {}),
+      });
+    }
+    return fields;
+  }, MARK);
+}
+
+/** When a saved "when can you start" answer is in words ("after two weeks' notice"), a date box gets thirty days from today. */
+const START_IN_DAYS = 30;
+
+/** A day for a date box: the day the answer names, or thirty days from now when the answer is in words. */
+export function dayFor(answer: string, today = new Date()): Date {
+  const named = /\d{4}|\d{1,2}\/\d{1,2}/.test(answer) ? new Date(answer) : new Date(NaN);
+  if (!Number.isNaN(named.getTime())) return named;
+  const day = new Date(today);
+  day.setDate(day.getDate() + START_IN_DAYS);
+  return day;
+}
+
+const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** The page a form root belongs to: the page itself, or the page around a frame. */
+function pageOf(root: FormRoot): Page {
+  return "mainFrame" in root ? root : root.page();
+}
+
+/** How a date box takes a date: typed into a browser's own date box, picked from a calendar, or neither. */
+async function dateKind(root: FormRoot, index: number): Promise<"native" | "picker" | ""> {
+  return root
+    .locator(`[${MARK}="${index}"]`)
+    .first()
+    .evaluate((el) => {
+      const input = el as HTMLInputElement;
+      if (input.type === "date") return "native";
+      const placeholder = input.placeholder ?? "";
+      const picker =
+        el.closest(".react-datepicker-wrapper, .react-datepicker__input-container") !== null ||
+        /(^|[\s_-])date|datepicker/i.test(String(input.className)) ||
+        /pick date|select (a )?date|mm\/dd|dd\/mm|mm\/yyyy|mm\/yy\b/i.test(placeholder) ||
+        el.parentElement?.querySelector("[data-ui='calendar-icon'], [class*='calendar-icon' i]") != null;
+      return picker ? "picker" : "";
+    })
+    .catch(() => "" as const) as Promise<"native" | "picker" | "">;
+}
+
+/**
+ * Sets a calendar to a day by clicking it, the way a person does: react-datepicker (Kula) steps its
+ * header to the year (and month) with its own arrows and then takes a click on the month or the day;
+ * Workable's month list takes a click on the month's name and then the year's. Typing is ignored by
+ * these widgets, and Enter picks whatever they have highlighted (today's month), so neither is used.
+ * Returns false when no calendar opened, or it would not reach the day.
+ */
+async function pickOnCalendar(root: FormRoot, index: number, day: Date): Promise<boolean> {
+  const box = root.locator(`[${MARK}="${index}"]`).first();
+  const clicked = await box.click({ timeout: 3000 }).then(() => true).catch(() => false);
+  if (!clicked) return false;
+  const picker = root.locator(".react-datepicker").filter({ visible: true }).first();
+  const listbox = root.locator("[role='listbox']").filter({ visible: true }).first();
+  let which: "react" | "list" | "" = "";
+  for (let waited = 0; waited < 1500 && which === ""; waited += 150) {
+    if (await picker.isVisible().catch(() => false)) which = "react";
+    else if (await listbox.isVisible().catch(() => false)) which = "list";
+    else await sleep(150);
+  }
+  const year = day.getFullYear();
+  const month = day.getMonth();
+  if (which === "react") {
+    const monthMode = (await picker.locator(".react-datepicker__month-text").count().catch(() => 0)) > 0;
+    const headerText = async (): Promise<string> => (await picker.locator(".react-datepicker-year-header, .react-datepicker__current-month, .react-datepicker__header").first().innerText({ timeout: 1000 }).catch(() => "")).replace(/\s+/g, " ").trim();
+    // How far the calendar is from the wanted month or year: negative means step back.
+    const distance = async (): Promise<number | null> => {
+      const header = (await headerText()).toLowerCase();
+      const shownYear = Number(/\b(\d{4})\b/.exec(header)?.[1] ?? NaN);
+      if (Number.isNaN(shownYear)) return null;
+      if (monthMode) return year - shownYear;
+      const shownMonth = MONTHS.findIndex((m) => header.includes(m) || header.includes(m.slice(0, 3)));
+      return shownMonth < 0 ? null : (year - shownYear) * 12 + (month - shownMonth);
+    };
+    for (let steps = 0; steps < 240; steps++) {
+      const away = await distance();
+      if (away === null) return false;
+      if (away === 0) break;
+      const arrow = picker.locator(away < 0 ? ".react-datepicker__navigation--previous" : ".react-datepicker__navigation--next").first();
+      if (!(await arrow.click({ timeout: 1500 }).then(() => true).catch(() => false))) return false;
+    }
+    if ((await distance()) !== 0) return false;
+    const target = monthMode
+      ? picker.locator(`.react-datepicker__month-${month}`).first()
+      : picker.locator(`.react-datepicker__day--${String(day.getDate()).padStart(3, "0")}:not(.react-datepicker__day--outside-month)`).first();
+    return target.click({ timeout: 2500 }).then(() => true).catch(() => false);
+  }
+  if (which === "list") {
+    // Workable: a list of month names, then the year.
+    const monthName = new RegExp(`^\\s*(${MONTHS[month]}|${MONTHS[month]!.slice(0, 3)})\\s*$`, "i");
+    const monthOption = root.locator("[role='option']").filter({ visible: true }).filter({ hasText: monthName }).first();
+    if (!(await monthOption.click({ timeout: 2500 }).then(() => true).catch(() => false))) return false;
+    await sleep(300);
+    const yearOption = root.locator("[role='option']").filter({ visible: true }).filter({ hasText: new RegExp(`^\\s*${year}\\s*$`) }).first();
+    if (await yearOption.isVisible().catch(() => false)) await yearOption.click({ timeout: 2500 }).catch(() => undefined);
+    return true;
+  }
+  return false;
+}
+
+/** Types a value into a text-like field. A date box gets a date, set the way that box takes one. */
+export async function fillText(page: FormRoot, index: number, value: string): Promise<void> {
+  const box = page.locator(`[${MARK}="${index}"]`).first();
+  // A date picker takes a date, typed or picked the way it shows one. Words ("3 to 4 weeks after an offer") do not stick.
+  const date = await dateKind(page, index);
+  if (date !== "") {
+    const day = dayFor(value);
+    const two = (n: number): string => String(n).padStart(2, "0");
+    if (date === "native") {
+      await box.fill(`${day.getFullYear()}-${two(day.getMonth() + 1)}-${two(day.getDate())}`);
+      return;
+    }
+    if (await pickOnCalendar(page, index, day)) {
+      await box.press("Escape").catch(() => undefined);
+      return;
+    }
+    await pageOf(page).keyboard.press("Escape").catch(() => undefined);
+    // No calendar to click: type the date the way the box shows one.
+    const monthOnly = await box.evaluate((el) => /^mm[\/.-]yy(yy)?$/i.test(((el as HTMLInputElement).placeholder ?? "").trim())).catch(() => false);
+    await box.click({ timeout: 3000 });
+    await box.fill("");
+    await box.pressSequentially(monthOnly ? `${two(day.getMonth() + 1)}/${day.getFullYear()}` : `${two(day.getMonth() + 1)}/${two(day.getDate())}/${day.getFullYear()}`, { delay: 30 });
+    await box.press("Escape").catch(() => undefined);
+    return;
+  }
+  await box.fill(value);
+}
+
+/**
+ * What a phone box says about the country it reads numbers by, or null when it has no country of its own:
+ * the code it already shows ("+31"), or the words of the country button or list beside it ("Select country.
+ * Currently United States +1", "Select country calling code: Netherlands", iti's "United States: +1"). Such a
+ * box reads a number typed without a code by the country it is set to ("555 555 0100" in a box set to the
+ * Netherlands came out as a number in Brazil).
+ */
+export async function phoneCountry(root: FormRoot, index: number): Promise<string | null> {
+  return root
+    .locator(`[${MARK}="${index}"]`)
+    .first()
+    .evaluate((el) => {
+      const value = ((el as HTMLInputElement).value ?? "").trim();
+      if (/^\+/.test(value)) return value;
+      const COUNTRY = ".iti__selected-country, .iti__flag-container, .iti__selected-flag, button[aria-label*='country' i], [class*='country' i] button, select[name*='country' i], select[autocomplete='tel-country-code'], [class*='PhoneInputCountry'], [aria-label*='calling code' i]";
+      for (let node: Element | null = el.parentElement, depth = 0; node && depth < 4; node = node.parentElement, depth++) {
+        const control = node.querySelector(COUNTRY);
+        if (control) {
+          const select = control.tagName === "SELECT" ? (control as HTMLSelectElement) : control.querySelector("select");
+          const picked = select ? (select.selectedOptions[0]?.textContent ?? select.value) : "";
+          const said = [control.getAttribute("aria-label"), control.getAttribute("title"), (control as HTMLElement).innerText, picked, control.querySelector("[title]")?.getAttribute("title")]
+            .map((t) => (t ?? "").replace(/\s+/g, " ").trim())
+            .filter(Boolean)
+            .join(" ");
+          return said || "a country list";
+        }
+        if (node.querySelectorAll("input, select, textarea").length > 3) break;
+      }
+      return null;
+    })
+    .catch(() => null);
+}
+
+/**
+ * Whether a phone box's country, as phoneCountry() reads it, is already the one with this dialling code:
+ * it shows that code ("+1", "United States: +1") and no other, or, showing no code, names the country.
+ */
+export function phoneSetTo(shown: string, code: string, countryWords: readonly string[] = []): boolean {
+  const own = code.replace(/\D+/g, "");
+  if (own === "") return false;
+  const codes = [...shown.matchAll(/\+\s?(\d{1,4})(?!\d)/g)].map((m) => m[1]);
+  if (codes.length > 0) return codes.every((c) => c === own);
+  const words = shown.toLowerCase().replace(/\s+/g, " ");
+  return countryWords.some((name) => name.length > 3 && ` ${words} `.includes(` ${name} `) && !words.includes(`${name} minor`));
+}
+
+/** Empties a box the filler typed into. True when it is empty afterwards. */
+export async function clearBox(root: FormRoot, index: number): Promise<boolean> {
+  const box = root.locator(`[${MARK}="${index}"]`).first();
+  await box.fill("", { timeout: 2000 }).catch(() => undefined);
+  return (await box.inputValue({ timeout: 1000 }).catch(() => "x")) === "";
+}
+
+/** Which of these marked fields are still on the page. */
+export async function presentMarks(root: FormRoot, indexes: readonly number[]): Promise<Set<number>> {
+  const here = await root.evaluate(({ mark, list }) => list.filter((index) => document.querySelector(`[${mark}="${index}"]`) !== null), { mark: MARK, list: [...indexes] });
+  return new Set(here);
+}
+
+/** Puts a file from this machine into a file field. Some job systems read the file as soon as it is chosen. */
+export async function attachFile(page: FormRoot, index: number, file: string): Promise<void> {
+  await page.locator(`input[type="file"][${MARK}="${index}"]`).first().setInputFiles(file);
+}
+
+/**
+ * Which of the choices a search box is showing says the same as the answer.
+ * Exactly the same text wins. Failing that, a country box that adds a dialling
+ * code ("United States +1") counts, and so does the only choice that starts
+ * with the answer. More than one candidate means no pick: the person chooses.
+ */
+export function searchChoice(shown: readonly string[], answer: string): number {
+  const norm = (text: string): string => text.replace(/\s+/g, " ").trim().toLowerCase();
+  const wanted = norm(answer);
+  if (wanted === "") return -1;
+  const texts = shown.map(norm);
+  const only = (test: (text: string) => boolean): number => {
+    const hits = texts.flatMap((text, i) => (test(text) ? [i] : []));
+    return hits.length === 1 ? hits[0]! : -1;
+  };
+  const exact = only((text) => text === wanted);
+  if (exact >= 0) return exact;
+  const dialling = only((text) => text.replace(/\s*\(?\+\d[\d\s-]*\)?$/, "") === wanted);
+  if (dialling >= 0) return dialling;
+  return only((text) => text.startsWith(`${wanted} `) || text.startsWith(`${wanted},`));
+}
+
+/** A choice that adds what was typed to the list rather than picking from it (Kula: Add and select "X"). */
+const ADD_CHOICE = /^(add and select|add|create|use)\s+["“]/i;
+
+/**
+ * Marks the choices a search-and-pick box is showing and returns their words: the list's options
+ * ([role=option]), Kula's Chakra popover (<p> choices, no roles), or Lever's place results. Only
+ * choices that are showing: an ordinary list elsewhere on the form has hidden choices with the same words.
+ */
+async function shownChoices(root: FormRoot, index: number): Promise<string[]> {
+  return root
+    .evaluate(
+      ({ mark, choice, index }) => {
+        for (const old of Array.from(document.querySelectorAll(`[${choice}]`))) old.removeAttribute(choice);
+        const seen = (el: Element): boolean => {
+          const check = (el as Element & { checkVisibility?: (o?: Record<string, boolean>) => boolean }).checkVisibility;
+          const box = el.getBoundingClientRect();
+          return (typeof check === "function" ? check.call(el, { visibilityProperty: true, checkVisibilityCSS: true }) : true) && box.width > 0 && box.height > 0;
+        };
+        const words = (el: Element): string => ((el as HTMLElement).innerText ?? el.textContent ?? "").replace(/\s+/g, " ").trim();
+        const field = document.querySelector(`[${mark}="${index}"]`);
+        let found = Array.from(document.querySelectorAll("[role='option']")).filter(seen);
+        if (found.length === 0) {
+          const popovers = Array.from(document.querySelectorAll(".chakra-popover__content")).filter(seen);
+          found = popovers.flatMap((p) => Array.from(p.querySelectorAll("p"))).filter((p) => seen(p) && words(p) !== "");
+        }
+        if (found.length === 0 && field) {
+          // Lever: the results sit beside the place box, in a block holding no other field.
+          const parent = field.parentElement;
+          const own = parent && parent.querySelectorAll("input:not([type='hidden']), select, textarea").length <= 1 ? parent : null;
+          const results = own?.querySelector(".dropdown-results");
+          if (results && seen(results)) found = Array.from(results.children).filter((c) => seen(c) && words(c) !== "");
+        }
+        found = found.slice(0, 60);
+        found.forEach((el, i) => el.setAttribute(choice, String(i)));
+        return found.map(words);
+      },
+      { mark: MARK, choice: CHOICE, index },
+    )
+    .catch(() => [] as string[]);
+}
+
+/** Waits for a search-and-pick box to show choices, up to a time. */
+async function waitForChoices(root: FormRoot, index: number, ms: number): Promise<string[]> {
+  for (let waited = 0; ; waited += 200) {
+    const shown = await shownChoices(root, index);
+    if (shown.length > 0 || waited >= ms) return shown;
+    await sleep(200);
+  }
+}
+
+/**
+ * Opens a search-and-pick box with a click. React-select on Kula draws its input one or two pixels
+ * wide, so it will not take a click: its control (the box around it) does. A box that opens only on a
+ * key press gets ArrowDown. Returns whether the box can be typed into, or null when it would not open.
+ */
+async function openBox(root: FormRoot, index: number): Promise<{ typeable: boolean } | null> {
+  const box = root.locator(`[${MARK}="${index}"]`).first();
+  const facts = await box
+    .evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      const input = el as HTMLInputElement;
+      return { tiny: r.width < 4 || r.height < 4, typeable: el.tagName === "INPUT" && !input.readOnly && el.getAttribute("aria-readonly") !== "true" };
+    })
+    .catch(() => null);
+  if (!facts) return null;
+  let opened = !facts.tiny && (await box.click({ timeout: 2500 }).then(() => true).catch(() => false));
+  if (!opened) {
+    const marked = await box
+      .evaluate((el, press) => {
+        const control = el.closest("[class*='control' i]") ?? el.parentElement;
+        control?.setAttribute(press, "1");
+        return control !== null && control !== undefined;
+      }, PRESS)
+      .catch(() => false);
+    if (marked) {
+      opened = await root.locator(`[${PRESS}="1"]`).first().click({ timeout: 2500 }).then(() => true).catch(() => false);
+      await root.evaluate((press) => document.querySelectorAll(`[${press}]`).forEach((el) => el.removeAttribute(press)), PRESS).catch(() => undefined);
+    }
+  }
+  if (!opened) {
+    await box.focus().catch(() => undefined);
+    opened = await box.press("ArrowDown").then(() => true).catch(() => false);
+  }
+  return opened ? { typeable: facts.typeable } : null;
+}
+
+/** What happened in a search-and-pick box. */
+export interface SearchPick {
+  /** The words of the choice that was clicked, or null when none was. */
+  picked: string | null;
+  /** True when the choice clicked adds the typed words to the list (Kula: Add and select "X"). */
+  added: boolean;
+  /** False when the box never showed a list at all. */
+  opened: boolean;
+}
+
+/**
+ * Chooses from a search-and-pick box: opens it, types the words to search (when it takes typing), and
+ * clicks the one choice `choose` names among those showing. With `allowAdd`, a box whose list has no such
+ * choice but offers to add the typed words (Kula: Add and select "University of Texas at Austin") gets that
+ * instead, and the caller is told. If nothing is picked the typed words are taken out again.
+ */
+export async function searchPick(
+  root: FormRoot,
+  index: number,
+  typed: string,
+  options: { choose?: (shown: readonly string[], answer: string) => number; wanted?: string; allowAdd?: boolean } = {},
+): Promise<SearchPick> {
+  const choose = options.choose ?? searchChoice;
+  const wanted = options.wanted ?? typed;
+  const box = root.locator(`[${MARK}="${index}"]`).first();
+  const opened = await openBox(root, index);
+  if (!opened) return { picked: null, added: false, opened: false };
+  let didType = false;
+  try {
+    let shown: string[] = [];
+    if (opened.typeable) {
+      await box.fill(typed);
+      didType = true;
+      shown = await waitForChoices(root, index, 2000);
+      // Some boxes search only on key presses (Lever's places), not on a filled value: type it key by key.
+      if (shown.length === 0) {
+        await box.fill("");
+        await box.pressSequentially(typed, { delay: 40 });
+        shown = await waitForChoices(root, index, 3500);
+      }
+    } else {
+      shown = await waitForChoices(root, index, 1500);
+      if (shown.length === 0) {
+        await box.press("ArrowDown").catch(() => undefined);
+        shown = await waitForChoices(root, index, 1500);
+      }
+    }
+    if (shown.length === 0) throw new Error("no choices showed");
+    const real = shown.map((text, i) => ({ text, i })).filter((c) => !ADD_CHOICE.test(c.text));
+    const position = choose(real.map((c) => c.text), wanted);
+    let at = position >= 0 ? real[position]!.i : -1;
+    let added = false;
+    if (at < 0 && options.allowAdd && didType) {
+      const add = shown.findIndex((text) => ADD_CHOICE.test(text) && text.replace(/^[^"“]*["“]|["”]\s*$/g, "").trim().toLowerCase() === typed.trim().toLowerCase());
+      if (add >= 0) {
+        at = add;
+        added = true;
+      }
+    }
+    if (at < 0) throw new Error("no single matching choice");
+    const words = shown[at]!;
+    await root.locator(`[${CHOICE}="${at}"]`).first().click({ timeout: 3000 });
+    return { picked: added ? typed : words, added, opened: true };
+  } catch {
+    if (didType) await box.fill("").catch(() => undefined);
+    await box.press("Escape").catch(() => undefined);
+    return { picked: null, added: false, opened: true };
+  }
+}
+
+/**
+ * Chooses from a search-and-pick box: types the answer, waits for a choice with
+ * exactly that text, and clicks it. If no such choice appears the box is
+ * emptied again and the caller is told.
+ */
+export async function pickFromSearch(page: FormRoot, index: number, answer: string, choose: (shown: readonly string[], answer: string) => number = searchChoice, wanted: string = answer): Promise<boolean> {
+  return (await holdingSubmits(page, () => searchPick(page, index, answer, { choose, wanted }))).picked !== null;
+}
+
+/** A link or button on a page that leads to the application form, when there is one. */
+export interface WayIn {
+  words: string;
+  /** Where it goes, for a link. Null for a button that has to be pressed. */
+  href: string | null;
+  /** The mark put on the element so it can be pressed. */
+  mark: string;
+}
+
+/**
+ * Looks over every link and button showing on a page and returns the one whose words most
+ * plainly lead to the application form ("Apply for this role", "Apply now"), or null. A tab
+ * that shows the form ("Application form") counts when it is not open yet.
+ */
+export async function findWayIn(page: FormRoot, score: (words: string) => number): Promise<WayIn | null> {
+  const seen = await page.evaluate(() => {
+    const out: { words: string; href: string | null; at: number }[] = [];
+    const all = Array.from(document.querySelectorAll("a[href], button, [role='button'], [role='tab'], input[type='button']"));
+    all.forEach((el, at) => {
+      const box = (el as HTMLElement).getBoundingClientRect();
+      const style = getComputedStyle(el);
+      if (box.width < 8 || box.height < 8 || style.visibility === "hidden" || style.display === "none") return;
+      // An open tab leads nowhere new.
+      if (el.getAttribute("role") === "tab" && el.getAttribute("aria-selected") === "true") return;
+      // An application form's own send button is never a way in, whatever it says ("Apply" under the questions): pressing
+      // it sends what the form holds. Such a form asks for a file or for two or more answers. A one-box form's send button
+      // is still returned, for the caller to see and refuse (sendsAForm, below); a form with nothing to fill in only opens
+      // the next page.
+      const button = el as HTMLButtonElement;
+      const asks = el.tagName === "BUTTON" && button.type === "submit" && button.form ? button.form.querySelectorAll("input:not([type='hidden']):not([type='submit']):not([type='button']):not([type='image']):not([type='reset']), textarea, select") : [];
+      if (asks.length >= 2 || Array.from(asks).some((input) => (input as HTMLInputElement).type === "file")) return;
+      const words = ((el as HTMLElement).innerText || el.getAttribute("aria-label") || (el as HTMLInputElement).value || "").replace(/\s+/g, " ").trim();
+      if (words === "" || words.length > 60) return;
+      el.setAttribute("data-tukole-way", String(at));
+      out.push({ words, href: el instanceof HTMLAnchorElement ? el.href : null, at });
+    });
+    return out;
+  });
+  let best: { words: string; href: string | null; at: number; points: number } | null = null;
+  for (const one of seen) {
+    // A link that only jumps down the same page, or runs a script, is pressed, not followed.
+    const href = one.href && /^https:\/\//i.test(one.href) && !one.href.includes("#") ? one.href : null;
+    const points = score(one.words) + (href && /\bapply\b|application/i.test(href) ? 1 : 0);
+    if (score(one.words) > 0 && (!best || points > best.points)) best = { ...one, href, points };
+  }
+  return best ? { words: best.words, href: best.href, mark: String(best.at) } : null;
+}
+
+/**
+ * Whether pressing a way in that findWayIn marked would send a form. findWayIn still returns the send button
+ * of a form with one box (an email box and "Apply"), so every caller checks here before pressing: sending is
+ * only ever done by submit, on the user's word. A form's submit button (a <button> with no type is one) sends
+ * its form, unless the form only opens a page: sent with GET and with nothing to fill in, it carries nothing
+ * of the user's. Anything that cannot be read is taken to send.
+ */
+export async function sendsAForm(root: FormRoot, mark: string): Promise<boolean> {
+  return root
+    .locator(`[data-tukole-way="${mark}"]`)
+    .first()
+    .evaluate((el) => {
+      if (el.tagName !== "BUTTON" && el.tagName !== "INPUT") return false;
+      const control = el as HTMLButtonElement | HTMLInputElement;
+      // The browser's own reading: a button with no type, or a type it does not know, is a submit button.
+      if (control.type !== "submit" && control.type !== "image") return false;
+      const form = control.form ?? el.closest("form");
+      if (!form) return false;
+      // As the browser reads it: a method it does not know is GET; the button's own formmethod comes first.
+      const method = (control.hasAttribute("formmethod") ? control.formMethod : form.method).toLowerCase();
+      const asks = Array.from(form.elements).filter((one) => {
+        if (one.tagName === "TEXTAREA" || one.tagName === "SELECT") return true;
+        return one.tagName === "INPUT" && !["hidden", "submit", "button", "image", "reset"].includes((one as HTMLInputElement).type);
+      });
+      return !((method === "get" || method === "dialog") && asks.length === 0);
+    }, undefined, { timeout: 3000 })
+    .catch(() => true);
+}
+
+/** A cookie banner's button that refuses everything it can. */
+const COOKIE_REFUSE = /^(decline all|reject all|decline|reject|refuse all|refuse|deny all|deny|allow necessary only|only necessary|necessary only|strictly necessary only|use necessary cookies only|accept necessary( cookies)?( only)?|accept only necessary( cookies)?|reject non-essential( cookies)?|decline optional cookies|reject optional cookies|continue without accepting)$/i;
+/** In a banner with no refuse button: the button that opens its choices, and the one that saves them untouched. */
+const COOKIE_CHOOSE = /^(manage preferences|manage cookies|manage settings|cookie settings|cookies settings|customi[sz]e|show purposes|preferences)$/i;
+const COOKIE_SAVE = /^(allow selection|save (my )?(preferences|choices|settings)|confirm (my )?choices|save and close|save)$/i;
+
+/** Presses, in any frame of the page, a showing button with these exact words that sits in a cookie or consent banner. */
+async function pressCookieButton(page: Page, words: RegExp): Promise<string> {
+  for (const frame of page.frames()) {
+    const said = await frame
+      .evaluate(
+        ({ source, flags, press }) => {
+          const re = new RegExp(source, flags);
+          const seen = (el: Element): boolean => {
+            const check = (el as Element & { checkVisibility?: (o?: Record<string, boolean>) => boolean }).checkVisibility;
+            const box = el.getBoundingClientRect();
+            return (typeof check === "function" ? check.call(el, { visibilityProperty: true, checkVisibilityCSS: true }) : true) && box.width > 0 && box.height > 0;
+          };
+          // Only inside a banner about cookies: a block within a few levels whose words are about cookies or consent.
+          const inBanner = (el: Element): boolean => {
+            for (let node: Element | null = el.parentElement, depth = 0; node && depth < 8; node = node.parentElement, depth++) {
+              if (/cookie|consent|gdpr|tracking technolog/i.test(`${node.id} ${String(node.className)} ${node.getAttribute("aria-label") ?? ""}`)) return true;
+              if (/\bcookies?\b/i.test((node.textContent ?? "").slice(0, 3000)) && node.querySelectorAll("input:not([type='checkbox']), textarea, select").length === 0) return true;
+            }
+            return false;
+          };
+          for (const el of Array.from(document.querySelectorAll("button, [role='button'], a[role='button']"))) {
+            const text = ((el as HTMLElement).innerText || el.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim();
+            if (!re.test(text) || !seen(el) || !inBanner(el)) continue;
+            // Never a button of a form that asks for typed answers: that is the application, not a cookie banner.
+            const form = (el as HTMLButtonElement).form ?? el.closest("form");
+            if (form && form.querySelector("input:not([type='checkbox']):not([type='radio']):not([type='hidden']), textarea, select")) continue;
+            el.setAttribute(press, "cookie");
+            return text;
+          }
+          return "";
+        },
+        { source: words.source, flags: words.flags, press: PRESS },
+      )
+      .catch(() => "");
+    if (!said) continue;
+    const pressed = await frame.locator(`[${PRESS}="cookie"]`).first().click({ timeout: 3000 }).then(() => true).catch(() => false);
+    await frame.evaluate((press) => document.querySelectorAll(`[${press}]`).forEach((el) => el.removeAttribute(press)), PRESS).catch(() => undefined);
+    if (pressed) return said;
+  }
+  return "";
+}
+
+/**
+ * Refuses a cookie banner that covers the form, with the banner's own buttons: its "Decline all" or
+ * "Necessary only", or, when it has none, its "Manage preferences" and then "Allow selection" / "Save
+ * preferences" with nothing ticked. A banner drawn over the page swallows every click (Workable), and a
+ * modal one keeps the focus so typed answers do not stay (Cookiebot on Recruitee). Never "Accept all".
+ * Returns what was pressed, or "" when there was no banner.
+ */
+export async function refuseCookies(root: FormRoot): Promise<string> {
+  const page = pageOf(root);
+  const refused = await pressCookieButton(page, COOKIE_REFUSE);
+  if (refused) {
+    await sleep(500);
+    return refused;
+  }
+  const opened = await pressCookieButton(page, COOKIE_CHOOSE);
+  if (!opened) return "";
+  await sleep(600);
+  const saved = (await pressCookieButton(page, COOKIE_SAVE)) || (await pressCookieButton(page, COOKIE_REFUSE));
+  await sleep(500);
+  return saved ? `${opened}, then ${saved}` : opened;
+}
+
+/**
+ * The required questions on a form that still have no answer, by their wording. Read
+ * straight from the page as it stands, so it counts what the user typed by hand too.
+ */
+export async function unanswered(page: FormRoot): Promise<string[]> {
+  const fields = await readFields(page);
+  const required = fields.filter((f) => f.required && f.label !== "");
+  if (required.length === 0) return [];
+  const values = await valuesOf(page, required.map((f) => f.index));
+  const gaps = new Set(required.filter((f) => (values.get(f.index) ?? null) === null).map((f) => f.index));
+  // A tick-box question is answered when any one of its boxes is ticked, and unanswered as a whole when none is.
+  const lists = tickLists(required);
+  const inList = new Set(lists.flatMap((list) => list.boxes.map((b) => b.index)));
+  const out = required.filter((f) => gaps.has(f.index) && !inList.has(f.index)).map((f) => f.label);
+  for (const list of lists) if (list.boxes.every((b) => gaps.has(b.index))) out.push(list.question);
+  return [...new Set(out)];
+}
+
+/** What each field on the page holds right now, read from the page: the typed text, the chosen option, "ticked", "a file", or null when empty. */
+export async function valuesOf(page: FormRoot, indexes: readonly number[]): Promise<Map<number, string | null>> {
+  const rows = await page.evaluate(
+    ({ mark, list }) =>
+      list.map((index) => {
+        const all = Array.from(document.querySelectorAll(`[${mark}="${index}"]`));
+        const el = all[0] as HTMLInputElement | HTMLSelectElement | undefined;
+        if (!el) return [index, null] as [number, string | null];
+        const type = (el.getAttribute("type") ?? "").toLowerCase();
+        const words = (text: string | null | undefined): string | null => {
+          const t = (text ?? "").replace(/\s+/g, " ").trim();
+          return t === "" ? null : t.slice(0, 6000);
+        };
+        if (/yesno/i.test(String((el as Element).className))) {
+          const pressed = (el as Element).querySelector("[aria-pressed='true'], [aria-checked='true'], [class*='active' i]");
+          return [index, pressed ? words(pressed.textContent) : null] as [number, string | null];
+        }
+        if (type === "radio") {
+          const on = all.find((one) => (one as HTMLInputElement).checked) as HTMLInputElement | undefined;
+          return [index, on ? words(on.labels?.[0]?.textContent ?? on.value) : null] as [number, string | null];
+        }
+        if (type === "checkbox") return [index, (el as HTMLInputElement).checked ? "ticked" : null] as [number, string | null];
+        if (type === "file") {
+          const block = el.closest("div, fieldset, section")?.parentElement ?? el.parentElement;
+          const name = /[\w .()-]+\.(pdf|docx?|rtf|txt)\b/i.exec(block?.textContent ?? "");
+          return [index, (el as HTMLInputElement).files?.length || name ? `a file${name ? `: ${name[0].trim()}` : ""}` : null] as [number, string | null];
+        }
+        if (el instanceof HTMLSelectElement) return [index, el.selectedIndex > 0 || el.value !== "" ? words(el.selectedOptions[0]?.textContent) : null] as [number, string | null];
+        const isInput = el.tagName === "INPUT" || el.tagName === "TEXTAREA";
+        // Lever's place box keeps the place picked from its list in a hidden box beside it; words typed
+        // without a pick leave that empty, and Lever drops them.
+        // Only a block holding no other field: on a page whose fields share one parent, a block says nothing about this one.
+        const own = (node: Element | null | undefined): Element | null => (node && node.querySelectorAll("input:not([type='hidden']), select, textarea, [role='combobox']:not(input)").length <= 1 ? node : null);
+        const kept = own(el.parentElement)?.querySelector("input[type='hidden'][name='selectedLocation'], input#selected-location") as HTMLInputElement | null | undefined;
+        if (kept && kept !== el && kept.value.trim() === "") return [index, null] as [number, string | null];
+        if (el.getAttribute("role") === "combobox" || el.getAttribute("aria-autocomplete") || !isInput) {
+          // A search-and-pick box keeps its chosen value next to the input, not in it.
+          for (let node: Element | null = el.parentElement, depth = 0; node && depth < 5; node = node.parentElement, depth++) {
+            // Past the block that holds this one field, a chosen value shown is another field's.
+            if (!own(node)) break;
+            const chosen = node.querySelector('[class*="single-value" i], [class*="singleValue" i], [class*="multi-value" i], [class*="multiValue" i]');
+            if (chosen) {
+              // Greenhouse's phone country list shows only the code beside a flag ("+1"); the flag's class names the
+              // country (iti__us), so the choice reads as it was picked: "United States +1".
+              const said = words(chosen.textContent);
+              const flag = /\biti__([a-z]{2})\b/.exec(String(chosen.querySelector("[class*='iti__flag']")?.className ?? ""));
+              let region: string | undefined;
+              try {
+                region = flag && said && /^\+\d+$/.test(said) ? new Intl.DisplayNames(["en"], { type: "region" }).of(flag[1]!.toUpperCase()) : undefined;
+              } catch {
+                region = undefined;
+              }
+              return [index, region && region.toLowerCase() !== flag![1] ? `${region} ${said}` : said] as [number, string | null];
+            }
+          }
+          // A list drawn without an input shows its choice as its own words, or its placeholder when none.
+          if (!isInput) {
+            const shown = words((el as HTMLElement).innerText ?? el.textContent);
+            return [index, shown === null || /^(select|choose|search)\b.*$/i.test(shown) ? null : shown] as [number, string | null];
+          }
+        }
+        return [index, words((el as HTMLInputElement).value)] as [number, string | null];
+      }),
+    { mark: MARK, list: [...indexes] },
+  );
+  return new Map(rows);
+}
+
+/**
+ * Opens a search-and-pick box, reads the choices it offers, and closes it again. Nothing is chosen.
+ * `opened` is false when the box never showed a list, so a caller can say so rather than "no such choice".
+ */
+export async function listChoices(page: FormRoot, index: number): Promise<{ opened: boolean; choices: string[] }> {
+  const box = page.locator(`[${MARK}="${index}"]`).first();
+  try {
+    if (!(await openBox(page, index))) return { opened: false, choices: [] };
+    let shown = await waitForChoices(page, index, 1500);
+    // Some boxes open only on a key press, not on a click.
+    if (shown.length === 0) {
+      await box.press("ArrowDown").catch(() => undefined);
+      shown = await waitForChoices(page, index, 2500);
+    }
+    return { opened: shown.length > 0, choices: shown.filter((t) => t !== "" && !ADD_CHOICE.test(t)).slice(0, 40) };
+  } catch {
+    return { opened: false, choices: [] };
+  } finally {
+    await box.press("Escape").catch(() => undefined);
+  }
+}
+
+/** Opens a search-and-pick box, reads the choices it offers, and closes it again. Nothing is chosen. */
+export async function choicesOf(page: FormRoot, index: number): Promise<string[]> {
+  return (await listChoices(page, index)).choices;
+}
+
+/**
+ * Runs a step with every form submission in the frame cancelled. A button with no type inside a form is a submit
+ * button, so a Yes/No drawn as two such buttons, a radio's label or a list's choice could send the form when
+ * clicked if the page does not stop it. A page script can also send the form itself, by calling form.submit() or
+ * form.requestSubmit() when a choice changes (an old-style select that sends on change), and form.submit() fires
+ * no submit event; so both are made to do nothing while the hold is on, and given back after. Filling only ever
+ * types and picks; the form is sent only on the user's word, by the submit code, never inside this hold. Holds
+ * nest, and each is let go when its step ends. A send a page makes with fetch is not held here.
+ */
+export async function holdingSubmits<T>(root: FormRoot, step: () => Promise<T>): Promise<T> {
+  await root
+    .evaluate(() => {
+      type Send = (this: HTMLFormElement, submitter?: HTMLElement | null) => void;
+      const w = window as unknown as {
+        __tukoleHolds?: number;
+        __tukoleHold?: (event: Event) => void;
+        __tukoleSends?: { submit: Send; requestSubmit: Send };
+      };
+      if (!w.__tukoleHold) {
+        w.__tukoleHold = (event: Event): void => {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+        };
+        window.addEventListener("submit", w.__tukoleHold, true);
+      }
+      if (!w.__tukoleSends) {
+        const proto = HTMLFormElement.prototype as unknown as { submit: Send; requestSubmit: Send };
+        w.__tukoleSends = { submit: proto.submit, requestSubmit: proto.requestSubmit };
+        proto.submit = function held(): void {};
+        proto.requestSubmit = function held(): void {};
+      }
+      w.__tukoleHolds = (w.__tukoleHolds ?? 0) + 1;
+    })
+    .catch(() => undefined);
+  try {
+    return await step();
+  } finally {
+    await root
+      .evaluate(() => {
+        type Send = (this: HTMLFormElement, submitter?: HTMLElement | null) => void;
+        const w = window as unknown as {
+          __tukoleHolds?: number;
+          __tukoleHold?: (event: Event) => void;
+          __tukoleSends?: { submit: Send; requestSubmit: Send };
+        };
+        w.__tukoleHolds = (w.__tukoleHolds ?? 1) - 1;
+        if (w.__tukoleHolds <= 0) {
+          if (w.__tukoleHold) {
+            window.removeEventListener("submit", w.__tukoleHold, true);
+            delete w.__tukoleHold;
+          }
+          if (w.__tukoleSends) {
+            const proto = HTMLFormElement.prototype as unknown as { submit: Send; requestSubmit: Send };
+            proto.submit = w.__tukoleSends.submit;
+            proto.requestSubmit = w.__tukoleSends.requestSubmit;
+            delete w.__tukoleSends;
+          }
+        }
+      })
+      .catch(() => undefined);
+  }
+}
+
+/** Picks one option of a select or radio group, by its visible text. Never sends the form (see holdingSubmits). */
+export async function pickOption(page: FormRoot, field: FormField, option: string): Promise<void> {
+  await holdingSubmits(page, () => pickHeld(page, field, option));
+}
+
+async function pickHeld(page: FormRoot, field: FormField, option: string): Promise<void> {
+  if (field.kind === "yesno") {
+    await page.locator(`[${MARK}="${field.index}"] button, [${MARK}="${field.index}"] [role="button"]`).filter({ hasText: new RegExp(`^\\s*${escapeRegExp(option)}\\s*$`, "i") }).first().click({ timeout: 4000 });
+    return;
+  }
+  if (field.kind === "select") {
+    await page.locator(`select[${MARK}="${field.index}"]`).selectOption({ label: option });
+    return;
+  }
+  const position = field.options.indexOf(option);
+  const member = page.locator(`input[type="radio"][${MARK}="${field.index}"]`).nth(position);
+  if (await member.isVisible().catch(() => false)) {
+    await member.check({ timeout: 4000 });
+    return;
+  }
+  // A radio drawn over by its label or a [role=radio] block (Workable, styled Yes/No): press what is showing.
+  const marked = await member
+    .evaluate((el, press) => {
+      const standIn = el.closest("[role='radio']") ?? (el as HTMLInputElement).labels?.[0] ?? null;
+      standIn?.setAttribute(press, "radio");
+      return standIn !== null;
+    }, PRESS)
+    .catch(() => false);
+  if (!marked) throw new Error("the choice is not showing");
+  try {
+    await page.locator(`[${PRESS}="radio"]`).first().click({ timeout: 4000 });
+  } finally {
+    await page.evaluate((press) => document.querySelectorAll(`[${press}]`).forEach((el) => el.removeAttribute(press)), PRESS).catch(() => undefined);
+  }
+  if (!(await member.isChecked().catch(() => false))) throw new Error("the choice did not take");
+}

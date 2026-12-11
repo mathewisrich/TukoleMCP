@@ -1,0 +1,10 @@
+node_modules/
+dist/
+coverage/
+*.tgz
+.env
+.env.*
+.DS_Store
+# A Tukole folder kept inside the project while trying it out (TUKOLE_HOME=./Tukole).
+Tukole/
+.tukole/

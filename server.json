@@ -1,0 +1,52 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.mathewisrich/tukole-mcp",
+  "title": "Tukole",
+  "description": "Job search on your computer: live jobs from company boards, fact-checked resumes, forms you approve",
+  "repository": {
+    "url": "https://github.com/mathewisrich/TukoleMCP",
+    "source": "github"
+  },
+  "version": "0.1.0",
+  "packages": [
+    {
+      "registryType": "npm",
+      "registryBaseUrl": "https://registry.npmjs.org",
+      "identifier": "tukole-mcp",
+      "version": "0.1.0",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "TUKOLE_HOME",
+          "description": "Folder for your facts, resumes and applications. Default: ~/Documents/Tukole",
+          "isRequired": false,
+          "isSecret": false,
+          "format": "filepath"
+        },
+        {
+          "name": "EXA_API_KEY",
+          "description": "Optional Exa key: web search finds more job pages and the people behind a job",
+          "isRequired": false,
+          "isSecret": true,
+          "format": "string"
+        },
+        {
+          "name": "TAVILY_API_KEY",
+          "description": "Optional Tavily key: web search finds more job pages and the people behind a job",
+          "isRequired": false,
+          "isSecret": true,
+          "format": "string"
+        },
+        {
+          "name": "TUKOLE_CHROMIUM",
+          "description": "Optional path to a Chromium to use instead of downloading Playwright's",
+          "isRequired": false,
+          "isSecret": false,
+          "format": "filepath"
+        }
+      ]
+    }
+  ]
+}

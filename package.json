@@ -1,0 +1,75 @@
+{
+  "name": "tukole-mcp",
+  "version": "0.1.0",
+  "description": "A job search MCP server that runs on your own computer: live jobs from companies' own boards, resumes checked against your facts, and application forms filled in its own browser, sent only when you say so.",
+  "mcpName": "io.github.mathewisrich/tukole-mcp",
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "mcp-server",
+    "job-search",
+    "jobs",
+    "resume",
+    "job-application",
+    "greenhouse",
+    "lever",
+    "ashby",
+    "claude",
+    "cursor",
+    "playwright",
+    "local-first"
+  ],
+  "license": "MIT",
+  "author": "mathewisrich",
+  "homepage": "https://github.com/mathewisrich/TukoleMCP#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mathewisrich/TukoleMCP.git"
+  },
+  "bugs": {
+    "url": "https://github.com/mathewisrich/TukoleMCP/issues"
+  },
+  "type": "module",
+  "bin": {
+    "tukole-mcp": "dist/main.js"
+  },
+  "main": "./dist/server/server.js",
+  "exports": {
+    ".": "./dist/server/server.js"
+  },
+  "files": [
+    "dist",
+    "data",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json && chmod +x dist/main.js",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "node --test \"src/**/*.test.ts\"",
+    "start": "node dist/main.js",
+    "dev": "node src/main.ts",
+    "smoke": "node scripts/smoke.ts",
+    "browser": "playwright-core install --no-shell chromium",
+    "docs": "node scripts/tool-docs.ts",
+    "docs:check": "node scripts/tool-docs.ts --check",
+    "version:sync": "node scripts/sync-version.ts",
+    "version:check": "node scripts/sync-version.ts --check",
+    "verify:pack": "node scripts/verify-pack.ts",
+    "inspect": "npx -y @modelcontextprotocol/inspector node src/main.ts",
+    "prepack": "npm run build"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "pdfjs-dist": "^6.5.438",
+    "playwright-core": "1.65.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "typescript": "^7.0.2"
+  }
+}

@@ -1,0 +1,59 @@
+{
+ "refineSearch": {
+  "status": 200,
+  "hits": 2,
+  "totalHits": 2,
+  "data": {
+   "jobs": [
+    {
+     "jobId": "R628494",
+     "jobSeqNo": "CIKCGLOBALR628494EXTERNALENGLOBAL",
+     "reqId": "R628494",
+     "title": "Morning Cashier",
+     "location": "Lewis Center, Ohio, United States of America",
+     "cityStateCountry": "Lewis Center, Ohio, United States of America",
+     "city": "Lewis Center",
+     "state": "Ohio",
+     "country": "United States of America",
+     "category": "Store Associates",
+     "multi_category": [
+      "Store Associates"
+     ],
+     "postedDate": "2026-12-03T00:00:00.000+0000",
+     "dateCreated": "2026-10-14T18:18:48.412+0000",
+     "type": "Regular",
+     "descriptionTeaser": "Store 2743503: 9151 Columbus Pike, Lewis Center, Ohio 43035. Shift Availability. Days (Weekdays + Weekend Availability Required). Time Type. Part time. ESSENTIAL DUTIES. The position includes, but ...",
+     "applyUrl": "https://circlek.wd3.myworkdayjobs.com/CircleKStoreJobs/job/Store-2743503-Lewis-Center-OH/Morning-Cashier_R628494-1/apply",
+     "isMultiLocation": false,
+     "multi_location": [
+      "Lewis Center, Ohio, United States of America"
+     ]
+    },
+    {
+     "jobId": "R626293",
+     "jobSeqNo": "CIKCGLOBALR626293EXTERNALENGLOBAL",
+     "reqId": "R626293",
+     "title": "Part-Time Cashier",
+     "location": "Lewis Center, Ohio, United States of America",
+     "cityStateCountry": "Lewis Center, Ohio, United States of America",
+     "city": "Lewis Center",
+     "state": "Ohio",
+     "country": "United States of America",
+     "category": "Store Associates",
+     "multi_category": [
+      "Store Associates"
+     ],
+     "postedDate": "2026-12-03T00:00:00.000+0000",
+     "dateCreated": "2026-10-06T14:23:36.488+0000",
+     "type": "Regular",
+     "descriptionTeaser": "Store 2743503: 9151 Columbus Pike, Lewis Center, Ohio 43035. Shift Availability. Days (Weekdays + Weekend Availability Required). Time Type. Part time. ESSENTIAL DUTIES. The position includes, but ...",
+     "applyUrl": "https://circlek.wd3.myworkdayjobs.com/CircleKStoreJobs/job/Store-2743503-Lewis-Center-OH/Part-Time-Cashier_R626293-1/apply",
+     "isMultiLocation": false,
+     "multi_location": [
+      "Lewis Center, Ohio, United States of America"
+     ]
+    }
+   ]
+  }
+ }
+}
