@@ -1,19 +1,22 @@
 /**
  * Runs many reads at once, politely: at most `perKey` at a time against one
- * job system (or one feed), and at most `total` in all. Waiting work starts in
- * order of priority, highest first, then in the order it was asked for. A
- * stopped signal takes waiting work off the queue.
+ * job system (or one feed), fewer for the keys `caps` names, and at most
+ * `total` in all. Waiting work starts in order of priority, highest first,
+ * then in the order it was asked for. A stopped signal takes waiting work off
+ * the queue.
  */
 export class Limiter {
   private readonly perKey: number;
+  private readonly caps: ReadonlyMap<string, number>;
   private readonly total: number;
   private active = 0;
   private readonly activeBy = new Map<string, number>();
   private readonly waiting: { key: string; priority: number; seq: number; go: () => void }[] = [];
   private seq = 0;
 
-  constructor(perKey: number, total: number) {
+  constructor(perKey: number, total: number, caps: Readonly<Record<string, number>> = {}) {
     this.perKey = Math.max(1, perKey);
+    this.caps = new Map(Object.entries(caps).map(([key, cap]) => [key, Math.max(1, cap)]));
     this.total = Math.max(1, total);
   }
 
@@ -64,7 +67,7 @@ export class Limiter {
       let best = -1;
       for (let i = 0; i < this.waiting.length; i++) {
         const w = this.waiting[i]!;
-        if ((this.activeBy.get(w.key) ?? 0) >= this.perKey) continue;
+        if ((this.activeBy.get(w.key) ?? 0) >= (this.caps.get(w.key) ?? this.perKey)) continue;
         const b = best < 0 ? null : this.waiting[best]!;
         if (!b || w.priority > b.priority || (w.priority === b.priority && w.seq < b.seq)) best = i;
       }

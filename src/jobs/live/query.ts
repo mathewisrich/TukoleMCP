@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { DATA } from "../../data.ts";
 import { cleanPhrases } from "../filters.ts";
 import type { LiveRequest, Understood } from "./types.ts";
 import { escapeRegExp } from "../../strings.ts";
@@ -44,7 +47,7 @@ export function anyWord(alts: readonly string[]): RegExp | null {
 export type Level = "entry" | "senior" | "staff" | "principal" | "lead" | "intern";
 type Kind = "role" | "level" | "field" | "domain" | "topic" | "generic";
 
-interface Entry {
+export interface Entry {
   kind: Kind;
   label: string;
   alts: readonly string[];
@@ -66,14 +69,36 @@ const NLP = [
   "conversational ai", "asr", "speech recognition", "text-to-speech", "tts", "machine translation", "translation", "multilingual", "language technology",
   "language technologies", "language ai",
 ];
-const AFRICAN_LANGUAGES = [
-  "african languages", "african language", "luganda", "swahili", "kiswahili", "yoruba", "igbo", "hausa", "amharic", "zulu", "isizulu", "xhosa",
-  "kinyarwanda", "wolof", "twi", "akan", "somali", "oromo", "tigrinya", "shona", "lingala", "low-resource languages", "low-resource language",
-  "low resource languages", "masakhane",
-];
 
-/** Words and phrases, each with what it means for a search. Data: a new word is one line. */
-const VOCAB: ReadonlyMap<string, Entry> = (() => {
+/** Industries and topics with known neighbours, which contributors add to without a code change. */
+export const DOMAINS_FILE = path.join(path.dirname(DATA.companiesFile), "domains.json");
+
+const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((v): v is string => typeof v === "string" && v.trim() !== "") : []);
+
+/** The entries of one list in a domains file. An entry without a label, words or matches is a mistake worth hearing about. */
+function entriesIn(file: string, list: unknown, kind: "domain" | "topic"): { keys: string[]; entry: Entry }[] {
+  return (Array.isArray(list) ? (list as Record<string, unknown>[]) : []).map((raw, i) => {
+    const label = typeof raw["label"] === "string" ? raw["label"].trim() : "";
+    const keys = strings(raw["words"]).map((w) => w.toLowerCase());
+    const alts = strings(raw["matches"]);
+    if (!label || keys.length === 0 || alts.length === 0) throw new Error(`${file}: ${kind} ${i + 1} needs a label, words and matches`);
+    // A topic with no board names looks for its own words in boards' names.
+    const names = Array.isArray(raw["boardNames"]) ? strings(raw["boardNames"]) : undefined;
+    return { keys, entry: { kind, label, alts, tags: strings(raw["tags"]), ...(names ? { names } : {}) } };
+  });
+}
+
+/** The domains and topics in a file shaped like data/domains.json, each with the words a request may use for it. */
+export function readDomains(file: string): { keys: string[]; entry: Entry }[] {
+  const data = JSON.parse(readFileSync(file, "utf8")) as { domains?: unknown; topics?: unknown };
+  return [...entriesIn(file, data.domains, "domain"), ...entriesIn(file, data.topics, "topic")];
+}
+
+let vocab: ReadonlyMap<string, Entry> | null = null;
+
+/** Words and phrases, each with what it means for a search. Data: a new word is one line, here or in data/domains.json. */
+function vocabulary(): ReadonlyMap<string, Entry> {
+  if (vocab) return vocab;
   const map = new Map<string, Entry>();
   const add = (keys: readonly string[], entry: Entry): void => {
     for (const key of keys) map.set(key, entry);
@@ -124,28 +149,18 @@ const VOCAB: ReadonlyMap<string, Entry> = (() => {
   add(["forward deployed", "fde"], { kind: "field", label: "forward deployed", alts: ["forward deployed", "fde"] });
   add(["founding"], { kind: "field", label: "founding", alts: ["founding", "founding engineer"] });
   add(["quant", "quantitative"], { kind: "field", label: "quant", alts: ["quant", "quantitative"] });
-  // Domains: what the company does; its tags, its name or its posting say it.
-  add(["fintech", "fin tech", "financial technology", "finance", "financial", "financial services", "banking", "bank", "neobank", "lending"],
-    { kind: "domain", label: "fintech", tags: ["fintech", "payments"], names: ["fintech", "pay", "payments", "bank", "money", "finance", "financial", "credit", "lending", "wealth"], alts: ["fintech", "financial technology", "financial services", "payments", "banking", "bank", "lending", "neobank", "credit card", "money movement", "brokerage", "wealth management", "financial infrastructure", "insurtech", "trading", "treasury", "remittance", "remittances", "stablecoin", "stablecoins"] });
-  add(["payments", "payment", "billing"], { kind: "domain", label: "payments", tags: ["payments"], names: ["pay", "payments", "payment"], alts: ["payments", "payment", "payment processing", "money movement", "card issuing", "checkout", "merchant", "merchants", "payouts", "acquiring", "remittance", "remittances", "billing", "ledger"] });
-  add(["crypto", "cryptocurrency", "web3", "blockchain", "defi"], { kind: "domain", label: "crypto", names: ["crypto", "chain", "coin", "protocol", "labs"], alts: ["crypto", "cryptocurrency", "blockchain", "web3", "defi", "stablecoin", "stablecoins", "bitcoin", "ethereum", "onchain", "on-chain"] });
-  add(["health", "healthcare", "healthtech", "medical", "clinical", "biotech"], { kind: "domain", label: "health", names: ["health", "medical", "bio", "therapeutics", "clinic"], alts: ["healthcare", "health", "healthtech", "clinical", "medical", "patients", "biotech", "life sciences"] });
-  add(["climate", "cleantech", "energy", "sustainability"], { kind: "domain", label: "climate", names: ["climate", "energy", "solar", "carbon"], alts: ["climate", "carbon", "cleantech", "renewable", "renewables", "energy", "sustainability", "decarbonization"] });
-  add(["edtech", "education"], { kind: "domain", label: "education", names: ["learn", "learning", "education", "school"], alts: ["education", "edtech", "students", "teachers", "learning platform"] });
-  add(["africa", "african", "pan-african"], { kind: "domain", label: "Africa", tags: ["africa"], names: ["africa", "african"], alts: ["africa", "african", "pan-african", "nigeria", "kenya", "uganda", "ghana", "rwanda", "tanzania", "south africa", "ethiopia", "senegal", "egypt", "lagos", "nairobi", "kampala", "accra", "kigali", ...AFRICAN_LANGUAGES] });
-  add(["devtools", "developer tools", "developer platform"], { kind: "domain", label: "developer tools", tags: ["devtools"], names: ["dev", "code", "cloud", "data"], alts: ["developer tools", "devtools", "developer platform", "developer experience", "sdk", "sdks", "open source", "open-source"] });
-  // Topics with known neighbours. Any other word is a topic of its own.
-  add(["african languages", "african language", "low-resource languages", "low resource languages"],
-    { kind: "topic", label: "African languages", tags: ["africa"], names: ["africa", "african", "lelapa", "instadeep", "masakhane", "lanfrica"], alts: AFRICAN_LANGUAGES });
-  add(["swahili", "kiswahili"], { kind: "topic", label: "Swahili", tags: ["africa"], names: ["swahili", "kenya", "tanzania"], alts: ["swahili", "kiswahili"] });
+  // Domains (what the company does) and topics with known neighbours, from data/domains.json.
+  for (const { keys, entry } of readDomains(DOMAINS_FILE)) add(keys, entry);
+  // Skills written more than one way. Any other word is a topic of its own.
   add(["go", "golang"], { kind: "topic", label: "Go", alts: ["golang", "go"] });
   add(["c++", "cpp"], { kind: "topic", label: "C++", alts: ["c++"] });
   add(["typescript", "ts"], { kind: "topic", label: "TypeScript", alts: ["typescript"] });
   // Words that say nothing a posting can be checked for. They still go to the web search.
   add(["software", "tech", "technology", "technical", "startup", "startups", "early stage", "early-stage", "team", "teams", "hybrid", "onsite", "on-site",
     "in-person", "full time", "full-time", "fulltime", "permanent", "contract", "us-based", "u.s.-based"], { kind: "generic", label: "", alts: [] });
+  vocab = map;
   return map;
-})();
+}
 
 /** Words that carry no meaning for a search. */
 const STOP = new Set([
@@ -441,6 +456,8 @@ export interface Plan {
   searchWords: string;
   /** The role and topic words alone, for the listing feeds' own search. */
   coreWords: string;
+  /** The same without the names of companies asked for: what a board that is searched rather than read in full (Workday) is asked for. */
+  boardWords: string;
   /** The query's own words, to look for in company names and board tokens. */
   nameWords: string[];
   /** Words the companies of an asked-for field or domain often have in their names ("pay", "ai"). Read before the wide reading. */
@@ -501,12 +518,13 @@ export function makePlan(
   const nameWords: string[] = [];
   const nameHints: string[] = [];
   const searchWords: string[] = [];
+  const companyWords: string[] = [];
 
   for (let i = 0; i < tokens.length; ) {
     let taken = 0;
     for (let n = Math.min(4, tokens.length - i); n >= 1; n--) {
       const key = tokens.slice(i, i + n).join(" ").toLowerCase();
-      const entry = VOCAB.get(key);
+      const entry = vocabulary().get(key);
       if (!entry) continue;
       taken = n;
       searchWords.push(tokens.slice(i, i + n).join(" "));
@@ -542,6 +560,7 @@ export function makePlan(
     if (company?.listed) {
       companies.push(company.name);
       searchWords.push(raw);
+      companyWords.push(raw);
       continue;
     }
     if (company) companyHints.push(company.name);
@@ -606,6 +625,7 @@ export function makePlan(
     excludeBlocked,
     searchWords: searchText,
     coreWords: [...searchWords, ...titleHas].join(" "),
+    boardWords: [...searchWords.filter((w) => !companyWords.includes(w)), ...titleHas].join(" "),
     nameWords: [...new Set(nameWords)],
     nameHints: [...new Set(nameHints)].filter((w) => !nameWords.includes(w)),
     placeImplied,

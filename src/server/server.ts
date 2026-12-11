@@ -1,7 +1,6 @@
 import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { McpServer, type CallToolResult } from "@modelcontextprotocol/server";
 import { FormBrowser } from "../browser/form-browser.ts";
 import { BrowserMissing } from "../browser/launch.ts";
 import {
@@ -24,7 +23,8 @@ import { parseFacts, type Profile } from "../store/facts.ts";
 import { ensureHome, homePaths, resolveHome, type Home } from "../store/home.ts";
 import { Store } from "../store/store.ts";
 import { Refusal } from "./refusal.ts";
-import { TOOLS, type ToolContext } from "./tools.ts";
+import { TOOLS } from "./tools.ts";
+import type { ToolContext } from "./tools/tool.ts";
 
 /** The package's version, read from package.json two folders up: the same from src/ and from the built dist/. */
 const VERSION = (JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")) as { version: string }).version;
@@ -57,8 +57,6 @@ export function explain(err: unknown): string {
   return `Tukole could not do that: ${shareableText(err instanceof Error ? (err.message.split("\n")[0] ?? "") : String(err))}`;
 }
 
-const text = (value: unknown): string => (typeof value === "string" ? value : JSON.stringify(value, null, 2));
-
 /** The parts that reach the world, chosen from the environment: real ones, or a saved file of jobs for tests and demos. */
 export async function optionsFromEnv(env: NodeJS.ProcessEnv): Promise<ServerOptions> {
   const home = homePaths(resolveHome(env));
@@ -77,8 +75,20 @@ export async function optionsFromEnv(env: NodeJS.ProcessEnv): Promise<ServerOpti
   };
 }
 
-/** Tukole's MCP server, with every tool registered. Connect it to a transport to serve it; call close when done. */
-export async function createServer(options: ServerOptions): Promise<{ server: McpServer; close: () => Promise<void>; store: Store }> {
+/** Tukole, ready to serve: its folder, database and browser, shared by every MCP server made from it. */
+export interface Tukole {
+  /**
+   * A new MCP server with every tool registered, sharing this Tukole's database, browser and open forms.
+   * serveStdio calls it once for each connection; to serve one yourself, connect it to a transport.
+   */
+  mcpServer: () => McpServer;
+  store: Store;
+  /** Closes the browser and the database. */
+  close: () => Promise<void>;
+}
+
+/** Tukole, with its folder made and its database open. Call close when done. */
+export async function createServer(options: ServerOptions): Promise<Tukole> {
   const { home, env } = options;
   await ensureHome(home);
   const store = new Store(home.dbFile);
@@ -95,13 +105,12 @@ export async function createServer(options: ServerOptions): Promise<{ server: Mc
     return parseFacts(await readFile(home.factsFile, "utf8"));
   };
 
-  const server = new McpServer({ name: "tukole", title: "Tukole", version: VERSION }, { instructions: INSTRUCTIONS });
-  for (const definition of TOOLS) {
-    server.registerTool(
-      definition.name,
-      { title: definition.title, description: definition.description, inputSchema: definition.inputSchema, annotations: definition.annotations },
-      async (args: Record<string, unknown>, extra): Promise<CallToolResult> => {
-        const token = extra._meta?.progressToken;
+  const mcpServer = (): McpServer => {
+    const server = new McpServer({ name: "tukole", title: "Tukole", version: VERSION }, { instructions: INSTRUCTIONS });
+    for (const definition of TOOLS) {
+      const { name, title, description, inputSchema, outputSchema, annotations } = definition;
+      server.registerTool(name, { title, description, inputSchema, ...(outputSchema ? { outputSchema } : {}), annotations }, async (args, call): Promise<CallToolResult> => {
+        const token = call.mcpReq._meta?.progressToken;
         let step = 0;
         const ctx: ToolContext = {
           home,
@@ -114,22 +123,26 @@ export async function createServer(options: ServerOptions): Promise<{ server: Mc
           browser,
           searchServices,
           shown,
-          signal: extra.signal,
+          signal: call.mcpReq.signal,
           now: options.now ?? (() => new Date()),
           progress: async (message) => {
             if (token === undefined) return;
             step++;
-            await extra.sendNotification({ method: "notifications/progress", params: { progressToken: token, progress: step, message } }).catch(() => undefined);
+            await call.mcpReq.notify({ method: "notifications/progress", params: { progressToken: token, progress: step, message } }).catch(() => undefined);
           },
         };
         try {
-          return { content: [{ type: "text", text: text(await definition.run(args, ctx)) }] };
+          const result = await definition.run(args, ctx);
+          // The same result as text for every client, and as data for the clients that read a tool's output schema.
+          return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }], ...(outputSchema ? { structuredContent: result } : {}) };
         } catch (err) {
+          // A refusal or a failure is a result the model reads and acts on, never a protocol error.
           return { isError: true, content: [{ type: "text", text: explain(err) }] };
         }
-      },
-    );
-  }
+      });
+    }
+    return server;
+  };
   let closed = false;
   const close = async (): Promise<void> => {
     if (closed) return;
@@ -137,5 +150,5 @@ export async function createServer(options: ServerOptions): Promise<{ server: Mc
     await browser.close().catch(() => undefined);
     store.close();
   };
-  return { server, close, store };
+  return { mcpServer, close, store };
 }

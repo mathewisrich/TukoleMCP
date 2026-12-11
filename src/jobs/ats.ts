@@ -8,7 +8,8 @@
  * Paylocity and ADP are a GUID; Phenom is a site's host or its phenompeople.com name; Avature is
  * "{company}/{portal}". The others are the company's name as the system writes it.
  *
- * Workday is known only so its links can be recognised and left alone: Tukole never reads or opens it.
+ * Workday boards are read through their public search service, gently (feeds/workday.ts). Tukole's browser never
+ * opens a Workday page.
  */
 export const ATS_KINDS = [
   "greenhouse", "lever", "ashby", "workable", "bamboohr", "breezy", "pinpoint", "gem",

@@ -126,9 +126,10 @@ export function planField(field: FormField): FieldPlan {
     return CHOICE_KINDS.has(field.kind) ? plan : { action: "leave", reason: PRIVATE_BOX };
   }
   // Any other question on a private matter ("Are you a U.S. permanent resident?", "Do you identify as transgender?",
-  // or a list whose choices name one) is the user's alone: never a standing or remembered answer, never typed or
-  // picked, and its value is kept from a model like the others.
-  if (isPrivateQuestion(field.label) || field.options.some((option) => isPrivateQuestion(option))) {
+  // or a list known by its choices: "Which best describes you?" offering "Caucasian", "Middle Eastern") is the
+  // user's alone: never a standing or remembered answer, never typed or picked, and its value is kept from a model
+  // like the others.
+  if (isPrivateAsk(field.label, field.options)) {
     return plan.action === "leave" && /work-authorization|personal question/.test(plan.reason) ? { action: "leave", reason: plan.reason } : { action: "leave", reason: PRIVATE_LEFT };
   }
   return plan;
@@ -542,6 +543,15 @@ const PRIVATE_CHOICE =
  */
 export function isPrivateAsk(question: string, choices: readonly string[] = []): boolean {
   return isPrivateQuestion(question) || choices.some((c) => isPrivateQuestion(c)) || choices.filter((c) => PRIVATE_CHOICE.test(c)).length >= 2;
+}
+
+/**
+ * Whether one choice is itself a private answer ("Female", "Caucasian", "I am a protected veteran"), whatever
+ * question it answers. A remembered answer that is one is never put into a form: a list whose question names
+ * nothing, or a search box that shows no choices until it is typed into, cannot be told apart by its question.
+ */
+export function isPrivateChoice(choice: string): boolean {
+  return isPrivateQuestion(choice) || PRIVATE_CHOICE.test(choice);
 }
 
 const plainText = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();

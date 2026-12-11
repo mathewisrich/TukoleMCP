@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { test } from "node:test";
 import { factsOf, judge, type Candidate } from "./match.ts";
-import { makePlan, readQuery } from "./query.ts";
+import { DOMAINS_FILE, makePlan, readDomains, readQuery } from "./query.ts";
 
 const NOW = new Date("2026-12-11T12:00:00Z");
 const daysAgo = (n: number): Date => new Date(NOW.getTime() - n * 86_400_000);
@@ -142,4 +145,28 @@ test("a narrow topic lets a maker's title through when the posting says the fiel
   assert.equal(verdict("African languages NLP", c), "accept");
   assert.equal(verdict("African languages NLP", candidate({ title: "Research Engineer", description: "Build language models for English." })), "reject");
   assert.equal(verdict("African languages NLP", candidate({ title: "Account Executive", description: "Sell language models in Swahili." })), "reject");
+});
+
+test("industries and topics come from data/domains.json, so a field is added without a code change", (t) => {
+  assert.ok(DOMAINS_FILE.endsWith(path.join("data", "domains.json")));
+  const labels = readDomains(DOMAINS_FILE).map((d) => d.entry.label);
+  for (const label of ["fintech", "payments", "Africa", "African languages", "health", "climate", "education", "gaming", "media", "hardware", "government tech", "retail"]) {
+    assert.ok(labels.includes(label), label);
+  }
+  const gaming = makePlan({ query: "gaming backend engineer" });
+  assert.deepEqual(gaming.understood.domains, ["gaming"]);
+  assert.ok(gaming.plan.tags.includes("gaming"));
+  assert.equal(verdict("gaming engineer", candidate({ title: "Backend Engineer", tags: ["gaming"] })), "accept");
+  assert.equal(verdict("gaming engineer", candidate({ title: "Backend Engineer", description: "We build payroll software." })), "reject");
+  const swahili = makePlan({ query: "Swahili speech engineer" });
+  assert.deepEqual(swahili.understood.topics, ["Swahili"]);
+  assert.ok(swahili.plan.tags.includes("africa"));
+
+  const dir = mkdtempSync(path.join(tmpdir(), "tukole-domains-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "domains.json");
+  writeFileSync(file, JSON.stringify({ domains: [{ label: "space", words: ["space", "Aerospace"], matches: ["space", "satellite"], tags: ["space"] }] }));
+  assert.deepEqual(readDomains(file), [{ keys: ["space", "aerospace"], entry: { kind: "domain", label: "space", alts: ["space", "satellite"], tags: ["space"] } }]);
+  writeFileSync(file, JSON.stringify({ domains: [], topics: [{ label: "Rust", matches: ["rust"] }] }));
+  assert.throws(() => readDomains(file), /topic 1 needs a label, words and matches/);
 });

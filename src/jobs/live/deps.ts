@@ -2,6 +2,7 @@ import { WebSearch, type SearchKeys, type WebSearchFn } from "../../web/search.t
 import { jobText, readBoard } from "../feeds.ts";
 import { date, getJson, mentionsRemote, str, type Json } from "../feeds/http.ts";
 import type { Board, FeedJob } from "../feeds/types.ts";
+import { readWorkday } from "../feeds/workday.ts";
 import { FEEDS } from "../listings.ts";
 import { htmlToText } from "../text.ts";
 import type { ListingFeed, LiveDeps } from "./types.ts";
@@ -113,7 +114,13 @@ export async function ashbyWithPlace(token: string, signal: AbortSignal): Promis
 export function liveDeps(options: LiveDepsOptions): LiveDeps {
   return {
     readBoard: (ats, token, signal, read) =>
-      ats === "greenhouse" && read?.withText ? greenhouseWithText(token, signal) : ats === "ashby" ? ashbyWithPlace(token, signal) : readBoard(ats, token, signal),
+      ats === "greenhouse" && read?.withText
+        ? greenhouseWithText(token, signal)
+        : ats === "ashby"
+          ? ashbyWithPlace(token, signal)
+          : ats === "workday"
+            ? readWorkday(token, signal, { words: read?.words ?? "" })
+            : readBoard(ats, token, signal),
     jobText: (ats, token, job, signal) => jobText(ats, token, job, signal),
     webSearch: webSearchFrom(options.keys, options.env),
     listings: options.listings ?? FEEDS,

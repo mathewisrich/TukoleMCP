@@ -95,3 +95,21 @@ test("nothing is written to anyone at the user's current employer, however the p
   const addressAtEmployer = checkOutreach("Hi Jordan, I applied for the role. Please reply to pat@examplecompany.com.", "email", "Jordan", DRAFT_FACTS, DRAFT_CONTEXT);
   assert.match(addressAtEmployer.problems.join(";"), /"pat@examplecompany\.com", at Example Company/);
 });
+
+test("a time to talk and the call's length are no claims, and a number about the user still is", async () => {
+  const { checkOutreach } = await import("./checks.ts");
+  const fine = [
+    "Hi Jordan, could we talk for 15 minutes next week?",
+    "Hi Jordan, I applied for the role. Would a 15-minute call on Thursday at 10:30 work?",
+    "Hi Jordan, I would welcome 20 minutes of your time.",
+    "Hi Jordan, I am free Tuesday at 2 or Wednesday 3-4pm, for 20-30 minutes.",
+    "Hi Jordan, does 9am PT on Friday suit you?",
+  ];
+  for (const message of fine) assert.deepEqual(checkOutreach(message, "email", "Jordan", DRAFT_FACTS).problems, [], message);
+  const claims = [
+    ["Hi Jordan, I cut deploys from 40 minutes to 5 minutes.", "40"],
+    ["Hi Jordan, built the billing service in 3 hours.", "3"],
+    ["Hi Jordan, I have 9 years of Go and can talk Tuesday at 2pm.", "9"],
+  ];
+  for (const [message, number] of claims) assert.match(checkOutreach(message!, "email", "Jordan", DRAFT_FACTS).problems.join(";"), new RegExp(`number "${number}"`), message);
+});

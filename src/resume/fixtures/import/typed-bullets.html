@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Test Candidate - typed bullets</title>
+<style>
+@page { size: Letter; margin: 0.7in; }
+body { margin: 0; font-family: Georgia, "Times New Roman", serif; font-size: 10.5pt; line-height: 1.25; }
+h1 { font-size: 18pt; margin: 0; }
+.contact { margin: 2pt 0 8pt; }
+h2 { font-size: 11pt; margin: 12pt 0 4pt; letter-spacing: 0.02em; }
+p { margin: 0; }
+.row { display: flex; justify-content: space-between; }
+.place { font-style: italic; }
+.b { padding-left: 18pt; text-indent: -12pt; }
+.b span { display: inline-block; width: 12pt; text-indent: 0; }
+.entry { margin-bottom: 6pt; }
+</style>
+</head>
+<body>
+<h1>Test Candidate</h1>
+<p class="contact">100 Example Street | test@example.com | 555-555-0100 | linkedin.com/in/test-candidate</p>
+<h2>WORK EXPERIENCE</h2>
+<div class="entry">
+  <p class="row"><b>Senior Software Engineer, Acme Pay</b><span>Jun 2021 – Present</span></p>
+  <p class="place">Remote</p>
+  <p class="b"><span>•</span>Built a retry service in Go that cut failed card payments by 25% and paid for its own servers within a quarter.</p>
+  <p class="b"><span>•</span>Led the move of 40 services to Kubernetes.</p>
+</div>
+<div class="entry">
+  <p class="row"><b>Software Engineer, Beta Labs</b><span>Aug 2018 – May 2021</span></p>
+  <p class="place">Austin, TX</p>
+  <p>– Built a fraud model in Python that caught 3x more bad charges.</p>
+  <p>– Wrote the on-call guide the team still uses.</p>
+</div>
+<h2>EDUCATION</h2>
+<p class="row"><b>State University, B.S. Computer Science</b><span>2014 – 2018</span></p>
+<h2>SKILLS</h2>
+<p>Languages: Go, Python, TypeScript</p>
+<p>Tools: Kubernetes, Postgres, Terraform</p>
+<h2>CERTIFICATIONS</h2>
+<p>AWS Certified Cloud Practitioner, 2022</p>
+</body>
+</html>

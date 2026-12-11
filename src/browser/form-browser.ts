@@ -2,7 +2,7 @@
 /// <reference lib="dom" />
 import { rm } from "node:fs/promises";
 import type { Browser, BrowserContext, Page } from "playwright-core";
-import { checkAddress, FORBIDDEN_HOST, isLocalHost, WORKDAY_HOST } from "../safety/addresses.ts";
+import { checkAddress } from "../safety/addresses.ts";
 import { showsPrivate, touchesProtectedTopic } from "../safety/privacy.ts";
 import { looksSubmitted } from "./confirmation.ts";
 import { fillForm, type FilledField } from "./fill.ts";
@@ -15,18 +15,22 @@ import {
   pickOption,
   readFields,
   refuseCookies,
+  sendButton,
   sendsAForm,
   unanswered,
   valuesOf,
   type FormRoot,
   type WayIn,
 } from "./forms.ts";
+import { guardContext } from "./guard.ts";
 import { browserMissing, chromiumInstalled, CHROMIUM_SIZE, installChromium, launchChromium } from "./launch.ts";
 import {
   applyWords,
+  CHOICE_KINDS,
   chooseOption,
   fieldFor,
   isPrivateAsk,
+  isPrivateChoice,
   isPrivateQuestion,
   looksLikeApplication,
   planField,
@@ -36,6 +40,7 @@ import {
   type FormField,
 } from "./match.ts";
 import { describeCheck, mustClear, personChecks, type PersonCheck } from "./person-check.ts";
+import { describeSend, heldSends } from "./send-hold.ts";
 import { escapeRegExp } from "../strings.ts";
 
 /**
@@ -43,7 +48,7 @@ import { escapeRegExp } from "../strings.ts";
  * use, started hidden by default, and closed when the server stops. The
  * user's own browser is never touched. Pages on LinkedIn, Indeed, Glassdoor,
  * ZipRecruiter and Workday are blocked inside it, even when a form tries to
- * load them.
+ * load them, and so are session-replay and form-capture scripts (guard.ts).
  *
  * Filling types the user's saved answers into a form and stops. The form's own
  * submit button is pressed only by `submit`, once, and only after the MCP has
@@ -78,6 +83,31 @@ export function privateAsk(question: string, options: readonly string[] = []): b
 }
 
 const lines = (text: string): string[] => text.split(/\n+/).map((l) => l.replace(/\s+/g, " ").trim()).filter(Boolean);
+
+/** Of one frame's text, enough to hold any posting or form. */
+const PAGE_TEXT_CHARS = 400_000;
+
+/**
+ * What a page says, one text per frame, hidden text included: what the user's words are compared with before a
+ * submit, so a line planted on the page and handed on as theirs is told apart. The text of its scripts and styles
+ * is left out: a page's inline data can be longer than all its words, and would crowd them out.
+ */
+async function pageTexts(page: Page): Promise<string[]> {
+  return Promise.all(
+    page.frames().map((frame) =>
+      frame
+        .evaluate(() => {
+          const said: string[] = [];
+          const walker = document.createTreeWalker(document.documentElement, NodeFilter.SHOW_TEXT, {
+            acceptNode: (node) => (node.parentElement?.closest("script, style, noscript") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+          });
+          for (let node = walker.nextNode(); node; node = walker.nextNode()) said.push(node.textContent ?? "");
+          return `${document.body?.innerText ?? ""}\n${said.join("")}`;
+        })
+        .then((text) => text.slice(0, PAGE_TEXT_CHARS), () => ""),
+    ),
+  );
+}
 
 // ------------------------------------------------------------------ the way into a form
 
@@ -393,6 +423,8 @@ export interface OpenForm {
   checks: PersonCheck[];
   /** What the filler did on it, so a picture knows which questions it answered from a private answer. */
   report: FilledField[];
+  /** What the pages on the way to the form and the form itself said, its questions included. */
+  seen: string[];
 }
 
 /** What happened when an answer on an open form was changed on the user's word. */
@@ -423,6 +455,8 @@ export interface FillOutcome {
   followed: string[];
   note: string;
   state: number;
+  /** Requests the page tried to send to the form's own site while Tukole filled it, which were stopped ("POST https://…"). */
+  held?: string[];
 }
 
 export class FormBrowser {
@@ -452,16 +486,9 @@ export class FormBrowser {
     await this.close();
     this.browser = await launchChromium(visible, this.options.env);
     this.visible = visible;
-    this.context = await this.browser.newContext({ viewport: { width: 1280, height: 900 } });
-    // Sites Tukole never visits are blocked even when a form loads them (an "Apply with LinkedIn" button), and so is
-    // Workday, whose firewall turns this machine away: a redirect or a frame never reaches it. A page from the web
-    // never reaches this machine's own network either (a router's admin page, a local service).
-    const allowLocal = this.options.allowLocal;
-    await this.context.route(
-      (url) =>
-        FORBIDDEN_HOST.test(url.hostname) || WORKDAY_HOST.test(url.hostname) || (!allowLocal && /^(https?|wss?):$/.test(url.protocol) && isLocalHost(url.hostname)),
-      (route) => route.abort("blockedbyclient"),
-    );
+    // A service worker's requests would go round the guard, so none are let in.
+    this.context = await this.browser.newContext({ viewport: { width: 1280, height: 900 }, serviceWorkers: "block" });
+    await guardContext(this.context, this.options.allowLocal);
     this.browser.on("disconnected", () => {
       this.browser = null;
       this.context = null;
@@ -523,6 +550,12 @@ export class FormBrowser {
     await page.goto(job.applyUrl, { waitUntil: "domcontentloaded" });
     checkAddress(page.url(), this.options.allowLocal);
     const sleep = (ms: number): Promise<void> => page.waitForTimeout(ms);
+    const seen = await pageTexts(page);
+    const typed = [...answers.values()].map((answer) => answer.value);
+    const held = (): { held?: string[] } => {
+      const stopped = heldSends(page).map((send) => describeSend(send, typed));
+      return stopped.length > 0 ? { held: stopped } : {};
+    };
 
     const applicationOn = async (): Promise<{ root: FormRoot; fields: FormField[] } | null> => {
       let fallback = false;
@@ -572,6 +605,7 @@ export class FormBrowser {
       } else await pressWayIn(chosen.root, chosen.way, chosen.kind);
       await sleep(1500);
       checkAddress(page.url(), this.options.allowLocal);
+      seen.push(...(await pageTexts(page)));
       found = await applicationOn();
     }
     this.stateCounter++;
@@ -582,8 +616,8 @@ export class FormBrowser {
           : (followed.length > 0 ? `followed ${followed.map((w) => `"${w}"`).join(", then ")} and still found no application form` : "no application form and no Apply button were found on the page") +
             (sendButton ? `; the page's "${sendButton}" button sends a form, so it was not pressed` : "");
       const checks = await personChecks(page).catch(() => []);
-      this.forms.set(job.id, { jobId: job.id, page, root: page.mainFrame(), state: this.stateCounter, pressedAt: null, checks, found: false, report: [] });
-      return { found: false, url: page.url(), report: [], checks, followed, note, state: this.stateCounter };
+      this.forms.set(job.id, { jobId: job.id, page, root: page.mainFrame(), state: this.stateCounter, pressedAt: null, checks, found: false, report: [], seen });
+      return { found: false, url: page.url(), report: [], checks, followed, note, state: this.stateCounter, ...held() };
     }
     const { root, fields } = found;
     const report = await fillForm(root, fields, answers, remembered, signal, resumePath);
@@ -598,9 +632,10 @@ export class FormBrowser {
       report.push(...(await fillForm(root, extra, answers, remembered, signal, null)));
     }
     const checks = await personChecks(page).catch(() => []);
-    this.forms.set(job.id, { jobId: job.id, page, root, state: this.stateCounter, pressedAt: null, checks, found: true, report });
+    seen.push(report.map((f) => f.label).join("\n"));
+    this.forms.set(job.id, { jobId: job.id, page, root, state: this.stateCounter, pressedAt: null, checks, found: true, report, seen });
     const filled = report.filter((f) => f.action === "filled").length;
-    return { found: true, url: page.url(), report, checks, followed, note: `filled ${filled} of ${report.length} questions; nothing was submitted`, state: this.stateCounter };
+    return { found: true, url: page.url(), report, checks, followed, note: `filled ${filled} of ${report.length} questions; nothing was submitted`, state: this.stateCounter, ...held() };
   }
 
   /**
@@ -676,7 +711,8 @@ export class FormBrowser {
   async change(jobId: number, question: string, answer: string): Promise<FormChange & { state: number }> {
     const open = this.form(jobId);
     if (!open) throw new Error("that job's form is not open; fill it first with fill_application");
-    const changed = await this.changeOn(open.root, question, answer);
+    // No click made while changing an answer may send the form either.
+    const changed = await holdingSubmits(open.root, () => this.changeOn(open.root, question, answer));
     if (changed.done) open.state = ++this.stateCounter;
     return { ...changed, state: open.state };
   }
@@ -714,7 +750,9 @@ export class FormBrowser {
       (plan.action === "leave" && /work-authorization|personal question/.test(plan.reason)) ||
       privateAsk(field.label, field.options) ||
       (list !== undefined && privateAsk(list.question, list.boxes.map((b) => b.option))) ||
-      (ownBox !== "" && PRIVATE_CHOICES.test(ownBox));
+      (ownBox !== "" && PRIVATE_CHOICES.test(ownBox)) ||
+      // A search box shows no choices until it is typed into: a private list is known there by the answer itself.
+      (CHOICE_KINDS.has(field.kind) && isPrivateChoice(answer));
     if (own && !pay) return { question: field.label, done: false, note: OWN_ONLY };
     if (field.kind === "file" || resumeField(fields)?.index === field.index) return { question: field.label, done: false, note: "files are attached when the form is filled: approve a resume for this job, then fill the form again" };
     try {
@@ -786,6 +824,9 @@ export class FormBrowser {
     }
     let button = root.getByRole("button", { name: /submit/i }).filter({ visible: true });
     if ((await button.count()) !== 1) button = root.locator('button[type="submit"], input[type="submit"]').filter({ visible: true });
+    // The user said submit: a form whose send button is a type="button" sending by script (Kula's) is sent by that
+    // button, and only that one, of the form holding the filled fields.
+    if ((await button.count()) !== 1) button = (await sendButton(root)) ?? button;
     if ((await button.count()) !== 1) {
       return { submitted: false, pressed: false, waitingChecks: [], problems: [], note: "the form's submit button could not be told apart from its other buttons, so it was not pressed; the user submits this one on the site" };
     }

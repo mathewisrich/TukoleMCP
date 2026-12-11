@@ -190,6 +190,9 @@ export const slug = (text: string): string =>
     .slice(0, 24)
     .replace(/-+$/, "") || "entry";
 
+/** Dates of a job held now: "Jan 2023 - Present", "2021 - current", "since 2022", or a range left open ("2023 -"). */
+const runsToNow = (dates: string): boolean => /\b(?:present|current|now|today|ongoing)\b|^\s*since\b|[-–—]\s*$/i.test(dates);
+
 /** "Label: value", or null when the line has no colon. */
 function keyValue(text: string): { label: string; value: string } | null {
   const at = text.indexOf(":");
@@ -276,13 +279,15 @@ export function parseFacts(markdown: string): Profile {
     if (s.kind === "contact") {
       for (const it of s.items) {
         const kv = keyValue(it.text);
-        const key = kv ? keyFor(CONTACT_KEYS, kv.label) : null;
+        const isPrivate = s.isPrivate || it.isPrivate;
+        // A private contact line may hold a form answer too: an import writes "- [private] Home address: ...".
+        const key = kv ? (keyFor(CONTACT_KEYS, kv.label) ?? (isPrivate ? keyFor(ANSWER_KEYS, kv.label) : null)) : null;
         if (!kv || kv.value === "") continue;
         if (!key) {
-          facts.push({ id: uniqueId(`${s.id}-${slug(kv.label)}`), text: it.text, section: s.heading, isPrivate: s.isPrivate || it.isPrivate, line: it.line });
+          facts.push({ id: uniqueId(`${s.id}-${slug(kv.label)}`), text: it.text, section: s.heading, isPrivate, line: it.line });
           continue;
         }
-        if (s.isPrivate || it.isPrivate) {
+        if (isPrivate) {
           setAnswer(key, kv.label, kv.value, true);
           continue;
         }
@@ -364,7 +369,7 @@ export function parseFacts(markdown: string): Profile {
   for (const key of ["full_name", "email", "phone", "location", "linkedin", "github", "website", "current_company", "current_title"]) {
     if (contact[key]) setAnswer(key, key.replace(/_/g, " "), contact[key]!);
   }
-  const now = master.experience.find((e) => /\b(present|current|now|today)\b/i.test(e.dates));
+  const now = master.experience.find((e) => runsToNow(e.dates));
   if (now) {
     setAnswer("current_company", "Current employer", now.org);
     setAnswer("current_title", "Current job title", now.title);
@@ -381,7 +386,7 @@ export function parseFacts(markdown: string): Profile {
     if (when.endYear) setAnswer("education_end_year", "First school on your resume: end (or expected) year", when.endYear);
   }
   // The current employer, its people and its customers are never contacted.
-  for (const e of master.experience) if (/\b(present|current|now|today)\b/i.test(e.dates) && e.org) blocked.push(e.org);
+  for (const e of master.experience) if (runsToNow(e.dates) && e.org) blocked.push(e.org);
   const employer = answers.get("current_company")?.value;
   if (employer) blocked.push(employer);
 
@@ -404,235 +409,6 @@ export function shareableFacts(facts: readonly Fact[]): { facts: { id: string; t
     else out.push({ id: f.id, text: f.text, from: f.section });
   }
   return { facts: out, markedPrivate, aboutPrivateAnswers };
-}
-
-// ------------------------------------------------------------------ import
-
-const MONTH = "(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\.?";
-const WHEN = `(?:${MONTH}\\s+)?(?:19|20)\\d{2}|\\d{1,2}/(?:19|20)\\d{2}`;
-const DATES = new RegExp(`(?:${WHEN})\\s*(?:-|–|—|to)\\s*(?:${WHEN}|present|current|now|today)|(?:${MONTH}\\s+)?(?:19|20)\\d{2}`, "i");
-// A city and its state or country ("Austin, TX", "New York, NY", "Toronto, Canada"). Words are one space apart, so a
-// company name a wide gap away on the same line is not taken in.
-const PLACE = /\b([Rr]emote|[Hh]ybrid|[Oo]n-?site|REMOTE)\b|\b[A-Z][a-zA-Z.'-]*(?: [A-Z][a-zA-Z.'-]*){0,2},\s?(?:[A-Z]{2}|[A-Z][a-z]+(?: [A-Z][a-z]+)?)\b/g;
-const TITLE_WORDS =
-  /\b(engineer|developer|scientist|manager|intern|lead|founder|co-?founder|researcher|analyst|designer|architect|consultant|director|head|officer|assistant|associate|specialist|fellow|teacher|instructor|tutor|administrator|technician|programmer|cto|ceo|vp|president|member of technical staff)\b/i;
-/**
- * The place on a heading line: the last place-like piece, since a place usually ends the line. A piece with a job
- * title in it ("Senior Engineer, Acme Pay") is a title and a company, not a city and a state.
- */
-function findPlace(text: string): string | null {
-  const found = [...text.matchAll(PLACE)].map((m) => m[0]).filter((m) => !TITLE_WORDS.test(m));
-  return found.at(-1) ?? null;
-}
-const SCHOOL_WORDS = /\b(university|college|institute|school|academy|polytechnic|universit[éeà])\b/i;
-const DEGREE_WORDS = /\b(bachelor|master|ph\.?\s?d|doctor|b\.?\s?s\.?c?|m\.?\s?s\.?c?|b\.?\s?a\.?|m\.?\s?a\.?|b\.?\s?eng|m\.?\s?eng|mba|associate|diploma|certificate|degree|minor|major)\b/i;
-const SOURCE_BULLET = /^\s*(?:[-*•–·▪●◦‣⁃]|\d{1,2}[.)])\s+/;
-const SECTION =
-  /^(work experience|professional experience|relevant experience|experience|employment(?: history)?|work history|projects?|personal projects|selected projects|education|skills|technical skills|technologies|tools|awards?|honors|honours|awards and honors|publications|certifications?|leadership|volunteer(?:ing)?|languages|interests|summary|profile|about(?: me)?|achievements|activities|research|talks|open source)\s*:?$/i;
-
-type SourceKind = "work" | "project" | "education" | "skills" | "other";
-const sourceKind = (heading: string): SourceKind =>
-  /experience|employment|work history/i.test(heading) ? "work" : /project/i.test(heading) ? "project" : /education/i.test(heading) ? "education" : /skills|technologies|tools/i.test(heading) ? "skills" : "other";
-
-const titleCase = (text: string): string => text.toLowerCase().replace(/\b[a-z]/g, (c) => c.toUpperCase());
-const noPipes = (text: string): string => text.replace(/\|/g, "/").replace(/\s+/g, " ").trim();
-
-interface SourceEntry {
-  headers: string[];
-  bullets: string[];
-}
-
-/**
- * Splits an entry's heading lines into its pieces: the dates, the place, and the rest. "at" splits a title from its
- * company ("Engineer at Acme"), but not a school's name ("University of Texas at Austin"), so education passes false.
- */
-function headerPieces(headers: readonly string[], splitAt = true): { dates: string; place: string; pieces: string[] } {
-  let dates = "";
-  let place = "";
-  const pieces: string[] = [];
-  for (const header of headers) {
-    let rest = header;
-    const d = DATES.exec(rest);
-    if (d && dates === "") {
-      dates = d[0].trim();
-      rest = rest.replace(d[0], " ");
-    }
-    const p = place === "" ? findPlace(rest) : null;
-    if (p) {
-      place = p.trim();
-      rest = rest.replace(p, " ");
-    }
-    pieces.push(...rest.split(splitAt ? /\s*(?:\||·|•|—|–|\s-\s|\t|\s{2,}|,\s|\bat\b)\s*/ : /\s*(?:\||·|•|—|–|\s-\s|\t|\s{2,}|,\s)\s*/).map((s) => s.trim()).filter((s) => s.length > 1));
-  }
-  return { dates, place, pieces };
-}
-
-function workHeading(entry: SourceEntry): string {
-  const { dates, place, pieces } = headerPieces(entry.headers);
-  const title = pieces.find((p) => TITLE_WORDS.test(p)) ?? pieces[0] ?? "";
-  const org = pieces.find((p) => p !== title) ?? "";
-  return `## Work: ${[title, org, dates, place].map(noPipes).join(" | ")}`;
-}
-
-function projectHeading(entry: SourceEntry): string {
-  const head = entry.headers.join(" | ");
-  const [name = "", ...rest] = head.split(/\s*(?:\||—|–|:|\s-\s)\s*/).map((s) => s.trim()).filter(Boolean);
-  const stack = rest.filter((r) => !DATES.test(r) || r.replace(DATES, "").trim() !== "").join(", ").replace(DATES, "").replace(/^[,\s]+|[,\s]+$/g, "");
-  return `## Project: ${noPipes(name)} | ${noPipes(stack)}`;
-}
-
-function educationHeading(entry: SourceEntry): string {
-  const { dates, place, pieces } = headerPieces([...entry.headers, ...entry.bullets], false);
-  const school = pieces.find((p) => SCHOOL_WORDS.test(p)) ?? pieces[0] ?? "";
-  const degree = pieces.find((p) => p !== school && DEGREE_WORDS.test(p)) ?? pieces.find((p) => p !== school) ?? "";
-  return `## Education: ${[school, degree, dates, place].map(noPipes).join(" | ")}`;
-}
-
-export interface FactsProposal {
-  markdown: string;
-  counts: { work: number; projects: number; education: number; skills: number; other: number; markedPrivate: number };
-}
-
-/**
- * Turns the text of a resume or portfolio into a proposed facts file. Every line in it is copied from the text:
- * the reader only sorts lines into sections and entries, and adds nothing. Lines about work authorization, visas
- * or personal questions are marked private. The user reads the proposal, edits it if they like, and approves it.
- */
-export function proposeFacts(text: string, today: string): FactsProposal {
-  const lines = text
-    .replace(/\r/g, "")
-    .split("\n")
-    .map((l) => l.replace(/\s+$/, ""))
-    .filter((l) => l.trim() !== "");
-  const contact: Record<string, string> = {};
-  const intro: string[] = [];
-  const sections: { heading: string; kind: SourceKind; entries: SourceEntry[]; lines: string[] }[] = [];
-  let section: (typeof sections)[number] | null = null;
-  let lastWasBullet = false;
-
-  const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/;
-  const PHONE = /(?:\+?\d{1,3}[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}\b/;
-  const URL = /\b(?:https?:\/\/)?(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:\/[^\s|,]*)?/gi;
-
-  for (const [i, raw] of lines.entries()) {
-    const line = raw.trim();
-    const plain = line.replace(SOURCE_BULLET, "").trim();
-    if (SECTION.test(line.replace(/[:\s]+$/, "")) && line.length <= 40) {
-      section = { heading: titleCase(line.replace(/[:\s]+$/, "")), kind: sourceKind(line), entries: [], lines: [] };
-      sections.push(section);
-      lastWasBullet = false;
-      continue;
-    }
-    if (!section) {
-      // The top of a resume: the name, then contact details.
-      if (i === 0 && /^[\p{L}][\p{L} .'’-]{1,60}$/u.test(line) && line.split(/\s+/).length <= 5) {
-        contact["Name"] = line;
-        continue;
-      }
-      let rest = line;
-      const email = EMAIL.exec(rest)?.[0];
-      if (email) {
-        contact["Email"] ??= email;
-        rest = rest.replace(email, " ");
-      }
-      const phone = PHONE.exec(rest)?.[0];
-      if (phone) {
-        contact["Phone"] ??= phone.trim();
-        rest = rest.replace(phone, " ");
-      }
-      for (const url of rest.match(URL) ?? []) {
-        if (/linkedin\.com/i.test(url)) contact["LinkedIn"] ??= url;
-        else if (/github\.com/i.test(url)) contact["GitHub"] ??= url;
-        else if (/\.[a-z]{2,}/i.test(url) && !/^\d/.test(url)) contact["Website"] ??= url;
-        rest = rest.replace(url, " ");
-      }
-      const place = findPlace(rest);
-      if (place && !/^(remote|hybrid|on-?site)$/i.test(place)) {
-        contact["Location"] ??= place;
-        rest = rest.replace(place, " ");
-      }
-      if (rest.replace(/[|•·,\s]+/g, " ").trim().length > 12) intro.push(plain);
-      continue;
-    }
-    const isBullet = SOURCE_BULLET.test(raw);
-    if (section.kind === "skills" || section.kind === "other") {
-      // A wrapped line carries on the line above it.
-      if (!isBullet && lastWasBullet && /^[a-z(]/.test(plain) && section.lines.length > 0) section.lines[section.lines.length - 1] += ` ${plain}`;
-      else section.lines.push(plain);
-      lastWasBullet = isBullet;
-      continue;
-    }
-    const entries = section.entries;
-    const entry = entries.at(-1);
-    if (isBullet) {
-      if (!entry) entries.push({ headers: [], bullets: [plain] });
-      else entry.bullets.push(plain);
-      lastWasBullet = true;
-      continue;
-    }
-    if (entry && lastWasBullet && /^[a-z(]/.test(plain) && entry.bullets.length > 0) {
-      entry.bullets[entry.bullets.length - 1] += ` ${plain}`;
-      continue;
-    }
-    const startsEntry =
-      !entry || entry.bullets.length > 0 || entry.headers.length >= 3 || (section.kind === "education" && SCHOOL_WORDS.test(plain) && entry.headers.some((h) => SCHOOL_WORDS.test(h)));
-    if (startsEntry) entries.push({ headers: [plain], bullets: [] });
-    else entry!.headers.push(plain);
-    lastWasBullet = false;
-  }
-
-  let markedPrivate = 0;
-  const factLine = (text: string): string => {
-    if (touchesProtectedTopic(text)) {
-      markedPrivate++;
-      return `- [private] ${text}`;
-    }
-    return `- ${text}`;
-  };
-  const counts = { work: 0, projects: 0, education: 0, skills: 0, other: 0, markedPrivate: 0 };
-  const out: string[] = [
-    "# My facts",
-    "",
-    `<!-- tukole:facts v1 -->`,
-    `<!-- Proposed by Tukole on ${today} from the text you gave. Every line below is copied from that text; nothing was added.`,
-    "     Lines about work authorization, visas or personal questions are marked [private]. Check the headings: a Work heading",
-    '     reads "Work: Title | Company | Dates | Place". Edit anything here, then tell the chat app to approve it. -->',
-    "",
-    "## Contact",
-    ...["Name", "Email", "Phone", "Location", "LinkedIn", "GitHub", "Website"].map((k) => `- ${k}: ${contact[k] ?? ""}`.trimEnd()),
-    "",
-  ];
-  if (intro.length > 0) {
-    out.push("## Summary", ...intro.map(factLine), "");
-    counts.other += intro.length;
-  }
-  for (const s of sections) {
-    if (s.kind === "skills") {
-      out.push("## Skills", ...s.lines.map(factLine), "");
-      counts.skills += s.lines.length;
-      continue;
-    }
-    if (s.kind === "other") {
-      if (s.lines.length === 0) continue;
-      out.push(`## ${s.heading}`, ...s.lines.map(factLine), "");
-      counts.other += s.lines.length;
-      continue;
-    }
-    for (const entry of s.entries) {
-      if (s.kind === "work") {
-        out.push(workHeading(entry), ...entry.bullets.map(factLine), "");
-        counts.work++;
-      } else if (s.kind === "project") {
-        out.push(projectHeading(entry), ...entry.bullets.map(factLine), "");
-        counts.projects++;
-      } else {
-        out.push(educationHeading(entry), "");
-        counts.education++;
-      }
-    }
-  }
-  counts.markedPrivate = markedPrivate;
-  return { markdown: `${out.join("\n").replace(/\n{3,}/g, "\n\n").trimEnd()}\n`, counts };
 }
 
 /** The template's own sections that a proposal leaves out, so an approved import still has them. */

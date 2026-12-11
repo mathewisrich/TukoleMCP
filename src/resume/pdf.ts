@@ -1,5 +1,6 @@
 import type { Browser, Page } from "playwright-core";
 import { BrowserMissing, launchChromium } from "../browser/launch.ts";
+import { fontStyle, pageText, smallMarks, type TextRun } from "./pdf-text.ts";
 
 export interface RenderedPdf {
   pdf: Buffer;
@@ -10,29 +11,35 @@ export interface RenderedPdf {
   text: string;
 }
 
-/** Reads a PDF's page count and its text, the way a parser would. */
+/**
+ * Reads a PDF's page count and its text, the way a parser would: one printed line to a line, in reading order. Where
+ * the layout shows it, a list bullet reads as "• " and a wide gap within a line as a tab (pdf-text.ts).
+ */
 export async function readPdf(data: Uint8Array): Promise<{ pages: number; text: string }> {
-  const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
-  // pdf.js takes ownership of the bytes it is given, so hand it a copy.
-  const doc = await getDocument({ data: new Uint8Array(data), useSystemFonts: true, verbosity: 0 }).promise;
-  const lines: string[] = [];
-  for (let n = 1; n <= doc.numPages; n++) {
-    const page = await doc.getPage(n);
-    const content = await page.getTextContent();
-    let line = "";
-    for (const item of content.items) {
-      if (!("str" in item)) continue;
-      line += item.str;
-      if (item.hasEOL) {
-        lines.push(line);
-        line = "";
+  const { getDocument, OPS } = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  // pdf.js takes ownership of the bytes it is given, so hand it a copy. Its fonts keep their names, which say bold.
+  const doc = await getDocument({ data: new Uint8Array(data), useSystemFonts: true, fontExtraProperties: true, verbosity: 0 }).promise;
+  try {
+    const lines: string[] = [];
+    for (let n = 1; n <= doc.numPages; n++) {
+      const page = await doc.getPage(n);
+      // The drawing steps hold the dots a browser draws for a list's bullets, and reading them loads the fonts.
+      const drawing = await page.getOperatorList();
+      const content = await page.getTextContent();
+      const runs: TextRun[] = [];
+      for (const item of content.items) {
+        if (!("str" in item)) continue;
+        const [, , c = 0, d = 0, x = 0, y = 0] = item.transform as number[];
+        const font: unknown = page.commonObjs.has(item.fontName) ? page.commonObjs.get(item.fontName) : null;
+        const name = font && typeof font === "object" && "name" in font && typeof font.name === "string" ? font.name : "";
+        runs.push({ text: item.str, x, y, width: item.width, size: Math.hypot(c, d) || item.height, style: fontStyle(name) });
       }
+      lines.push(...pageText(runs, smallMarks(drawing.fnArray, drawing.argsArray, OPS)));
     }
-    if (line) lines.push(line);
+    return { pages: doc.numPages, text: lines.join("\n") };
+  } finally {
+    await doc.loadingTask.destroy();
   }
-  const pages = doc.numPages;
-  await doc.loadingTask.destroy();
-  return { pages, text: lines.join("\n") };
 }
 
 /** US Letter at 96 pixels per inch, and the page margins the resume template prints with. */

@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Test Candidate - company first</title>
+<style>
+@page { size: Letter; margin: 0.6in; }
+body { margin: 0; font-family: "Times New Roman", Times, serif; font-size: 10.5pt; line-height: 1.2; }
+h1 { text-align: center; font-size: 20pt; margin: 0; }
+.contact { text-align: center; margin-bottom: 6pt; }
+h2 { font-size: 11pt; border-bottom: 1px solid #000; margin: 10pt 0 3pt; }
+table { width: 100%; border-collapse: collapse; }
+td { padding: 0; }
+td.r { text-align: right; }
+.co { font-weight: 700; }
+.ti { font-style: italic; }
+ul { list-style: none; margin: 2pt 0 6pt; padding-left: 14pt; }
+li::before { content: "▸"; display: inline-block; width: 10pt; margin-left: -10pt; }
+</style>
+</head>
+<body>
+<h1>Test Candidate</h1>
+<div class="contact">Austin, TX · 555-555-0100 · test@example.com</div>
+<h2>Professional Experience</h2>
+<table>
+  <tr><td class="co">Example Company</td><td class="r">Austin, TX</td></tr>
+  <tr><td class="ti">Senior Data Engineer</td><td class="r">01/2022 – Present</td></tr>
+</table>
+<ul>
+  <li>Built the nightly pipeline that loads 30 source systems into one warehouse.</li>
+  <li>Moved reporting jobs from cron to Airflow.</li>
+</ul>
+<table>
+  <tr><td class="co">Delta AI</td><td class="r">Remote</td></tr>
+  <tr><td class="ti">Data Engineer</td><td class="r">01/2019 – 12/2021</td></tr>
+</table>
+<ul>
+  <li>Wrote the feature store loaders for the fraud models.</li>
+</ul>
+<h2>Education</h2>
+<table>
+  <tr><td class="co">State University</td><td class="r">Austin, TX</td></tr>
+  <tr><td class="ti">M.S. Data Science</td><td class="r">2017 – 2018</td></tr>
+</table>
+<h2>Technical Skills</h2>
+<p>SQL, Python, Airflow, Spark, dbt</p>
+</body>
+</html>

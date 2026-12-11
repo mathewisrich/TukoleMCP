@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { FACTS_TEMPLATE, isEmptyProfile, parseFacts, proposeFacts, shareableFacts } from "./facts.ts";
+import { FACTS_TEMPLATE, isEmptyProfile, parseFacts, shareableFacts } from "./facts.ts";
 import { SAMPLE_FACTS } from "../testing/fixtures.ts";
 import { showsPrivate } from "../safety/privacy.ts";
-import { privateValues } from "../server/tools.ts";
+import { privateValues } from "../server/tools/apply.ts";
 
 test("the template is an empty profile, with no facts and no notes", () => {
   const p = parseFacts(FACTS_TEMPLATE);
@@ -55,69 +55,6 @@ test("form answers are read by key, empty lines are left for the user, and the c
   assert.equal(p.answers.get("current_company")?.value, "Acme Pay");
   assert.ok(p.blocked.includes("Acme Pay"));
   assert.ok(p.blocked.includes("Gamma Corp"));
-});
-
-test("a resume's text is proposed as a facts file, every line copied from it, visa lines marked private", () => {
-  const resume = `Test Candidate
-test@example.com | 555-555-0100 | Austin, TX | github.com/test-candidate
-
-EXPERIENCE
-Senior Engineer
-Acme Pay                Jan 2023 - Present
-- Built a retry service in Go that cut failed card payments by 25%.
-- Led the move of 40 services to Kubernetes.
-
-Engineer, Beta Labs, 2020 - 2022, Austin, TX
-- Built a fraud model in Python that caught 3x more bad charges.
-
-PROJECTS
-LedgerLite
-- Open source double-entry ledger used by 300 small shops.
-
-EDUCATION
-State University, B.S. Computer Science, 2016 - 2020
-
-SKILLS
-Go, Python, TypeScript, Kubernetes
-
-ADDITIONAL
-- Authorized to work in the US; will need H-1B sponsorship.
-`;
-  const { markdown, counts } = proposeFacts(resume, "2026-12-11");
-  assert.equal(counts.work, 2, markdown);
-  assert.equal(counts.projects, 1, markdown);
-  assert.equal(counts.education, 1, markdown);
-  assert.ok(counts.markedPrivate >= 1, markdown);
-  const p = parseFacts(markdown);
-  assert.equal(p.contact["full_name"], "Test Candidate");
-  assert.equal(p.contact["email"], "test@example.com");
-  assert.equal(p.master.experience[0]!.org, "Acme Pay");
-  assert.equal(p.master.experience[0]!.bullets.length, 2);
-  // One line holding the title, the company, the dates and the place is split into them.
-  const beta = p.master.experience[1]!;
-  assert.deepEqual([beta.title, beta.org, beta.dates, beta.location], ["Engineer", "Beta Labs", "2020 - 2022", "Austin, TX"]);
-  // Every bullet is a line of the resume, word for word.
-  for (const e of [...p.master.experience, ...p.master.projects]) for (const b of e.bullets) assert.ok(resume.includes(b.text), b.text);
-  assert.doesNotMatch(JSON.stringify(shareableFacts(p.facts)), /H-1B/);
-});
-
-test("a school named with \"at\" keeps its whole name", () => {
-  const resume = `Test Candidate
-test@example.com | Austin, TX
-
-Education
-University of Texas at Austin
-B.S. Computer Science, 2017 - 2021
-
-Experience
-Software Engineer at Example Company, Jan 2023 - Present
-- Built a payments retry service in Go.
-`;
-  const p = parseFacts(proposeFacts(resume, "2026-12-11").markdown);
-  assert.equal(p.master.education[0]!.school, "University of Texas at Austin");
-  assert.equal(p.master.education[0]!.degree, "B.S. Computer Science");
-  // A work line still splits "Title at Company".
-  assert.deepEqual([p.master.experience[0]!.title, p.master.experience[0]!.org], ["Software Engineer", "Example Company"]);
 });
 
 test("private values are found as whole words; a plain yes or no hides nothing", () => {

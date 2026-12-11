@@ -66,6 +66,12 @@ export interface LiveJob {
   flags: JobFlag[];
   /** False when only the board's list was read, so the posting's own words were not checked. */
   postingRead: boolean;
+  /**
+   * The posting's text when the search read it (from a board's list, a listing feed, or one request per job), kept
+   * with the job so it is not fetched again: some sites turn a direct visit away. Hidden text taken out of it shows
+   * as the "hidden_text" flag.
+   */
+  description?: string;
   source: { kind: "board"; ats: AtsKind; token: string; externalId: string } | { kind: "listing"; feed: string };
   foundBy: Origin[];
   score: number;
@@ -109,7 +115,8 @@ export interface LiveStats {
   /**
    * planned: boards picked for this request. read: answered with a list (empty ones too). failed: no answer or no
    * such board. timedOut: still being read at the deadline. notReached: still waiting their turn at the deadline,
-   * or not needed once enough jobs were found. skipped: left alone (Workday, or a job system that stopped answering).
+   * or not needed once enough jobs were found. skipped: left alone (a job system that stopped answering, or one
+   * that asked Tukole to slow down).
    */
   boards: { planned: number; read: number; empty: number; failed: number; timedOut: number; notReached: number; skipped: number };
   listings: { read: number; failed: number; timedOut: number };
@@ -133,9 +140,10 @@ export type ListingFeed = readonly [name: string, read: (words: string, signal: 
 export interface LiveDeps {
   /**
    * Reads a board. `withText` asks for the postings' text in the same answer when the job system can give it
-   * (Greenhouse can, with one larger request), so fewer requests are needed per board.
+   * (Greenhouse can, with one larger request), so fewer requests are needed per board. `words` asks a job system
+   * that is searched rather than read in full (Workday) for the jobs that match them.
    */
-  readBoard(ats: AtsKind, token: string, signal: AbortSignal, options?: { withText?: boolean }): Promise<Board | null>;
+  readBoard(ats: AtsKind, token: string, signal: AbortSignal, options?: { withText?: boolean; words?: string }): Promise<Board | null>;
   jobText(ats: AtsKind, token: string, job: { externalId: string; url: string }, signal: AbortSignal): Promise<JobText | null>;
   /** Null when no search key is saved. */
   webSearch: WebSearchFn | null;

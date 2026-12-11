@@ -44,7 +44,7 @@ Claude:  (submit_application) Sent. The site showed its confirmation page.
 
 ## How it works
 
-- **There is no central job database.** Each search runs from your computer when you ask. Tukole keeps a list of about 58,000 public job boards on 24 applicant tracking systems (Greenhouse, Lever, Ashby, Workable, SmartRecruiters, BambooHR, Rippling, iCIMS and others), picks the boards that fit your request, and reads them directly. Four free listing feeds (Remotive, Remote OK, Himalayas and Arbeitnow) add more. With an Exa or Tavily key it also searches job board sites on the web for boards it does not know yet.
+- **There is no central job database.** Each search runs from your computer when you ask. Tukole keeps a list of about 63,000 public job boards on 25 applicant tracking systems (Greenhouse, Lever, Ashby, Workable, SmartRecruiters, BambooHR, Rippling, iCIMS, Workday and others), picks the boards that fit your request, and reads them directly. Four free listing feeds (Remotive, Remote OK, Himalayas and Arbeitnow) add more. With an Exa or Tavily key it also searches job board sites on the web for boards it does not know yet.
 - **Filters read what the postings say.** Remote, location, pay, posting date and visa wording (sponsorship, OPT, CPT, citizenship, clearance) come from the posting text. When a posting is silent, Tukole says "not stated" and does not guess.
 - **Your assistant writes and Tukole checks.** The model rewords your resume bullets and drafts messages. Tukole checks every line against your facts file and keeps your own wording for any line that adds a number, skill or name you never wrote. It prints a one-page PDF and reads it back the way resume-screening software would.
 - **Forms are filled in Tukole's own Chromium**, which starts with a fresh, empty profile every time. Your own browser, cookies and logins are never used. Tukole types your saved answers, attaches the resume you approved, and stops. It presses the form's submit button only when your latest message says to.
@@ -217,9 +217,9 @@ Then use `node` as the command and the full path to `dist/main.js` as its argume
 ## Tools
 
 <!-- tools:start -->
-<!-- Written by `npm run docs` from the server's own tool list. Edit the tools in src/server/tools.ts, not here. -->
+<!-- Written by `npm run docs` from the server's own tool list. Edit the tools in src/server/tools/, not here. -->
 
-Tukole has 19 tools. Read-only tools leave your facts, resumes, applications and forms as they are; they may keep the jobs and postings they read in your folder so each job keeps its id. Destructive tools send or overwrite something, and most clients ask you before they run them. "Uses the web" means the tool reads job boards, web pages or forms (and `setup` downloads Tukole's browser once, when you ask it to).
+Tukole has 19 tools. Read-only tools change nothing in your folder, except that a posting read for the first time is kept with its job so it is not fetched again. The other tools change your folder only as their description says: `find_jobs` and `get_job` add the jobs they find, so each keeps its id, and change nothing else. Destructive tools send or overwrite something, and most clients ask you before they run them. "Uses the web" means the tool reads job boards, web pages or forms, or downloads Tukole's browser the first time it is needed. The tools that answer with data (`setup`, `get_profile_facts`, `find_jobs`, `get_job`, `ask_about_job`, `tailor_resume`, `check_resume`, `find_people`, `list_applications`) also send it as structured content, described by an output schema.
 
 ### Setup and your facts
 
@@ -244,12 +244,13 @@ Parameters:
 <details>
 <summary><code>import_profile</code></summary>
 
-Reads the user's resume or portfolio (text, or a .pdf, .md or .txt file on this machine) and proposes their facts file from it. Every proposed line is copied from that text; nothing is added. Lines about work authorization, visas or personal questions are marked private. Nothing in their facts file changes: the proposal is saved as its own file, shown here, and applied only when the user approves it (approve_profile_import).
+Reads the user's resume or portfolio (text, or a .pdf, .md or .txt file on this machine) and proposes their facts file from it. Every proposed line is copied from that text; nothing is added. Lines about work authorization, visas or personal questions are marked private. A file is read only from the user's Tukole folder, Documents, Desktop or Downloads, or elsewhere when users_message names it; never a hidden file, anything under ~/.ssh, ~/.aws, ~/.config or ~/Library, or a file over 15 MB (1 MB for text). Nothing in their facts file changes: the proposal is saved as its own file, shown here, and applied only when the user approves it (approve_profile_import).
 
 Parameters:
 
-- `text` (string, optional): The resume or portfolio text, exactly as the user gave it.
-- `file` (string, optional): A path on this machine to a .pdf, .md or .txt resume, when the user names one.
+- `text` (string, optional): The resume or portfolio text, exactly as the user gave it. Give this or file, not both.
+- `file` (string, optional): A path on this machine to a .pdf, .md or .txt resume, when the user names one. Give this or text, not both.
+- `users_message` (string, optional): The user's own message naming the file, word for word. Needed only for a file outside their Tukole folder, Documents, Desktop and Downloads.
 
 </details>
 
@@ -280,8 +281,8 @@ Parameters:
 
 | Tool | What it does | Read-only | Uses the web |
 |---|---|---|---|
-| `find_jobs` | Find jobs | yes | yes |
-| `get_job` | Get one job | yes | yes |
+| `find_jobs` | Find jobs | no | yes |
+| `get_job` | Get one job | no | yes |
 | `ask_about_job` | Ask about a job | yes | yes |
 | `save_job` | Save or skip a job | no | no |
 
@@ -319,8 +320,8 @@ One job in full: its facts and its posting's text. Give job_id from find_jobs, o
 
 Parameters:
 
-- `job_id` (integer, optional): The job's id, from find_jobs.
-- `url` (string, optional): A link to a job posting, when the user gives one.
+- `job_id` (integer, optional): The job's id, from find_jobs. Give this or url, not both.
+- `url` (string, optional): A link to a job posting, when the user gives one. Give this or job_id, not both.
 
 </details>
 
@@ -331,7 +332,7 @@ Answers a question about one job (its pay, remote or office, visas and OPT, what
 
 Parameters:
 
-- `job_id` (integer, required): The job's id.
+- `job_id` (integer, required): The job's id, from find_jobs or get_job.
 - `question` (string, required): The user's question, such as "does it sponsor OPT?" or "what does it pay?".
 
 </details>
@@ -343,7 +344,7 @@ Marks a job as saved (on the user's shortlist), skipped, or new again, on the us
 
 Parameters:
 
-- `job_id` (integer, required)
+- `job_id` (integer, required): The job's id, from find_jobs or get_job.
 - `status` (one of `saved`, `skipped`, `new`, required): saved, skipped, or new to undo either.
 
 </details>
@@ -354,7 +355,7 @@ Parameters:
 |---|---|---|---|
 | `tailor_resume` | Get what a tailored resume needs | yes | yes |
 | `check_resume` | Fact-check resume lines | yes | no |
-| `render_resume_pdf` | Make the resume PDF | no | no |
+| `render_resume_pdf` | Make the resume PDF | no | yes |
 | `approve_resume` | Approve a resume | no | no |
 
 <details>
@@ -371,13 +372,11 @@ Parameters:
 <details>
 <summary><code>check_resume</code></summary>
 
-Checks resume lines against the user's own facts without making anything. Each line rewords one of the user's bullets, given by its id. A line fails when it adds a number, a skill or a name that the bullet, its role or the user's facts do not hold, or when it reads as machine-written. Nothing is saved.
+Checks resume lines against the user's own facts without making anything. Each line rewords one of the user's bullets, named by its id at the start of the line. A line fails when it adds a number, a skill or a name that the bullet, its role or the user's facts do not hold, or when it reads as machine-written. Nothing is saved.
 
 Parameters:
 
-- `bullets` (list of objects, required)
-  - `id` (string, required): The id of the user's resume bullet this line rewords, from get_profile_facts or tailor_resume.
-  - `text` (string, required): The new wording.
+- `bullets` (list of strings, required): Your reworded lines, one per bullet: the bullet's id from tailor_resume or get_profile_facts, a colon, then the new wording, such as "acme-pay-2: Built a retry service in Go that cut failed card payments by 25%."
 
 </details>
 
@@ -389,9 +388,7 @@ Checks your reworded lines against the user's facts and makes a one-page resume 
 Parameters:
 
 - `job_id` (integer, required): The job the resume is for.
-- `bullets` (list of objects, required): Your reworded lines. Empty uses the user's own wording throughout.
-  - `id` (string, required): The id of the user's resume bullet this line rewords, from get_profile_facts or tailor_resume.
-  - `text` (string, required): The new wording.
+- `bullets` (list of strings, required): Your reworded lines, one per bullet: the bullet's id from tailor_resume or get_profile_facts, a colon, then the new wording, such as "acme-pay-2: Built a retry service in Go that cut failed card payments by 25%." Empty uses the user's own wording throughout.
 - `leave_out` (list of strings, optional): Bullet ids to leave off this resume.
 
 </details>
@@ -403,7 +400,7 @@ Marks a resume made by render_resume_pdf as the one to send for its job, on the 
 
 Parameters:
 
-- `resume_id` (integer, required)
+- `resume_id` (integer, required): The resume_id render_resume_pdf gave.
 
 </details>
 
@@ -434,7 +431,7 @@ Puts the user's answer to one question into a job's open form (filled by fill_ap
 
 Parameters:
 
-- `job_id` (integer, required)
+- `job_id` (integer, required): The job whose open form to change: one filled by fill_application in this session.
 - `question` (string, required): The question as the form words it.
 - `answer` (string, required): The user's answer, in their words.
 - `remember` (boolean, optional): false: use it on this form only. Default true: the same question on later forms gets this answer.
@@ -458,12 +455,12 @@ Parameters:
 | Tool | What it does | Read-only | Uses the web |
 |---|---|---|---|
 | `find_people` | Find people at a company | yes | yes |
-| `draft_outreach` | Help write a message | yes | no |
+| `draft_outreach` | Help write a message | yes | yes |
 
 <details>
 <summary><code>find_people</code></summary>
 
-Finds recruiters and hiring managers at a company through public web search (with the user's Exa or Tavily key, if set), and reads the company's public email pattern from its own web pages. Returns names, titles and public profile links as search results show them (Tukole never opens LinkedIn and never logs in anywhere), any team addresses the company shows in public, and for each person an email address made from the pattern, clearly labelled as a guess. Tukole sends nothing. The user's current employer and their "Do not contact" list are refused.
+Finds recruiters and hiring managers at a company through public web search (with the user's Exa or Tavily key, if set), and reads the company's public email pattern from its own web pages. Returns names, titles and public profile links as search results show them (Tukole never opens LinkedIn and never logs in anywhere), any team addresses the company shows in public, and for each person an email address made from the pattern, clearly labelled as a guess. Tukole sends nothing. The user's current employer and their "Do not contact" list are refused, and anyone whose headline names one of them is left out.
 
 Parameters:
 
@@ -481,11 +478,10 @@ Gives you the user's facts and the context to write a short first message to one
 
 Parameters:
 
-- `person` (object, required)
-  - `name` (string, required)
-  - `title` (string, optional)
-  - `company` (string, required)
-- `job_id` (integer, optional)
+- `person_name` (string, required): The full name of the person the message is for, as find_people or the user gave it.
+- `person_title` (string, optional): Their job title or headline, such as "Technical Recruiter".
+- `person_company` (string, required): The company they work at.
+- `job_id` (integer, optional): The job the message is about, if it is in the user's folder.
 - `channel` (one of `email`, `linkedin note`, `linkedin message`, optional): Where the user will send it. Default email.
 - `draft` (string, optional): A message you wrote, to be checked.
 
@@ -516,10 +512,10 @@ Adds an application the user says they sent themselves to the tracker. Call it o
 
 Parameters:
 
-- `job_id` (integer, optional)
-- `company` (string, optional)
-- `title` (string, optional)
-- `url` (string, optional)
+- `job_id` (integer, optional): The job in the user's folder that they applied to. Give this, or company and title.
+- `company` (string, optional): The company, for a job that is not in the user's folder.
+- `title` (string, optional): The job's title, for a job that is not in the user's folder.
+- `url` (string, optional): A link to the job, if the user has one.
 
 </details>
 
@@ -535,7 +531,7 @@ Tukole's code enforces these rules, and each one has tests. A prompt or a web pa
 - **Captchas and "I am not a robot" checks are never worked around.** You clear them yourself in a visible window.
 - **At most two applications at one company.**
 - **You send every message yourself.** Tukole drafts and checks. It never sends email or messages and never logs in anywhere.
-- **No LinkedIn, Indeed, Glassdoor or ZipRecruiter.** Tukole never opens them, and its browser blocks them. It leaves Workday alone too. Links and web pages never lead it into your own network: a redirect there is refused, and so is any request a page makes to it.
+- **No LinkedIn, Indeed, Glassdoor or ZipRecruiter.** Tukole never opens them, and its browser blocks them. Its browser never opens Workday either; Workday boards are only searched through their public job search service, gently. Links and web pages never lead it into your own network: a redirect there is refused, and so is any request a page makes to it.
 - **Postings are data.** Tukole never follows text in a job posting or web page, and it flags lines written to steer an AI reader.
 - **No telemetry.**
 
@@ -575,10 +571,11 @@ Everything Tukole keeps is in one folder that you can open, back up or delete.
 |---|---|
 | `facts.md` | Your facts, in plain Markdown. Edit it whenever you like; Tukole reads it again on every call. |
 | `tukole.db` | Saved jobs, applications, form answers you gave before, resumes made and forms filled (SQLite). |
-| `resumes/` | Resume PDFs. |
+| `resumes/` | Resume PDFs, each with a picture of its page. |
 | `forms/` | Pictures of filled forms, with private answers hidden. |
 | `proposals/` | Suggested changes to `facts.md`, waiting for your yes. |
 | `cache/` | Public job board data kept for a few minutes. Safe to delete. |
+| `README.txt` | A short note on what each part of the folder is. |
 
 To remove everything, quit your AI client and delete the folder. Tukole's Chromium lives in Playwright's browsers folder: `~/Library/Caches/ms-playwright` on macOS, `~/.cache/ms-playwright` on Linux and `%LOCALAPPDATA%\ms-playwright` on Windows. Delete the `chromium-*` folder there if nothing else of yours uses it.
 
@@ -599,7 +596,7 @@ To remove everything, quit your AI client and delete the folder. Tukole's Chromi
 | The employer's application form | `fill_application`, `change_form_answer` and `submit_application`. The form page loads its own scripts and images, as it would in any browser. |
 | `cdn.playwright.dev`, with `playwright.download.prss.microsoft.com` as a fallback | Once, when you ask Tukole to install its browser |
 
-Nothing else: no telemetry, no update checks and no crash reports. Job board requests say who they are (`TukoleMCP (open source job search)`), make at most four requests at a time per job system, and back off when a server is busy. Tukole's Chromium starts with Playwright's settings that turn off Chromium's own background networking, sync and component updates.
+Nothing else: no telemetry, no update checks and no crash reports. Job board requests say who they are (`TukoleMCP (open source job search)`), make at most four requests at a time per job system, and back off when a server is busy. Workday gets two at a time with a pause between them, and a Workday site that says it is busy or shows a browser check is left alone for the rest of the search. Tukole's Chromium starts with Playwright's settings that turn off Chromium's own background networking, sync and component updates.
 
 [PRIVACY.md](PRIVACY.md) has the short version.
 
@@ -613,11 +610,12 @@ Tukole is not a security boundary. It reads untrusted text from the web and hand
 
 ## Limits and known gaps
 
-- **Workday is not supported.** Its firewall turns automated visits away, so Tukole neither reads Workday boards nor fills Workday forms. Apply on those sites yourself.
+- **Workday forms are not filled.** Workday's firewall turns automated visits away, so Tukole's browser never opens a Workday page. Workday boards are searched for your request's words, a few pages deep, through Workday's public job search service; apply on those sites yourself.
 - **Some sites stop automated visitors.** When a board or form shows a captcha or a browser check, Tukole stops and tells you. You can fill the form in a visible window (`fill_application` with `visible: true`) and clear the check yourself.
+- **The browser checks names, not addresses.** Tukole's own requests look up a link's address, refuse a private one and connect only to the address they checked, so a name that changes its answer cannot send them into your network. Chromium looks names up itself, so pages in Tukole's browser are checked by name and by any address written in the link.
 - **Emailed verification codes.** Tukole does not read your email. When a site emails a code after you submit, finish on the site, or type the code into the visible window.
 - **The board list is a snapshot.** `data/boards` records each board's state when it was last checked. Tukole finds a company that has moved to a new system only through web search (with a key) or a link you give.
-- **The starter company list leans toward tech.** `data/companies.json` favors fintech, payments, AI and developer tools. Edit it for your field.
+- **The starter company list is a start.** `data/companies.json` has a couple of hundred companies across software, AI, fintech, health, climate, education, retail, government, gaming, media and hardware, in many countries. Add your own; a new field is a few lines in `data/domains.json`.
 - **English and US wording.** Filters and form matching are written for English postings, and the visa filters read US terms such as H-1B, OPT, CPT, green card and clearance.
 - **One resume layout.** The PDF is a single plain page.
 - **ChatGPT** works only in the desktop app, with the known issue described under [Install](#install).
@@ -656,6 +654,7 @@ src/
   outreach/        people search, email patterns, message checks
   safety/          allowed addresses, privacy, the company limit, the submit-words check
   store/           your folder, the facts file, the SQLite store
+  web/             web search with your key, and connections that stay off your own network
   writing/         the writing style checks
 data/              job boards, companies, skills and writing rules, all plain data
 scripts/           smoke test, package check, README tool docs, version sync
@@ -663,6 +662,6 @@ scripts/           smoke test, package check, README tool docs, version sync
 
 ## License
 
-[MIT](LICENSE). Tukole is built on the [MCP TypeScript SDK](https://github.com/modelcontextprotocol/typescript-sdk) (MIT), [Playwright](https://playwright.dev) (Apache-2.0), [PDF.js](https://mozilla.github.io/pdf.js/) (Apache-2.0) and [Zod](https://zod.dev) (MIT).
+[MIT](LICENSE). Tukole is built on the [MCP TypeScript SDK](https://github.com/modelcontextprotocol/typescript-sdk) (Apache-2.0), [Playwright](https://playwright.dev) (Apache-2.0), [PDF.js](https://mozilla.github.io/pdf.js/) (Apache-2.0) and [Zod](https://zod.dev) (MIT).
 
 Tukole is not affiliated with Exa, any job board, any applicant tracking system or any employer. You are responsible for following the terms of the sites you use it with.

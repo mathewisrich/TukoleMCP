@@ -104,7 +104,7 @@ export async function loadOffline(file: string): Promise<OfflineJobs> {
   return data;
 }
 
-/** A job found live, as the store keeps it. */
+/** A job found live, as the store keeps it, with the posting's text when the search read it. */
 export function fromLive(j: LiveJob): NewJob {
   const ats = j.source.kind === "board" ? j.source.ats : "manual";
   return {
@@ -123,6 +123,7 @@ export function fromLive(j: LiveJob): NewJob {
     source: j.source.kind === "board" ? { kind: "board", ats: j.source.ats, token: j.source.token, externalId: j.source.externalId } : { kind: "listing", feed: j.source.feed },
     score: j.score,
     why: j.why,
+    description: j.description ?? null,
   };
 }
 

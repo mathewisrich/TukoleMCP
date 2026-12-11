@@ -73,10 +73,15 @@ export function peopleQueries(company: string, role: string | null): string[] {
   ];
 }
 
+/**
+ * The recruiters and hiring managers at a company, from public search results. `blocked` is the user's current
+ * employer and their "Do not contact" list (Profile.blocked): its people and its customers are never contacted, so a
+ * person whose headline names one of them is left out, whatever else it says.
+ */
 export async function findPeople(
   company: string,
   role: string | null,
-  options: { domain?: string | null; hints?: readonly string[] },
+  options: { domain?: string | null; hints?: readonly string[]; blocked: readonly string[] },
   deps: PeopleDeps,
   signal: AbortSignal,
 ): Promise<PeopleResult> {
@@ -97,11 +102,17 @@ export async function findPeople(
   // Profile links from the results, read by code. The page behind each is never opened.
   const hits: ProfileHit[] = profileHits(results.map((r) => ({ href: r.url, text: r.title })));
   const people: Person[] = [];
+  let atBlocked = 0;
   for (const hit of hits) {
     if (!mentionsCompany(hit, company) || FORMER.test(hit.headline)) continue;
+    if (options.blocked.some((name) => mentionsCompany(hit, name))) {
+      atBlocked++;
+      continue;
+    }
     const kind: Person["kind"] = RECRUITER.test(hit.headline) ? "recruiter" : MANAGER.test(hit.headline) ? "hiring manager" : "other";
     people.push({ name: hit.name, headline: hit.headline, kind, profile: hit.url });
   }
+  if (atBlocked > 0) notes.push(`${atBlocked} ${atBlocked === 1 ? "person was" : "people were"} left out: their headline names the user's current employer or a company on their "Do not contact" list.`);
   people.sort((a, b) => ["recruiter", "hiring manager", "other"].indexOf(a.kind) - ["recruiter", "hiring manager", "other"].indexOf(b.kind));
   const pages = results
     .filter((r) => {

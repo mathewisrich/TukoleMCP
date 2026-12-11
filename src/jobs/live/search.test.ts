@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 import type { AtsKind } from "../ats.ts";
+import { BusyError } from "../feeds/http.ts";
 import type { Board, FeedJob, JobText } from "../feeds/types.ts";
 import type { Listing } from "../listings.ts";
 import { CACHE_TTL_MS, LiveCache, wipeCache } from "./cache.ts";
@@ -76,14 +77,17 @@ function seed(extra: Partial<Record<string, string[]>> = {}): { boardsDir: strin
 interface Fakes {
   deps: LiveDeps;
   reads: string[];
+  /** The words each board searched rather than read was asked for, as "ats:token=words". */
+  searched: string[];
   texts: string[];
   /** The most reads at once against each job system. */
   peak: Map<string, number>;
 }
 
-function fakes(boards: Record<string, Board | "hang" | "fail">, over: Partial<LiveDeps> & { texts?: Record<string, JobText>; delayMs?: number } = {}): Fakes {
+function fakes(boards: Record<string, Board | "hang" | "fail" | "busy">, over: Partial<LiveDeps> & { texts?: Record<string, JobText>; delayMs?: number } = {}): Fakes {
   const { boardsDir, companiesFile } = seed();
   const reads: string[] = [];
+  const searched: string[] = [];
   const texts: string[] = [];
   const running = new Map<string, number>();
   const peak = new Map<string, number>();
@@ -103,13 +107,15 @@ function fakes(boards: Record<string, Board | "hang" | "fail">, over: Partial<Li
     running.set(ats, running.get(ats)! - 1);
   };
   const deps: LiveDeps = {
-    async readBoard(ats: AtsKind, token: string, signal: AbortSignal) {
+    async readBoard(ats: AtsKind, token: string, signal: AbortSignal, options?: { words?: string }) {
       reads.push(`${ats}:${token}`);
+      if (options?.words !== undefined) searched.push(`${ats}:${token}=${options.words}`);
       enter(ats);
       try {
         const board = boards[`${ats}:${token}`];
         if (board === "hang") await wait(60_000, signal);
         await wait(over.delayMs ?? 5, signal);
+        if (board === "busy") throw new BusyError(`${token} said it was busy`);
         if (board === "fail" || board === undefined || board === "hang") return null;
         return structuredClone(board);
       } finally {
@@ -135,7 +141,7 @@ function fakes(boards: Record<string, Board | "hang" | "fail">, over: Partial<Li
     maxBoards: 50,
     ...over,
   };
-  return { deps, reads, texts, peak };
+  return { deps, reads, searched, texts, peak };
 }
 
 const BOARDS: Record<string, Board> = {
@@ -164,8 +170,8 @@ test("finds, filters and ranks jobs from the list of boards with no search keys,
   assert.ok(top.flags.includes("sponsors_visa"));
   assert.equal(top.postingRead, true);
   assert.ok(top.why.length > 0);
-  // Ledger says it cannot sponsor; the account executive is not an engineer; Workday and missing boards are never read.
-  assert.ok(!reads.some((r) => r.startsWith("workday") || r === "greenhouse:gone"));
+  // Ledger says it cannot sponsor; the account executive is not an engineer; missing boards are never read.
+  assert.ok(!reads.includes("greenhouse:gone"));
   // PayCo's guessed Lever board is left alone: its Ashby board is known to have jobs.
   assert.ok(!reads.includes("lever:payco"));
   assert.match(result.notes.join(" "), /no Exa or Tavily key/);
@@ -199,7 +205,7 @@ test("never more than four reads at once against one job system", async () => {
   assert.ok(result.jobs.length >= 8);
 });
 
-test("boards a web search found are read first, their jobs marked, and Workday results counted, not read", async () => {
+test("boards a web search found are read first and their jobs marked; a Workday board is searched for the request's words", async () => {
   const searches: { query: string; domains: readonly string[] }[] = [];
   const webSearch: WebSearchFn = async (query, _signal, domains = []) => {
     searches.push({ query, domains });
@@ -213,21 +219,48 @@ test("boards a web search found are read first, their jobs marked, and Workday r
         : [],
     };
   };
-  const { deps, reads } = fakes(
+  const { deps, reads, searched } = fakes(
     { ...BOARDS, "ashby:newco": { companyName: null, jobs: [job("5f1e2a7c-0000-4000-8000-000000000001", "Founding Engineer, Payments"), job("5f1e2a7c-0000-4000-8000-000000000002", "Payments Engineer")] } },
     { webSearch },
   );
   const result = await findJobs({ query: "payments engineer" }, deps);
   assert.equal(searches.length, 2);
-  assert.ok(searches.every((s) => !s.domains.some((d) => /workday|linkedin|indeed|glassdoor|ziprecruiter/.test(d))));
+  assert.ok(searches.every((s) => !s.domains.some((d) => /linkedin|indeed|glassdoor|ziprecruiter/.test(d))));
+  assert.ok(searches.some((s) => s.domains.includes("myworkdayjobs.com")));
   assert.ok(reads.includes("ashby:newco"));
-  assert.ok(!reads.some((r) => r.startsWith("workday")));
+  assert.deepEqual(searched, ["workday:bigcorp/wd5/careers=payments engineer"]);
   const hit = result.jobs.find((j) => j.title === "Founding Engineer, Payments")!;
   assert.deepEqual(hit.foundBy, ["web"]);
   assert.ok(hit.why.includes("a web search found this job"));
   assert.ok(hit.score > result.jobs.find((j) => j.title === "Payments Engineer")!.score);
-  assert.match(result.notes.join(" "), /1 web results were on Workday/);
   assert.equal(result.stats.searches[0]?.provider, "exa");
+});
+
+test("Workday boards are searched for the request's words without the company's name, two at a time at most", async () => {
+  const sites = Array.from({ length: 6 }, (_, i) => `widget${i}/wd5/careers`);
+  const { deps, searched, peak } = fakes(
+    Object.fromEntries(sites.map((token, i) => [`workday:${token}`, { companyName: null, jobs: [job(`w${i}`, "Software Engineer, Widgets")] }])),
+    { delayMs: 30 },
+  );
+  const named = seed({ workday: sites.map((token, i) => line(token, `Widget Works ${i}`, 40)) });
+  const companiesFile = path.join(named.root, "companies.json");
+  writeFileSync(companiesFile, JSON.stringify({ candidates: [{ name: "Widgetco", tags: [], boards: [["workday", sites[0]]] }] }));
+  await findJobs({ query: "widget software engineer", limit: 50 }, { ...deps, boardsDir: named.boardsDir, companiesFile });
+  assert.ok(searched.length >= 4, `${searched.length} searched`);
+  assert.ok(searched.every((s) => s.endsWith("=widget software engineer")));
+  assert.ok((peak.get("workday") ?? 0) <= 2, `peak ${peak.get("workday")}`);
+  searched.length = 0;
+  // A company named in the query is a filter: its board is not searched for its own name.
+  await findJobs({ query: "Widgetco software engineer" }, { ...deps, boardsDir: named.boardsDir, companiesFile });
+  assert.deepEqual(searched, [`workday:${sites[0]}=software engineer`]);
+});
+
+test("a board that asks Tukole to slow down is left alone, and the answer says so", async () => {
+  const named = seed({ workday: [line("busyco/wd1/careers", "BusyCo Payments", 40)] });
+  const { deps } = fakes({ ...BOARDS, "workday:busyco/wd1/careers": "busy" });
+  const result = await findJobs({ query: "payments engineer" }, { ...deps, boardsDir: named.boardsDir, companiesFile: named.companiesFile });
+  assert.ok(result.jobs.some((j) => j.company === "PayCo"));
+  assert.match(result.notes.join(" "), /asked Tukole to slow down or to pass a browser check \(BusyCo Payments\)\. Tukole left them alone/);
 });
 
 test("a job on a listing feed and on the company's board is kept once, from the board", async () => {
@@ -240,6 +273,7 @@ test("a job on a listing feed and on the company's board is kept once, from the 
     remote: true,
     postedAt: daysAgo(1),
     description: "Payments APIs.",
+    hadHiddenText: false,
     pay: null,
   };
   const other: Listing = { ...listing, title: "Payments Platform Engineer", company: "Elsewhere", url: "https://remoteok.example.test/2" };
@@ -331,7 +365,7 @@ test("a slow listing feed does not hold up an answer that is already full", asyn
 });
 
 test("only the asked-for sources are used", async () => {
-  const listing: Listing = { source: "Remotive", title: "Payments Engineer", company: "Far", url: "https://remotive.example.test/9", location: "Remote", remote: true, postedAt: daysAgo(1), description: "Payments.", pay: null };
+  const listing: Listing = { source: "Remotive", title: "Payments Engineer", company: "Far", url: "https://remotive.example.test/9", location: "Remote", remote: true, postedAt: daysAgo(1), description: "Payments.", hadHiddenText: false, pay: null };
   const { deps, reads } = fakes(BOARDS, { listings: [["Remotive", async () => [listing]]] });
   const result = await findJobs({ query: "payments engineer", sources: ["listings"] }, deps);
   assert.equal(reads.length, 0);

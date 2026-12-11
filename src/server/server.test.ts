@@ -4,8 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import type { Client } from "@modelcontextprotocol/client";
 import type { FilledField } from "../browser/fill.ts";
 import type { FillOutcome, FormBrowser } from "../browser/form-browser.ts";
 import { BrowserMissing } from "../browser/launch.ts";
@@ -14,6 +13,7 @@ import { offlineFinder, offlineLinkReader, offlinePostingReader } from "../jobs/
 import type { PeopleDeps } from "../outreach/people.ts";
 import { homePaths, type Home } from "../store/home.ts";
 import type { Store } from "../store/store.ts";
+import { connectClient } from "../testing/client.ts";
 import { SAMPLE_FACTS, sampleJobs } from "../testing/fixtures.ts";
 import { createServer } from "./server.ts";
 
@@ -114,10 +114,7 @@ before(async () => {
   });
   closeServer = made.close;
   store = made.store;
-  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
-  await made.server.connect(serverSide);
-  client = new Client({ name: "test", version: "1" });
-  await client.connect(clientSide);
+  client = await connectClient(made);
 });
 
 after(async () => {
@@ -126,7 +123,11 @@ after(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
+/** The tools that answer with data, and so send it as structured content with an output schema. */
+const DATA_TOOLS = ["ask_about_job", "check_resume", "find_jobs", "find_people", "get_job", "get_profile_facts", "list_applications", "setup", "tailor_resume"];
+
 async function call(name: string, args: Record<string, unknown> = {}): Promise<{ ok: boolean; text: string; body: Record<string, any> }> {
+  // The client checks each structured result against the tool's output schema, and throws when one does not match.
   const result = await client.callTool({ name, arguments: args });
   const text = (result.content as { text: string }[]).map((c) => c.text).join("\n");
   seen.push(text);
@@ -136,7 +137,10 @@ async function call(name: string, args: Record<string, unknown> = {}): Promise<{
   } catch {
     // A refusal is one plain sentence.
   }
-  return { ok: result.isError !== true, text, body };
+  const ok = result.isError !== true;
+  // A data tool's answer is the same as text and as data; a refusal and every other tool's answer is text only.
+  assert.deepEqual(result.structuredContent, ok && DATA_TOOLS.includes(name) ? body : undefined, `${name}: structured content`);
+  return { ok, text, body };
 }
 
 test("the tools, with submit marked destructive", async () => {
@@ -153,9 +157,49 @@ test("the tools, with submit marked destructive", async () => {
   // Nothing that writes for the user or reaches out is marked read-only, and no tool sends a message.
   for (const name of ["submit_application", "fill_application", "change_form_answer", "record_application", "approve_resume"]) assert.equal(byName.get(name)!.annotations?.readOnlyHint, false, name);
   assert.equal(names.some((n) => /send|email|message|post/.test(n)), false);
-  assert.equal(byName.get("find_jobs")!.annotations?.readOnlyHint, true);
   assert.match(byName.get("submit_application")!.description!, /latest message/);
   assert.match(client.getInstructions() ?? "", /nothing running in the background/);
+});
+
+test("every tool has a title, a description for each field, and all four hints", async () => {
+  const { tools } = await client.listTools();
+  for (const t of tools) {
+    assert.ok(t.title && t.title.length > 3, `${t.name}: title`);
+    for (const [field, schema] of Object.entries(t.inputSchema.properties ?? {})) assert.ok((schema as { description?: string }).description, `${t.name}.${field}: description`);
+    for (const hint of ["readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"] as const) assert.equal(typeof t.annotations?.[hint], "boolean", `${t.name}: ${hint}`);
+  }
+});
+
+test("the hints say what each tool really does", async () => {
+  const { tools } = await client.listTools();
+  const hinted = (hint: "readOnlyHint" | "openWorldHint" | "idempotentHint"): string[] => tools.filter((t) => t.annotations?.[hint]).map((t) => t.name).sort();
+  // find_jobs and get_job add the jobs they find to the user's folder, so neither is read-only; both only add.
+  assert.deepEqual(hinted("readOnlyHint"), ["ask_about_job", "check_resume", "draft_outreach", "find_people", "get_profile_facts", "list_applications", "tailor_resume"]);
+  for (const name of ["find_jobs", "get_job"]) assert.equal(tools.find((t) => t.name === name)!.annotations?.destructiveHint, false, name);
+  // Each of these may reach a job board, a web page, a form, web search or the browser download.
+  assert.deepEqual(hinted("openWorldHint"), [
+    "ask_about_job", "change_form_answer", "draft_outreach", "fill_application", "find_jobs", "find_people", "get_job", "render_resume_pdf", "setup", "submit_application", "tailor_resume",
+  ]);
+  // A new proposal, PDF, fill or search each time; and a form, once sent, is not a call to repeat.
+  assert.deepEqual(tools.filter((t) => !t.annotations?.idempotentHint).map((t) => t.name).sort(), ["fill_application", "find_jobs", "import_profile", "render_resume_pdf", "submit_application"]);
+});
+
+test("tool inputs are flat: strings, numbers, booleans, enums and lists of those, with no unions", async () => {
+  const { tools } = await client.listTools();
+  for (const t of tools) {
+    for (const [field, raw] of Object.entries(t.inputSchema.properties ?? {})) {
+      const schema = raw as { type?: string; items?: { type?: string }; anyOf?: unknown; oneOf?: unknown };
+      const where = `${t.name}.${field}`;
+      assert.ok(schema.anyOf === undefined && schema.oneOf === undefined, `${where}: a union`);
+      assert.ok(["string", "number", "integer", "boolean", "array"].includes(schema.type ?? ""), `${where}: ${schema.type}`);
+      if (schema.type === "array") assert.ok(["string", "number", "integer"].includes(schema.items?.type ?? ""), `${where}: a list of ${schema.items?.type}`);
+    }
+  }
+});
+
+test("the tools that answer with data describe it with an output schema", async () => {
+  const { tools } = await client.listTools();
+  assert.deepEqual(tools.filter((t) => t.outputSchema).map((t) => t.name).sort(), DATA_TOOLS);
 });
 
 test("setup makes the folder and says the facts file is empty", async () => {
@@ -264,18 +308,20 @@ test("tailoring: the facts and the job come back, then a line that adds a number
   assert.ok(t.body["what_the_job_asks"].length > 0);
   const id = bullets[0]!.id;
   const checked = await call("check_resume", {
-    bullets: [
-      { id, text: "Built a retry service in Go that cut failed card payments by 40%." },
-      { id, text: "Built a Go retry service that cut failed card payments by 25%." },
-    ],
+    bullets: [`${id}: Built a retry service in Go that cut failed card payments by 40%.`, `${id}: Built a Go retry service that cut failed card payments by 25%.`],
   });
   assert.ok(checked.ok, checked.text);
   assert.equal(checked.body["lines"][0]["ok"], false);
   assert.equal(checked.body["lines"][1]["ok"], true, JSON.stringify(checked.body["lines"][1]));
+  // A line that does not start with its bullet's id is refused, with the form a line takes.
+  const unnamed = await call("check_resume", { bullets: ["Built a Go retry service that cut failed card payments by 25%."] });
+  assert.equal(unnamed.ok, false);
+  assert.match(unnamed.text, /a bullet's id, a colon, then the new wording, such as "acme-pay-2: /);
+  assert.match(unnamed.text, /These are not: "Built a Go retry service/);
 });
 
 test("render_resume_pdf without the browser says how to install it, and an unknown bullet id is refused", async () => {
-  const unknown = await call("render_resume_pdf", { job_id: 1, bullets: [{ id: "no-such", text: "x" }] });
+  const unknown = await call("render_resume_pdf", { job_id: 1, bullets: ["no-such: Built something."] });
   assert.equal(unknown.ok, false);
   assert.match(unknown.text, /not bullet ids/);
   const missing = await call("render_resume_pdf", { job_id: 1, bullets: [] });
@@ -404,6 +450,14 @@ test("change_form_answer: a question that mixes pay with sponsorship is not pay"
   assert.match(mixed.text, /Private: form answers/);
 });
 
+test("a posting Tukole cannot read: the answer says to give the user its link", async () => {
+  const unread = add("Nu Labs", 1);
+  const asked = await call("ask_about_job", { job_id: unread, question: "does it sponsor visas?" });
+  assert.equal(asked.ok, false);
+  assert.match(asked.text, /could not read the posting/);
+  assert.match(asked.text, /Give the user its link to read it themselves: https:\/\/jobs\.example\.com\/Nu Labs\/1/);
+});
+
 test("a person check waiting for the user stops the fill from counting as ready", async () => {
   browser.checks = [{ kind: "recaptcha", shows: "checkbox", cleared: false }];
   const filled = await call("fill_application", { job_id: 2 });
@@ -427,15 +481,16 @@ test("find_people: names and public links from search, guesses labelled, the cur
 });
 
 test("draft_outreach gives facts and rules, checks a draft, and refuses blocked companies", async () => {
-  const blocked = await call("draft_outreach", { person: { name: "Kim Doe", company: "Gamma Corp" } });
+  const blocked = await call("draft_outreach", { person_name: "Kim Doe", person_company: "Gamma Corp" });
   assert.equal(blocked.ok, false);
-  const brief = await call("draft_outreach", { person: { name: "Jane Roe", title: "Technical Recruiter", company: "Delta AI" }, job_id: 1 });
+  const brief = await call("draft_outreach", { person_name: "Jane Roe", person_title: "Technical Recruiter", person_company: "Delta AI", job_id: 1 });
   assert.ok(brief.ok, brief.text);
   assert.match(brief.body["rules"][0], /Hi Jane/);
   assert.ok(brief.body["users_facts"].length > 0);
   assert.match(brief.body["next"], /sends nothing/);
   const bad = await call("draft_outreach", {
-    person: { name: "Jane Roe", company: "Delta AI" },
+    person_name: "Jane Roe",
+    person_company: "Delta AI",
     job_id: 1,
     draft: "Hi Jane, I hope you are well! I cut failed payments by 90% at Acme Pay and would love to chat about the role.",
   });
@@ -443,13 +498,15 @@ test("draft_outreach gives facts and rules, checks a draft, and refuses blocked 
   assert.ok(bad.body["problems"].length > 0);
   // The writing rules ask an email for a subject line; a draft that starts with one is checked from its greeting.
   const withSubject = await call("draft_outreach", {
-    person: { name: "Jane Roe", company: "Delta AI" },
+    person_name: "Jane Roe",
+    person_company: "Delta AI",
     job_id: 1,
     draft: "Subject: Machine Learning Engineer role\n\nHi Jane,\n\nI applied for the Machine Learning Engineer role. I built a fraud model in Python that caught 3x more bad charges. Could you tell me who owns this role?",
   });
   assert.equal(withSubject.body["ok"], true, JSON.stringify(withSubject.body["problems"]));
   const longSubject = await call("draft_outreach", {
-    person: { name: "Jane Roe", company: "Delta AI" },
+    person_name: "Jane Roe",
+    person_company: "Delta AI",
     job_id: 1,
     draft: "Subject: I would love to talk about the Machine Learning Engineer role\n\nHi Jane,\n\nI applied for the Machine Learning Engineer role. Could you tell me who owns it?",
   });
@@ -459,12 +516,13 @@ test("draft_outreach gives facts and rules, checks a draft, and refuses blocked 
 
 test("draft_outreach: a title can name the blocked company, and a claim about the user names only what their facts hold", async () => {
   // The person works at a staffing firm, but their title says they recruit for a company on the "Do not contact" list.
-  const byTitle = await call("draft_outreach", { person: { name: "Kim Doe", title: "Recruiter at Gamma Corp", company: "Staffing Partners" } });
+  const byTitle = await call("draft_outreach", { person_name: "Kim Doe", person_title: "Recruiter at Gamma Corp", person_company: "Staffing Partners" });
   assert.equal(byTitle.ok, false);
   assert.match(byTitle.text, /Gamma Corp/);
   // Python and the user's own employer are in their facts; Globex is not.
   const made = await call("draft_outreach", {
-    person: { name: "Jane Roe", company: "Delta AI" },
+    person_name: "Jane Roe",
+    person_company: "Delta AI",
     job_id: 1,
     draft: "Hi Jane,\n\nAt Acme Pay I built a retry service, and before that I built a fraud model in Python at Globex. Could you tell me who owns this role?",
   });
@@ -472,7 +530,8 @@ test("draft_outreach: a title can name the blocked company, and a claim about th
   assert.ok(made.body["problems"].some((p: string) => /"Globex"/.test(p) && !/"Acme"|"Python"/.test(p)), JSON.stringify(made.body["problems"]));
   // An address is never written as if it were known.
   const guessed = await call("draft_outreach", {
-    person: { name: "Jane Roe", company: "Delta AI" },
+    person_name: "Jane Roe",
+    person_company: "Delta AI",
     job_id: 1,
     draft: "Hi Jane,\n\nI applied for the Machine Learning Engineer role. I copied jane.roe@deltaai.example on my note. Could you tell me who owns this role?",
   });

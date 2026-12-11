@@ -242,6 +242,46 @@ test("a remembered answer is never put into a private question, and a country is
   }
 });
 
+test("a list known only by its choices is never ticked or picked from a remembered answer, nor is a remembered private choice", { skip: NO_BROWSER }, async () => {
+  const browser = await launchChromium();
+  try {
+    const page = await browser.newPage();
+    await page.route("**/*", (route) => route.abort());
+    await page.setContent(`<form>
+      <fieldset><legend>Which of these describe you</legend>
+        <label><input type="checkbox" name="who" value="white"> White</label>
+        <label><input type="checkbox" name="who" value="asian"> Asian</label>
+        <label><input type="checkbox" name="who" value="black"> Black or African American</label></fieldset>
+      <label for="bg">Which best describes you?</label>
+      <select id="bg"><option value="">Select</option><option>Caucasian</option><option>Middle Eastern</option><option>Indigenous</option></select>
+      <label for="one">Select one</label>
+      <select id="one"><option value="">Select</option><option>Asian</option><option>Something else</option></select>
+      <fieldset><legend>Tell us about yourself</legend>
+        <label><input type="checkbox" name="self" value="asian"> Asian</label>
+        <label><input type="checkbox" name="self" value="other"> Something else</label></fieldset>
+    </form>`);
+    const fields = await readFields(page);
+    const remembered = new Map<string, string>([
+      [questionKey("Which of these describe you"), "Asian"],
+      [questionKey("Which best describes you?"), "Caucasian"],
+      [questionKey("Select one"), "Asian"],
+      [questionKey("Tell us about yourself"), "Asian"],
+    ]);
+    const report = await fillForm(page, fields, ANSWERS, remembered);
+    assert.equal(await page.locator("input:checked").count(), 0, "a private box was ticked from a remembered answer");
+    assert.equal(await page.inputValue("#bg"), "", "a list known by its choices was picked from a remembered answer");
+    assert.equal(await page.inputValue("#one"), "", "a remembered private choice was picked");
+    for (const question of ["Which of these describe you", "Which best describes you?", "Select one", "Tell us about yourself"]) {
+      const line = report.find((r) => r.label === question);
+      assert.equal(line?.action, "needs_you", question);
+      assert.match(line!.note, /personal question/, question);
+      assert.doesNotMatch(line!.note, /Asian|Caucasian/, question);
+    }
+  } finally {
+    await browser.close();
+  }
+});
+
 test("a country question is the user's home only when it asks where they live", () => {
   for (const q of ["Country", "Country of residence", "Which country are you based in?", "In which country do you currently reside?"]) assert.equal(livesIn(q), true, q);
   for (const q of ["Which countries would you be willing to relocate to?", "Which countries are you open to working in?", "Countries you would travel to", "a list of 8 tick boxes"]) assert.equal(livesIn(q), false, q);

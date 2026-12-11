@@ -18,7 +18,10 @@ export interface Listing {
   location: string;
   remote: boolean;
   postedAt: Date | null;
+  /** The posting's text, as the feed gives it during the search. Empty when it gives none. */
   description: string;
+  /** Text hidden on the page (CSS tricks aimed at a machine reader) was removed from the description. */
+  hadHiddenText: boolean;
   pay: { min: number; max: number; currency: string } | null;
 }
 
@@ -40,7 +43,11 @@ const yearly = (min: unknown, max: unknown, currency = "USD"): Listing["pay"] =>
   const hi = Number(max);
   return lo >= 20_000 && hi >= lo && hi <= 2_000_000 ? { min: Math.round(lo), max: Math.round(hi), currency } : null;
 };
-const text = (html: unknown): string => htmlToText(str(html)).text;
+/** A feed's HTML description as text, and whether hidden text was taken out of it. */
+const posting = (html: unknown): Pick<Listing, "description" | "hadHiddenText"> => {
+  const { text, hadHiddenText } = htmlToText(str(html));
+  return { description: text, hadHiddenText };
+};
 
 async function remotive(words: string, signal: AbortSignal): Promise<Listing[]> {
   const body = (await getJson(`https://remotive.com/api/remote-jobs?limit=60&search=${encodeURIComponent(words)}`, signal)) as Json;
@@ -52,7 +59,7 @@ async function remotive(words: string, signal: AbortSignal): Promise<Listing[]> 
     location: str(j["candidate_required_location"]) || "Remote",
     remote: true,
     postedAt: when(j["publication_date"]),
-    description: text(j["description"]),
+    ...posting(j["description"]),
     pay: null,
   }));
 }
@@ -68,7 +75,7 @@ async function remoteOk(_words: string, signal: AbortSignal): Promise<Listing[]>
     location: str(j["location"]) || "Remote",
     remote: true,
     postedAt: when(j["date"]) ?? when(j["epoch"]),
-    description: text(j["description"]),
+    ...posting(j["description"]),
     pay: yearly(j["salary_min"], j["salary_max"]),
   }));
 }
@@ -83,7 +90,7 @@ async function arbeitnow(_words: string, signal: AbortSignal): Promise<Listing[]
     location: str(j["location"]),
     remote: j["remote"] === true,
     postedAt: when(j["created_at"]),
-    description: text(j["description"]),
+    ...posting(j["description"]),
     pay: null,
   }));
 }
@@ -92,6 +99,7 @@ async function himalayas(_words: string, signal: AbortSignal): Promise<Listing[]
   const body = (await getJson("https://himalayas.app/jobs/api?limit=100", signal)) as Json;
   return (Array.isArray(body["jobs"]) ? (body["jobs"] as Json[]) : []).map((j) => {
     const places = Array.isArray(j["locationRestrictions"]) ? (j["locationRestrictions"] as unknown[]).map(String) : [];
+    const full = posting(j["description"]);
     return {
       source: "Himalayas",
       title: str(j["title"]),
@@ -100,7 +108,8 @@ async function himalayas(_words: string, signal: AbortSignal): Promise<Listing[]
       location: places.length > 0 ? `Remote · ${places.slice(0, 3).join(", ")}` : "Remote",
       remote: true,
       postedAt: when(j["pubDate"]),
-      description: text(j["description"]) || str(j["excerpt"]),
+      // The short excerpt stands in only when the feed gives no full text.
+      ...(full.description ? full : { description: str(j["excerpt"]), hadHiddenText: false }),
       pay: /year|annual/i.test(str(j["salaryPeriod"]) || "year") ? yearly(j["minSalary"], j["maxSalary"], str(j["currency"]) || "USD") : null,
     };
   });

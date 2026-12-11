@@ -1,5 +1,6 @@
 import type { AtsKind } from "../ats.ts";
 import { guessTokens } from "../board-urls.ts";
+import { BusyError, ChallengedError } from "../feeds/http.ts";
 import type { SearchResult } from "../../web/search.ts";
 import type { Board, FeedJob, JobText } from "../feeds/types.ts";
 import type { Listing } from "../listings.ts";
@@ -13,6 +14,7 @@ import {
   nameFromToken,
   pickSeedBoards,
   SEARCH_DOMAINS,
+  SEARCHED,
   SKIP_LIVE,
   squash,
   TARGETED,
@@ -35,11 +37,14 @@ import type { LiveDeps, LiveJob, LiveRequest, LiveResult, LiveStats, Origin } fr
  * known companies, and the free listing feeds. While time remains, more
  * boards from the list are read widely. Reads run at once, at most four at a
  * time against one job system; when the deadline comes, what is done is
- * returned with a note naming what was not.
+ * returned with a note naming what was not. Workday, quick to turn readers
+ * away, gets two at a time and is searched for the request's words.
  */
 
 /** At most this many requests at once against one job system, listing feed or search service. */
 export const PER_HOST = 4;
+/** At most this many at once against Workday, whose firewall is shared by all its sites. */
+export const WORKDAY_AT_ONCE = 2;
 const TOTAL = 24;
 /** Time kept back from the deadline to rank and return. */
 const MARGIN_MS = 300;
@@ -100,7 +105,7 @@ class Run {
   readonly now: Date;
   readonly started: number;
   readonly stop = new AbortController();
-  readonly limiter = new Limiter(PER_HOST, TOTAL);
+  readonly limiter = new Limiter(PER_HOST, TOTAL, { [hostOf("workday")]: WORKDAY_AT_ONCE });
   readonly cache: LiveCache | null;
   readonly profile: ScoreProfile;
   readonly sources: ReadonlySet<Origin>;
@@ -114,7 +119,10 @@ class Run {
   readonly stats: LiveStats;
   textsAsked = 0;
   textsOverBudget = 0;
-  workdayHits = 0;
+  /** Web results on job systems not read live (SKIP_LIVE). */
+  leftAloneHits = 0;
+  /** Boards that asked Tukole to slow down or to pass a browser check, and were left alone. */
+  readonly turnedAway = new Set<string>();
   stopReason: "deadline" | "enough" | "done" | null = null;
   /** What was still going when the search stopped. */
   stillReading: string[] = [];
@@ -266,7 +274,7 @@ class Run {
         if (answer) void this.cache?.set("search", key, answer);
       }
       const { boards, skipped } = boardsFromHits(answer?.results ?? []);
-      this.workdayHits += skipped;
+      this.leftAloneHits += skipped;
       let added = 0;
       for (const hit of boards) {
         if (this.countFrom("web") >= HIT_BOARDS) break;
@@ -352,7 +360,8 @@ class Run {
     }
     planned.state = "reading";
     const withText = ref.ats === "greenhouse" && (ref.jobs ?? 0) <= TEXT_IN_LIST_UP_TO;
-    const cacheKey = `${ref.ats}:${ref.token.toLowerCase()}:${withText ? "text" : "list"}`;
+    const words = SEARCHED.has(ref.ats) ? this.plan.boardWords : "";
+    const cacheKey = `${ref.ats}:${ref.token.toLowerCase()}:${withText ? "text" : "list"}${words ? `:${words.toLowerCase()}` : ""}`;
     let board = await this.cachedBoard(cacheKey);
     if (this.stopped) return;
     if (!board && (await this.cache?.get<true>("none", boardKey(ref.ats, ref.token)))) {
@@ -365,10 +374,11 @@ class Run {
     if (board) this.stats.cacheHits++;
     else {
       try {
-        board = await this.deps.readBoard(ref.ats, ref.token, signal, { withText });
-      } catch {
+        board = await this.deps.readBoard(ref.ats, ref.token, signal, { withText, ...(words ? { words } : {}) });
+      } catch (err) {
         board = null;
         if (signal.aborted) return;
+        if (err instanceof BusyError || err instanceof ChallengedError) this.turnedAway.add(ref.name ?? nameFromToken(ref.ats, ref.token));
       }
       if (this.stopped) return;
       if (!board) {
@@ -535,7 +545,7 @@ class Run {
           postedAt: listing.postedAt,
           pay: listing.pay,
           description: listing.description.trim() === "" ? null : listing.description,
-          hadHiddenText: false,
+          hadHiddenText: listing.hadHiddenText,
           tags: [],
           hit: false,
         };
@@ -605,6 +615,7 @@ class Run {
         yearsRequired: facts?.yearsRequired ?? null,
         flags: facts?.flags ?? [],
         postingRead: item.c.description !== null,
+        ...(item.c.description !== null ? { description: item.c.description } : {}),
         source: item.source,
         foundBy: [...item.origins].sort(),
         score: Math.round(score),
@@ -636,7 +647,11 @@ class Run {
       this.notes.push(`${pending.jobs} more jobs passed on their titles, but their postings were not read in time to check ${what}; they are left out.`);
     }
     if (this.textsOverBudget > 0) this.notes.push(`${this.textsOverBudget} postings were past this search's reading budget and were not checked.`);
-    if (this.workdayHits > 0) this.notes.push(`${this.workdayHits} web results were on Workday, which Tukole does not read live; they are left out.`);
+    if (this.leftAloneHits > 0) this.notes.push(`${this.leftAloneHits} web results were on job systems Tukole does not read live; they are left out.`);
+    if (this.turnedAway.size > 0) {
+      const named = [...this.turnedAway].slice(0, 6).join(", ");
+      this.notes.push(`Some boards asked Tukole to slow down or to pass a browser check (${named}). Tukole left them alone and does not try to pass such checks.`);
+    }
     if (s.searches.length > 0 && s.searches.every((x) => x.provider === null)) this.notes.push("The web search did not answer (out of searches, or a key was refused); the list of boards was used alone.");
     if (s.listings.failed > 0) this.notes.push(`${s.listings.failed} listing feeds did not answer.`);
     if (jobs.length === 0) this.notes.push("Nothing matched. Fewer words or filters, a wider date range, or a longer deadline may find more.");

@@ -19,6 +19,7 @@ import { paylocityText, readPaylocity } from "./feeds/paylocity.ts";
 import { phenomText, readPhenom } from "./feeds/phenom.ts";
 import { readSuccessFactors, successFactorsText } from "./feeds/successfactors.ts";
 import { readUkg, ukgText } from "./feeds/ukg.ts";
+import { readWorkday, workdayText } from "./feeds/workday.ts";
 
 export type { Board, FeedJob, JobText } from "./feeds/types.ts";
 
@@ -276,7 +277,7 @@ async function gem(token: string, signal: AbortSignal): Promise<Board | null> {
 export const NEEDS_TEXT_REQUEST: ReadonlySet<AtsKind> = new Set([
   "greenhouse", "bamboohr", "breezy", "smartrecruiters", "rippling", "jobvite", "icims",
   // A SuccessFactors career site lists jobs without text (its classic XML list has it, and asks nothing more).
-  "oracle", "successfactors", "ukg", "eightfold", "paylocity", "adp", "phenom", "avature",
+  "oracle", "successfactors", "ukg", "eightfold", "paylocity", "adp", "phenom", "avature", "workday",
 ]);
 
 /** Fetches the text of one job, for the systems that list jobs without it. */
@@ -312,6 +313,7 @@ export async function jobText(
   if (ats === "phenom") return phenomText(job.url, signal);
   if (ats === "avature") return avatureText(job.url, signal);
   if (ats === "successfactors") return successFactorsText(job.url, signal);
+  if (ats === "workday") return workdayText(token, job.url, signal);
   return null;
 }
 
@@ -341,8 +343,8 @@ const READERS: Readonly<Record<AtsKind, (token: string, signal: AbortSignal) => 
   adp: readAdp,
   phenom: readPhenom,
   avature: readAvature,
-  // Workday's firewall turns automated reads away, so Workday boards are never read.
-  workday: async () => null,
+  // Searched a few pages deep, never read in full: its firewall turns quick reads away.
+  workday: (token, signal) => readWorkday(token, signal),
   // A company with no feed: nothing to read.
   manual: async () => null,
 };

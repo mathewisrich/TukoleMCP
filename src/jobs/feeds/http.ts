@@ -1,4 +1,5 @@
 import { checkAddress, NotReadable } from "../../safety/addresses.ts";
+import { pinnedFetch, type PinnedInit } from "../../web/connect.ts";
 import { decodeEntities, htmlToText } from "../text.ts";
 import type { FeedJob, JobText } from "./types.ts";
 import { escapeRegExp } from "../../strings.ts";
@@ -42,11 +43,20 @@ export interface RequestOptions {
   /** The first wait after a busy answer; it doubles each time. */
   firstWaitMs?: number;
   /**
+   * For systems that turn quick readers away (Workday): a busy answer (429) is not asked again. It is returned, and
+   * the host is left alone for a while, as after a browser check.
+   */
+  stopWhenBusy?: boolean;
+  /**
    * Check the address with checkAddress before asking for it, and each address a redirect leads to before following
-   * it. For links that may lead anywhere: ones the user gives, and ones found on the web. allowLocal is passed on.
+   * it, then connect only to the public address its name resolves to (web/connect.ts). For links that may lead
+   * anywhere: ones the user gives, and ones found on the web. allowLocal is passed on.
    */
   checkAddresses?: { allowLocal: boolean };
 }
+
+/** How a checked request reaches the network. Tests put recorded answers in its place, as they do for fetch. */
+export const checkedNetwork = { fetch: pinnedFetch };
 
 /** When each paced host may next be asked. Shared by every reader. */
 const nextTurn = new Map<string, number>();
@@ -70,12 +80,17 @@ export class PartialBoardError extends Error {}
  */
 export class ChallengedError extends Error {}
 
+/** A host said it was busy, to a request that stops when told so (stopWhenBusy); it is left alone for now. */
+export class BusyError extends Error {}
+
 /**
  * After a browser check the whole site (the address's last two parts, so every
  * Workday tenant at once) is left alone this long: asking again will not pass it.
+ * A host that said it was busy, to a request that stops when told so, is left alone as long.
  */
-const CHALLENGE_COOL_DOWN_MS = 15 * 60_000;
+const COOL_DOWN_MS = 15 * 60_000;
 const challengedUntil = new Map<string, number>();
+const busyUntil = new Map<string, number>();
 const siteOf = (url: string): string => new URL(url).hostname.toLowerCase().split(".").slice(-2).join(".");
 
 /** A firewall's "enable JavaScript and cookies" page, sent in place of the data. */
@@ -115,7 +130,7 @@ function retryAfterMs(response: Response): number | null {
  * fetch, following redirects. With checks, each redirect is followed by hand and its address checked first, so a
  * link that leads to a site Tukole never visits, or into this machine's own network, is never asked for.
  */
-async function fetchFollowing(url: string, init: RequestInit, checks: { allowLocal: boolean } | undefined): Promise<{ response: Response; url: string }> {
+async function fetchFollowing(url: string, init: PinnedInit, checks: { allowLocal: boolean } | undefined): Promise<{ response: Response; url: string }> {
   if (!checks) {
     const response = await fetch(url, { ...init, redirect: "follow" });
     return { response, url: response.url || url };
@@ -123,7 +138,7 @@ async function fetchFollowing(url: string, init: RequestInit, checks: { allowLoc
   let at = url;
   let current = init;
   for (let hops = 0; ; hops++) {
-    const response = await fetch(at, { ...current, redirect: "manual" });
+    const response = await checkedNetwork.fetch(at, current, checks.allowLocal);
     const location = response.headers.get("location");
     if (!REDIRECT_STATUS.has(response.status) || location === null) return { response, url: at };
     await response.body?.cancel();
@@ -146,6 +161,8 @@ export async function request(url: string, signal: AbortSignal, options: Request
   if ((challengedUntil.get(site) ?? 0) > Date.now()) {
     throw new ChallengedError(`${site} asked for a browser check a short while ago; it is left alone for now`);
   }
+  const host = new URL(url).host;
+  if ((busyUntil.get(host) ?? 0) > Date.now()) throw new BusyError(`${host} said it was busy a short while ago; it is left alone for now`);
   for (let attempt = 1; ; attempt++) {
     const backoff = Math.min((options.firstWaitMs ?? FIRST_WAIT_MS) * 2 ** (attempt - 1), MAX_WAIT_MS);
     await waitTurn(url, options.gapMs ?? 0, signal);
@@ -171,8 +188,10 @@ export async function request(url: string, signal: AbortSignal, options: Request
     const text = await response.text();
     const challenged = isChallenge(response, text);
     // A browser check will not pass by asking again: stop at once rather than add to the load.
-    if (challenged) challengedUntil.set(site, Date.now() + CHALLENGE_COOL_DOWN_MS * timing.scale);
-    if ((response.status === 429 || response.status >= 500) && !challenged && attempt < MAX_ATTEMPTS) {
+    if (challenged) challengedUntil.set(site, Date.now() + COOL_DOWN_MS * timing.scale);
+    const busy = response.status === 429 && !challenged;
+    if (busy && options.stopWhenBusy) busyUntil.set(host, Date.now() + COOL_DOWN_MS * timing.scale);
+    else if ((busy || response.status >= 500) && !challenged && attempt < MAX_ATTEMPTS) {
       const asked = retryAfterMs(response);
       // A server that asks for a longer wait than we keep is not asked again early: its answer is returned instead.
       if (asked === null || asked <= MAX_WAIT_MS) {

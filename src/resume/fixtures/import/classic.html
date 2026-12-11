@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Test Candidate - Resume</title><style>
+@page { size: Letter; margin: 0.42in 0.5in; }
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; }
+body {
+  font-family: "Latin Modern Roman", "CMU Serif", "Computer Modern", "Times New Roman", Times, serif;
+  font-size: 10pt; line-height: 1.2; color: #000;
+  -webkit-hyphens: manual; hyphens: manual;
+}
+h1 { margin: 0; text-align: center; font-size: 25pt; font-weight: 700; letter-spacing: 0.01em; }
+.contacts { margin: 1pt 0 7pt; text-align: center; font-size: 9.2pt; }
+h2 {
+  margin: 7pt 0 3pt; padding-bottom: 1pt; border-bottom: 0.6pt solid #000;
+  font-size: 11.5pt; font-weight: 400; font-variant: small-caps; letter-spacing: 0.03em;
+}
+.entry { margin: 0 0 3pt; padding-left: 10pt; break-inside: avoid; }
+.line { display: flex; justify-content: space-between; gap: 14pt; }
+.line .left { font-weight: 700; }
+.line.sub { font-size: 9.2pt; font-style: italic; }
+.project .left em { font-weight: 400; }
+ul { margin: 1pt 0 0; padding-left: 16pt; }
+li { margin: 0 0 0.6pt; font-size: 9.2pt; }
+.skills, .additional { padding-left: 10pt; font-size: 9.2pt; }
+.skills div, .additional div { margin: 0; }
+.nb { white-space: nowrap; }
+</style></head>
+<body>
+<h1>Test Candidate</h1>
+<div class="contacts">Austin, TX | test@example.com | 555-555-0100 | github.com/test-candidate</div>
+
+<h2>Experience</h2>
+<div class="entry">
+  <div class="line"><span class="left">Software Engineer</span><span>Jan 2023 - Present</span></div>
+  <div class="line sub"><span>Acme Pay</span><span>Remote</span></div>
+  <ul><li>Built a retry service in Go that cut failed card payments by 25%, with a dashboard the support team checks before every release and a weekly report for finance.</li><li>Led the move of 40 services to Kubernetes.</li></ul>
+</div>
+<div class="entry">
+  <div class="line"><span class="left">Software Engineer</span><span>2020 - 2022</span></div>
+  <div class="line sub"><span>Beta Labs</span><span>Austin, TX</span></div>
+  <ul><li>Built a fraud model in Python that caught 3x more bad charges.</li></ul>
+</div>
+<h2>Products &amp; Projects</h2>
+<div class="entry project">
+  <div class="line"><span class="left">LedgerLite <em>| TypeScript, Postgres</em></span></div>
+  <ul><li>Open source <span class="nb">double-entry</span> ledger used by 300 small shops.</li></ul>
+</div>
+<div class="entry project">
+  <div class="line"><span class="left">Shift Board <em>| React, Node.js</em></span></div>
+  <ul><li>Scheduling board a volunteer food bank uses each week.</li></ul>
+</div>
+<h2>Technical Skills</h2>
+<div class="skills"><div><strong>Languages</strong>: Go, Python, TypeScript</div>
+<div><strong>Tools</strong>: Kubernetes, Postgres, React</div></div>
+<h2>Education</h2>
+<div class="entry">
+  <div class="line"><span class="left">State University</span><span>Austin, TX</span></div>
+  <div class="line sub"><span>B.S. Computer Science</span><span>2016 - 2020</span></div>
+</div>
+
+</body>
+</html>

@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Test Candidate - modern</title>
+<style>
+@page { size: Letter; margin: 0.5in 0.6in; }
+body { margin: 0; font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; font-size: 9.5pt; line-height: 1.35; color: #222; }
+h1 { font-size: 26pt; font-weight: 300; margin: 0; letter-spacing: -0.01em; }
+.contact { color: #555; margin: 2pt 0 10pt; }
+.contact svg { width: 8pt; height: 8pt; vertical-align: -1pt; margin-right: 2pt; }
+.contact span { margin-right: 10pt; }
+h2 { font-size: 9pt; font-weight: 700; text-transform: uppercase; letter-spacing: 0.15em; color: #c2410c; margin: 12pt 0 4pt; }
+p { margin: 0; }
+.job { margin-bottom: 7pt; }
+.top { display: flex; justify-content: space-between; }
+.top b { font-weight: 700; }
+.where { color: #666; }
+ul { margin: 2pt 0 0; padding-left: 13pt; }
+li { margin-bottom: 1.5pt; }
+</style>
+</head>
+<body>
+<h1>Test Candidate</h1>
+<p class="contact">
+  <span><svg viewBox="0 0 10 10"><rect x="1" y="2" width="8" height="6" fill="none" stroke="#555"/></svg>test@example.com</span>
+  <span><svg viewBox="0 0 10 10"><circle cx="5" cy="5" r="4" fill="none" stroke="#555"/></svg>555-555-0100</span>
+  <span>Austin, TX</span>
+  <span>testcandidate.example.com</span>
+</p>
+<h2>Summary</h2>
+<p>Machine learning engineer with a background in payments. I build models that people can check, and the tools that keep them honest after launch, from training data to the dashboards the risk team reads every morning.</p>
+<h2>Experience</h2>
+<div class="job">
+  <div class="top"><span><b>Machine Learning Engineer</b> · Delta AI</span><span>Feb 2022 – Present</span></div>
+  <div class="where">New York, NY</div>
+  <ul>
+    <li>Trained and shipped the fraud model that reviews every card charge, using gradient boosted trees and a nightly retraining job on Kubernetes.</li>
+    <li>Built a drift report that flags a model before its accuracy drops.</li>
+  </ul>
+</div>
+<div class="job">
+  <div class="top"><span><b>Data Scientist</b> · Acme Pay</span><span>Jul 2019 – Jan 2022</span></div>
+  <div class="where">Remote</div>
+  <ul>
+    <li>Wrote the chargeback forecast finance uses to plan reserves.</li>
+  </ul>
+</div>
+<h2>Selected Projects</h2>
+<div class="job">
+  <div class="top"><span><b>tabular-probe</b> · Python, PyTorch</span><span>2023</span></div>
+  <ul>
+    <li>Open source library for checking which features a tabular model leans on.</li>
+  </ul>
+</div>
+<h2>Education</h2>
+<div class="top"><span><b>State University</b> · M.S. Statistics</span><span>2017 – 2019</span></div>
+<h2>Skills</h2>
+<p>Python, PyTorch, SQL, Spark, Kubernetes</p>
+</body>
+</html>

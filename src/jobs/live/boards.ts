@@ -13,19 +13,26 @@ import type { Origin } from "./types.ts";
  * tags), and the job pages a web search found.
  */
 
-/** Job systems not read live. Workday's firewall answers quick reads with a browser check. Data: remove one to read it. */
-export const SKIP_LIVE: ReadonlySet<AtsKind> = new Set<AtsKind>(["workday", "manual"]);
+/** Job systems not read live: "manual" is a job brought in by a link, with no board behind it. Data: add one to leave it alone. */
+export const SKIP_LIVE: ReadonlySet<AtsKind> = new Set<AtsKind>(["manual"]);
+
+/**
+ * Job systems searched for a request's words rather than read in full, because they turn quick readers away
+ * (feeds/workday.ts). Reading them politely is slow, so a search does not wait for them unless the request points
+ * at their boards.
+ */
+export const SEARCHED: ReadonlySet<AtsKind> = new Set<AtsKind>(["workday"]);
 
 /**
  * Where job pages live, for a web search limited to job boards. Two groups, so
  * the large systems most tech companies use do not crowd out the rest. No
- * Workday (see SKIP_LIVE), and no LinkedIn, Indeed, Glassdoor or ZipRecruiter.
+ * LinkedIn, Indeed, Glassdoor or ZipRecruiter.
  */
 export const SEARCH_DOMAINS: readonly (readonly string[])[] = [
   ["job-boards.greenhouse.io", "boards.greenhouse.io", "jobs.ashbyhq.com", "jobs.lever.co"],
   [
     "apply.workable.com", "jobs.smartrecruiters.com", "ats.rippling.com", "jobs.gem.com", "jobs.jobvite.com", "bamboohr.com", "breezy.hr",
-    "pinpointhq.com", "recruitee.com", "teamtailor.com", "jobs.personio.com", "jobs.personio.de", "careers.kula.ai",
+    "pinpointhq.com", "recruitee.com", "teamtailor.com", "jobs.personio.com", "jobs.personio.de", "careers.kula.ai", "myworkdayjobs.com",
   ],
 ];
 
@@ -198,6 +205,10 @@ function sameCompany(board: SeedBoard | undefined, company: SeedCompany): boolea
 /** Boards picked for a request with at least this priority are waited for; below it they are read as time allows. */
 export const TARGETED = 30;
 const HINT_PRIORITY = 25;
+/** The list to watch, when it is not waited for. */
+const WATCH_PRIORITY = 20;
+/** At most this many of the list's boards are waited for, the ones with the most jobs. */
+const WATCH_WAITED = 80;
 const HINT_BOARDS_PER_WORD = 30;
 const HINT_BOARDS = 90;
 
@@ -225,15 +236,17 @@ export function pickSeedBoards(index: SeedIndex, plan: Plan, max: number): Board
       existing.priority = Math.max(existing.priority, priority);
       return;
     }
-    // A board known to have jobs goes before one not checked yet; more jobs, a little earlier.
+    // A board known to have jobs goes before one not checked yet; more jobs, a little earlier. The bonus never lifts
+    // a board read as time allows into the ones waited for.
     const bonus = hasJobs(seed) ? 5 + Math.min(5, Math.floor((seed!.jobs ?? 0) / 40)) : 0;
+    const ranked = priority < TARGETED ? Math.min(priority + bonus, TARGETED - 1) : priority + bonus;
     picked.set(key, {
       ats,
       token: seed?.token ?? token,
       name: listed?.name ?? seed?.name ?? null,
       tags: listed?.tags ?? [],
       jobs: seed?.jobs ?? null,
-      priority: priority + bonus,
+      priority: ranked,
       origins: new Set<Origin>(["boards"]),
       hitIds: new Set(),
       why,
@@ -281,13 +294,20 @@ export function pickSeedBoards(index: SeedIndex, plan: Plan, max: number): Board
     for (const board of found.slice(0, 8)) add(board.ats, board.token, 50, `its name says "${board.name ?? board.token}"`);
   }
 
-  // 4. The candidate companies, as the user's list to watch: known boards with jobs first.
+  // 4. The candidate companies, as the user's list to watch: known boards with jobs first. The biggest are waited
+  // for when the request names no field; when it does, its companies (2.) are, and the rest of the list is read as
+  // time allows. So is a board that is searched rather than read, which is slow to read politely.
   {
     const rest = index.companies
       .flatMap((c) => c.boards.map(([ats, token]) => ({ c, ats, token, seed: index.boards.get(boardKey(ats, token)) })))
       .filter((x) => hasJobs(x.seed))
       .sort((a, b) => (b.seed?.jobs ?? 0) - (a.seed?.jobs ?? 0));
-    for (const x of rest) add(x.ats, x.token, TARGETED, "on the list of companies to watch", x.c);
+    let waited = plan.tags.length === 0 ? WATCH_WAITED : 0;
+    for (const x of rest) {
+      const wait = waited > 0 && !SEARCHED.has(x.ats);
+      if (wait) waited--;
+      add(x.ats, x.token, wait ? TARGETED : WATCH_PRIORITY, "on the list of companies to watch", x.c);
+    }
   }
 
   // 5. Boards whose name or token has a word companies in the asked-for field often have: mid-sized boards with jobs.
@@ -319,7 +339,7 @@ export function hitIds(url: string): string[] {
   }
 }
 
-/** The boards a web search's results point to, each with the job ids it found there. Workday and the like are counted, not read. */
+/** The boards a web search's results point to, each with the job ids it found there. Those on systems not read live are counted. */
 export function boardsFromHits(results: readonly SearchResult[]): { boards: { ats: AtsKind; token: string; ids: string[] }[]; skipped: number } {
   const boards = new Map<string, { ats: AtsKind; token: string; ids: string[] }>();
   let skipped = 0;
@@ -339,9 +359,10 @@ export function boardsFromHits(results: readonly SearchResult[]): { boards: { at
   return { boards: [...boards.values()], skipped };
 }
 
-/** A readable company name from a board token: "acme-pay" → "Acme Pay", "careers-acme" → "Acme". */
+/** A readable company name from a board token: "acme-pay" → "Acme Pay", "careers-acme" → "Acme", Workday's "acme/wd5/careers" → "Acme". */
 export function nameFromToken(ats: AtsKind, token: string): string {
   let base = token;
+  if (ats === "workday") base = base.split(/[./]/)[0] ?? base;
   if (ats === "teamtailor") base = base.replace(/\.na$/i, "");
   if (ats === "icims") base = base.replace(/^(?:careers|jobs|uscareers|external|internal)-/i, "");
   if (/[A-Z]/.test(base) && !/[-_]/.test(base)) return base;

@@ -71,6 +71,36 @@ const PLAIN_CAPS = new Set(
   "i hi hello hey dear thanks thank best regards cheers sincerely ok monday tuesday wednesday thursday friday saturday sunday january february march april may june july august september october november december".split(" "),
 );
 
+const WEEKDAY = "(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tues?|wed|thu(?:rs?)?|fri)";
+const HOUR = "\\d{1,2}(?::[0-5]\\d)?";
+/** A time of day: "2pm", "2:30 p.m.", "10-11am", "14:00". */
+const CLOCK = new RegExp(`\\b${HOUR}(?:\\s?(?:-|–|to|and)\\s?${HOUR})?\\s?[ap]\\.?m\\b\\.?|\\b(?:[01]?\\d|2[0-3]):[0-5]\\d\\b`, "gi");
+/** A weekday and an hour: "Tuesday at 2", "Thu 3-4". */
+const WEEKDAY_TIME = new RegExp(`\\b${WEEKDAY}\\.?,?\\s+(?:(?:at|around|after|before|from|between)\\s+)?${HOUR}(?:\\s?(?:-|–|to|and)\\s?${HOUR})?\\b`, "gi");
+/** Words that put a sentence on the calendar. */
+const SCHEDULE_WORDS = new RegExp(`\\b(?:${WEEKDAY}|today|tomorrow|this week|next week)\\b`, "i");
+/** A length of time a call could take: "15 minutes", "a 15-minute", "20-30 min", "1 hour". */
+const LENGTH = "\\b\\d{1,3}(?:\\s?(?:-|–|to)\\s?\\d{1,3})?[\\s-]?(?:minutes?|mins?|hours?|hrs?)\\b";
+const ANY_LENGTH = new RegExp(LENGTH, "gi");
+/** The length of the call itself: "a 15-minute call", "20 min chat", "15 minutes of your time". */
+const CALL_LENGTH = new RegExp(`${LENGTH}(?=[\\s-]+(?:call|chat|talk|conversation|meeting|coffee|intro)\\b|\\s+of your time\\b)`, "gi");
+
+/**
+ * The message with its times and call lengths taken out, so the number check reads only numbers that could be a
+ * claim. A time of day or a weekday's hour ("Tuesday at 2pm") never is. A length of time is left out when it is the
+ * call's own length ("a 15-minute call"), or when its sentence asks or sets a time ("Do you have 15 minutes?",
+ * "15 minutes on Thursday"); anywhere else it may be a claim ("cut deploys from 40 minutes to 5") and is checked.
+ */
+export function withoutTimes(message: string): string {
+  return message
+    .split(/(?<=[.!?])\s+|\n+/)
+    .map((sentence) => {
+      const setsTime = /\?["')\]]*$/.test(sentence.trim()) || SCHEDULE_WORDS.test(sentence) || sentence.search(CLOCK) >= 0;
+      return sentence.replace(WEEKDAY_TIME, " ").replace(CLOCK, " ").replace(setsTime ? ANY_LENGTH : CALL_LENGTH, " ");
+    })
+    .join("\n");
+}
+
 /** What else a first message is checked against, when the caller knows it. */
 export interface OutreachContext {
   /**
@@ -131,7 +161,8 @@ export function untracedNames(message: string, known: string): string[] {
 
 /**
  * Checks a first message for one channel: it fits, it opens by greeting the person by first name, it uses no
- * number that is not in the sender's facts, none of the worn phrases every such message has, nothing about visas or
+ * number that is not in the sender's facts (a time to talk and the call's length aside: withoutTimes), none of the
+ * worn phrases every such message has, nothing about visas or
  * pay, and no email address that is not known to be real (one made from a company's pattern is only a guess). With
  * a context it also checks that every name in a claim about the sender traces to their facts, and that the person
  * is not at the user's current employer or on their "Do not contact" list. Returns every problem, so one rewrite
@@ -150,7 +181,7 @@ export function checkOutreach(message: string, channel: Channel, firstName: stri
   for (const barred of distinct(text, NOT_FOR_A_NOTE)) problems.push(`it mentions "${barred}"; a first message says nothing about visas, work authorization or pay`);
   if (/!/.test(text)) problems.push("no exclamation marks");
   const allowed = new Set(numbersIn(allowedText));
-  const added = numbersIn(text).find((n) => !allowed.has(n));
+  const added = numbersIn(withoutTimes(text)).find((n) => !allowed.has(n));
   if (added) problems.push(`it uses the number "${added}", which is not in the facts given`);
   // An address in a message reads as known. One the facts do not hold was made up or made from a company's pattern.
   const real = new Set([...distinct(allowedText, ADDRESS), ...(context?.addresses ?? [])].map((a) => a.trim().toLowerCase()));

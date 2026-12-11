@@ -2,10 +2,9 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import type { Tool } from "@modelcontextprotocol/sdk/types.js";
+import type { Tool } from "@modelcontextprotocol/client";
 import { createServer, optionsFromEnv } from "../src/server/server.ts";
+import { connectClient } from "../src/testing/client.ts";
 
 /**
  * Writes the Tools section of README.md from the server itself, so the README lists exactly the tools a client
@@ -32,6 +31,7 @@ const START = "<!-- tools:start -->";
 const END = "<!-- tools:end -->";
 const README = fileURLToPath(new URL("../README.md", import.meta.url));
 
+/** A tool's input schema. Inputs are flat: each parameter is a string, number, boolean, enum or list of those. */
 interface Schema {
   type?: string;
   enum?: unknown[];
@@ -44,16 +44,16 @@ interface Schema {
 /** The tools as a client sees them, from a server started in memory on an empty temporary folder. */
 async function listTools(): Promise<Tool[]> {
   const dir = await mkdtemp(path.join(tmpdir(), "tukole-docs-"));
-  const { server, close } = await createServer(await optionsFromEnv({ TUKOLE_HOME: path.join(dir, "Tukole"), TUKOLE_NO_BROWSER_DOWNLOAD: "1" }));
-  const client = new Client({ name: "tukole-docs", version: "1" });
-  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+  const tukole = await createServer(await optionsFromEnv({ TUKOLE_HOME: path.join(dir, "Tukole"), TUKOLE_NO_BROWSER_DOWNLOAD: "1" }));
   try {
-    await server.connect(serverSide);
-    await client.connect(clientSide);
-    return (await client.listTools()).tools;
+    const client = await connectClient(tukole, "tukole-docs");
+    try {
+      return (await client.listTools()).tools;
+    } finally {
+      await client.close();
+    }
   } finally {
-    await client.close();
-    await close();
+    await tukole.close();
     await rm(dir, { recursive: true, force: true });
   }
 }
@@ -65,17 +65,12 @@ function typeName(schema: Schema): string {
   return schema.type ?? "any";
 }
 
-/** One bullet per parameter, with an object's own fields (or a list's objects' fields) as sub-bullets. */
-function parameterLines(schema: Schema, indent = ""): string[] {
-  const lines: string[] = [];
-  for (const [name, field] of Object.entries(schema.properties ?? {})) {
+/** One bullet per parameter. */
+function parameterLines(schema: Schema): string[] {
+  return Object.entries(schema.properties ?? {}).map(([name, field]) => {
     const required = schema.required?.includes(name) ? "required" : "optional";
-    const description = field.description ? `: ${field.description}` : "";
-    lines.push(`${indent}- \`${name}\` (${typeName(field)}, ${required})${description}`);
-    const inner = field.type === "array" ? field.items : field;
-    if (inner?.properties) lines.push(...parameterLines(inner, `${indent}  `));
-  }
-  return lines;
+    return `- \`${name}\` (${typeName(field)}, ${required})${field.description ? `: ${field.description}` : ""}`;
+  });
 }
 
 const yesNo = (value: boolean | undefined): string => (value ? "yes" : "no");
@@ -100,9 +95,12 @@ function renderTools(tools: Tool[]): string {
 
   const out: string[] = [
     START,
-    "<!-- Written by `npm run docs` from the server's own tool list. Edit the tools in src/server/tools.ts, not here. -->",
+    "<!-- Written by `npm run docs` from the server's own tool list. Edit the tools in src/server/tools/, not here. -->",
     "",
-    `Tukole has ${tools.length} tools. Read-only tools leave your facts, resumes, applications and forms as they are; they may keep the jobs and postings they read in your folder so each job keeps its id. Destructive tools send or overwrite something, and most clients ask you before they run them. "Uses the web" means the tool reads job boards, web pages or forms (and \`setup\` downloads Tukole's browser once, when you ask it to).`,
+    `Tukole has ${tools.length} tools. Read-only tools change nothing in your folder, except that a posting read for the first time is kept with its job so it is not fetched again. ` +
+      "The other tools change your folder only as their description says: `find_jobs` and `get_job` add the jobs they find, so each keeps its id, and change nothing else. " +
+      `Destructive tools send or overwrite something, and most clients ask you before they run them. "Uses the web" means the tool reads job boards, web pages or forms, or downloads Tukole's browser the first time it is needed. ` +
+      `The tools that answer with data (${tools.filter((t) => t.outputSchema).map((t) => `\`${t.name}\``).join(", ")}) also send it as structured content, described by an output schema.`,
   ];
   for (const [group, names] of GROUPS) {
     out.push("", `### ${group}`, "", "| Tool | What it does | Read-only | Uses the web |", "|---|---|---|---|");

@@ -63,12 +63,14 @@
     "prepack": "npm run build"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@modelcontextprotocol/server": "^2.5.0",
     "pdfjs-dist": "^6.5.438",
     "playwright-core": "1.65.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@modelcontextprotocol/client": "^2.5.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@types/node": "^22.20.8",
     "typescript": "^7.0.2"
   }

@@ -1,10 +1,13 @@
 import path from "node:path";
 import { attachFile, clearBox, dayFor, fillText, holdingSubmits, listChoices, phoneCountry, phoneSetTo, pickOption, presentMarks, refuseCookies, searchChoice, searchPick, valuesOf, type FormRoot } from "./forms.ts";
 import {
+  CHOICE_KINDS,
   chooseOption,
   chooseOwnOption,
   countryNames,
   ENTRY_ANSWER_KEYS,
+  isPrivateAsk,
+  isPrivateChoice,
   isPrivateQuestion,
   ownDiallingCode,
   ownSearchTexts,
@@ -183,13 +186,15 @@ async function fillHeld(
   const tickedLines: { line: FilledField; indexes: number[] }[] = [];
   for (const list of tickLists(fields)) {
     for (const box of list.boxes) partOfList.add(box.index);
-    // "Which countries are you authorized to work in? (tick all)" or "I identify my race as (mark all that apply)":
-    // a private question is never ticked for the user, from a remembered answer or from where they live.
-    if (isPrivateQuestion(list.question) || list.boxes.some((b) => isPrivateQuestion(b.option))) {
+    // "Which countries are you authorized to work in? (tick all)", "I identify my race as (mark all that apply)", or
+    // "Which of these describe you" known only by its boxes (White, Asian, ...): a private question is never ticked
+    // for the user, from a remembered answer or from where they live. Nor is a remembered answer that is itself a
+    // private choice ("Asian"), whatever list it lands in.
+    const before = remembered.get(questionKey(list.question));
+    if (isPrivateAsk(list.question, list.boxes.map((b) => b.option)) || (before !== undefined && isPrivateChoice(before))) {
       report.push({ label: list.question, kind: "tick boxes", required: list.required, sensitive: true, ask: false, action: "needs_you", answerKey: null, note: "a work-authorization or personal question; yours to tick" });
       continue;
     }
-    const before = remembered.get(questionKey(list.question));
     const country = answers.get("country")?.value ?? "";
     const names = country ? countryNames(country) : [];
     const mine = list.boxes.filter((b) => names.includes(b.option.trim().toLowerCase().replace(/\./g, "")));
@@ -242,6 +247,11 @@ async function fillHeld(
       const before = (plan.ask || plan.own) && !inEntry ? remembered.get(questionKey(field.label)) : undefined;
       if (before === undefined) {
         leave(inEntry && (plan.ask || plan.own) ? "part of an education or work entry; fill it from your resume" : plan.reason);
+        continue;
+      }
+      // A search box shows no choices until it is typed into, so a private list is known here by the answer itself.
+      if (CHOICE_KINDS.has(field.kind) && isPrivateChoice(before)) {
+        report.push({ ...base, sensitive: true, ask: false, action: "needs_you", answerKey: null, note: "a personal question; yours to answer" });
         continue;
       }
       // The user answered this very question before: put the same answer in, exactly.

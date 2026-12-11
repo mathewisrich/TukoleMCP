@@ -49,21 +49,22 @@ Two settings exist for tests only. `TUKOLE_OFFLINE_JOBS` points `find_jobs` at a
 ## How the code is written
 
 - TypeScript runs directly on Node, so use erasable syntax only: no enums, no namespaces, no constructor parameter properties. Import with the `.ts` extension, and use `import type` for types.
-- Standard output carries the MCP protocol. Never write to it from `src/`: use `console.error` for anything a person should see. CI fails on `console.log` in `src/`.
+- Standard output carries the MCP protocol. Never write to it from `src/`: use `console.error` for anything a person should see. CI fails on `console.log` in `src/`, and `src/stdout-guard.ts` sends anything a library prints through `console` to standard error.
 - Keep comments plain and short. Say what the code does and why.
 - Lists of words, companies, skills, job boards and writing rules are data in `data/`, not code.
 - Add a dependency only when there is no small way without it, and only under a licence that allows MIT redistribution (MIT, Apache-2.0, BSD, ISC). CI checks the licence of every new dependency.
 
 ## Adding or changing a tool
 
-Tools live in `src/server/tools.ts`.
+Tools live in `src/server/tools/`, one file per group (`setup.ts`, `find.ts`, `ask.ts`, `resume.ts`, `apply.ts`, `people.ts`, `track.ts`). Helpers that several groups use are in `shared.ts`, and `src/server/tools.ts` lists every tool in the order clients show them.
 
 1. Give the tool a `snake_case` name, a short `title`, and a description written for the model: what it does, when to use it, and what it will refuse.
-2. Describe every parameter with `.describe()`. Prefer flat parameters (strings, numbers, booleans, enums and lists of strings): some clients handle nested objects and unions poorly.
-3. Set all four annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`). A tool that sends something or overwrites the user's data is destructive.
-4. When the tool cannot do what was asked, throw a `Refusal` whose message tells the model what to do next. The user sees that message too.
-5. Add the tool to a group in `scripts/tool-docs.ts`, then run `npm run docs` and commit the README change. CI fails when the README and the code disagree.
-6. Add tests: unit tests for the logic, and a case in `src/server/server.test.ts` for the tool itself.
+2. Describe every parameter with `.describe()`. Keep parameters flat (strings, numbers, booleans, enums and lists of those): some clients handle nested objects and unions poorly, and a test fails on them.
+3. Set all four annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`) to what the tool really does. A tool that saves anything to the user's folder is not read-only; one that sends something or overwrites the user's data is destructive.
+4. A tool that answers with data declares an `outputSchema` listing every field it returns. Tukole then sends the answer as structured content too, and clients check it against the schema.
+5. When the tool cannot do what was asked, throw a `Refusal` whose message tells the model what to do next. The user sees that message too.
+6. Add the tool to a group in `scripts/tool-docs.ts`, then run `npm run docs` and commit the README change. CI fails when the README and the code disagree.
+7. Add tests: unit tests for the logic, and a case in `src/server/server.test.ts` for the tool itself.
 
 ## Adding a job board
 

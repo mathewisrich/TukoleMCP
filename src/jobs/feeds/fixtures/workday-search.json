@@ -1,0 +1,104 @@
+{
+ "total": 3,
+ "jobPostings": [
+  {
+   "title": "Senior System Software Engineer - Scientific Computing PaaS",
+   "externalPath": "/job/US-CA-Santa-Clara/Senior-System-Software-Engineer---Scientific-Computing-PaaS_JR2024331",
+   "locationsText": "2 Locations",
+   "postedOn": "Posted Today",
+   "bulletFields": [
+    "JR2024331"
+   ]
+  },
+  {
+   "title": "Senior Software Engineer, Platform Engineering - EDA Infrastructure",
+   "externalPath": "/job/US-WA-Remote/Senior-Software-Engineer--Platform-Engineering---EDA-Infrastructure_JR2029683",
+   "locationsText": "6 Locations",
+   "postedOn": "Posted Today",
+   "bulletFields": [
+    "JR2029683"
+   ]
+  },
+  {
+   "title": "Principal Software Engineer - Rack Scale Systems Infrastructure",
+   "externalPath": "/job/US-CA-Santa-Clara/Principal-Software-Engineer---Rack-Scale-Systems-Infrastructure_JR2017966",
+   "locationsText": "5 Locations",
+   "postedOn": "Posted Today",
+   "bulletFields": [
+    "JR2017966"
+   ]
+  }
+ ],
+ "facets": [
+  {
+   "facetParameter": "jobFamilyGroup",
+   "descriptor": "Job Category",
+   "values": [
+    {
+     "descriptor": "Engineering",
+     "id": "0c40f6bd1d8f10ae43ffaefd46dc7e78",
+     "count": 1598
+    },
+    {
+     "descriptor": "Sales",
+     "id": "0c40f6bd1d8f10ae43ffcac5bbec7e90",
+     "count": 297
+    }
+   ]
+  },
+  {
+   "facetParameter": "locationMainGroup",
+   "values": [
+    {
+     "facetParameter": "locationHierarchy2",
+     "descriptor": "Location Type",
+     "values": [
+      {
+       "descriptor": "Office",
+       "id": "0c3f5f117e9a0101f6422f0fe79d0000",
+       "count": 2490
+      },
+      {
+       "descriptor": "Remote",
+       "id": "0c3f5f117e9a0101f63dc469c3010000",
+       "count": 575
+      }
+     ]
+    },
+    {
+     "facetParameter": "locationHierarchy1",
+     "descriptor": "Locations",
+     "values": [
+      {
+       "descriptor": "Armenia",
+       "id": "d21cf68980ad0128000fd2c6b107c000",
+       "count": 5
+      },
+      {
+       "descriptor": "Australia",
+       "id": "2fcb99c455831013ea528dce556b3224",
+       "count": 17
+      }
+     ]
+    },
+    {
+     "facetParameter": "locations",
+     "descriptor": "Sites",
+     "values": [
+      {
+       "descriptor": "Armenia, Remote",
+       "id": "d21cf68980ad01f2f9f0b1bdb5075e07",
+       "count": 2
+      },
+      {
+       "descriptor": "Armenia, Yerevan",
+       "id": "c0ed409f79231000eaff724467330000",
+       "count": 5
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "userAuthenticated": false
+}

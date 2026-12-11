@@ -1,7 +1,8 @@
 // The functions passed to evaluate() run inside the page, so this one file needs the browser's types.
 /// <reference lib="dom" />
-import type { Frame, Page } from "playwright-core";
+import type { Frame, Locator, Page } from "playwright-core";
 import { tickLists, type FormField } from "./match.ts";
+import { HOLD_AFTER_MS, holdSends, lastHold, letSendsGo } from "./send-hold.ts";
 import { escapeRegExp } from "../strings.ts";
 
 /** A page, or one frame inside it: many company sites show the form in a frame. */
@@ -791,6 +792,50 @@ export async function sendsAForm(root: FormRoot, mark: string): Promise<boolean>
     .catch(() => true);
 }
 
+/** The attribute put on the one button that sends the application form, so it can be pressed. */
+const SEND = "data-tukole-send";
+
+/**
+ * The one button that sends the application form holding the filled fields, whatever its type, or null. Kula's
+ * "Apply for this position" under its questions is a type="button" that sends the form by script, so a form's
+ * send button cannot always be told by its type. The form is the one that holds most of the fields Tukole read: at
+ * least two, and more than half of them. Its send button is the only button showing in that form whose words say
+ * submit, send, apply or finish; a button that adds, uploads or autofills is not one. A button outside that form is
+ * never taken, whatever it says. Only the submit code uses this, after the user's own words were checked.
+ */
+export async function sendButton(root: FormRoot): Promise<Locator | null> {
+  const found = await root
+    .evaluate(
+      ({ mark, send }) => {
+        document.querySelectorAll(`[${send}]`).forEach((el) => el.removeAttribute(send));
+        const fields = Array.from(document.querySelectorAll(`[${mark}]`));
+        const counts = new Map<Element, number>();
+        for (const field of fields) {
+          const form = (field as HTMLInputElement).form ?? field.closest("form");
+          if (form) counts.set(form, (counts.get(form) ?? 0) + 1);
+        }
+        const [form, holds] = [...counts].sort((a, b) => b[1] - a[1])[0] ?? [null, 0];
+        if (!form || holds < 2 || holds * 2 <= fields.length) return false;
+        const showing = (el: Element): boolean => {
+          const box = el.getBoundingClientRect();
+          const style = getComputedStyle(el);
+          return box.width > 0 && box.height > 0 && style.visibility !== "hidden" && style.display !== "none";
+        };
+        const words = (el: Element): string => ((el as HTMLElement).innerText || el.getAttribute("aria-label") || (el as HTMLInputElement).value || "").replace(/\s+/g, " ").trim();
+        const buttons = Array.from(form.querySelectorAll("button, input[type='button'], input[type='submit'], [role='button']")).filter((el) => {
+          const said = words(el);
+          return showing(el) && said.length <= 60 && /\b(submit|send|apply|finish)\b/i.test(said) && !/\b(add|upload|attach|autofill|remove|delete|cancel|back|previous|linkedin|indeed|google)\b/i.test(said);
+        });
+        if (buttons.length !== 1) return false;
+        buttons[0]!.setAttribute(send, "");
+        return true;
+      },
+      { mark: MARK, send: SEND },
+    )
+    .catch(() => false);
+  return found ? root.locator(`[${SEND}]`).first() : null;
+}
+
 /** A cookie banner's button that refuses everything it can. */
 const COOKIE_REFUSE = /^(decline all|reject all|decline|reject|refuse all|refuse|deny all|deny|allow necessary only|only necessary|necessary only|strictly necessary only|use necessary cookies only|accept necessary( cookies)?( only)?|accept only necessary( cookies)?|reject non-essential( cookies)?|decline optional cookies|reject optional cookies|continue without accepting)$/i;
 /** In a banner with no refuse button: the button that opens its choices, and the one that saves them untouched. */
@@ -979,11 +1024,15 @@ export async function choicesOf(page: FormRoot, index: number): Promise<string[]
  * button, so a Yes/No drawn as two such buttons, a radio's label or a list's choice could send the form when
  * clicked if the page does not stop it. A page script can also send the form itself, by calling form.submit() or
  * form.requestSubmit() when a choice changes (an old-style select that sends on change), and form.submit() fires
- * no submit event; so both are made to do nothing while the hold is on, and given back after. Filling only ever
- * types and picks; the form is sent only on the user's word, by the submit code, never inside this hold. Holds
- * nest, and each is let go when its step ends. A send a page makes with fetch is not held here.
+ * no submit event; so both are made to do nothing while the hold is on, and given back after. A script can send
+ * what the form holds with fetch when a click lands, too: send-hold.ts stops such requests to the form's own site
+ * meanwhile. Filling only ever types and picks; the form is sent only on the user's word, by the submit code, never
+ * inside this hold. Holds nest, and the last one is let go a moment after its step ends (HOLD_AFTER_MS), so a send
+ * the last press started is still caught.
  */
 export async function holdingSubmits<T>(root: FormRoot, step: () => Promise<T>): Promise<T> {
+  const page = pageOf(root);
+  await holdSends(page, root.url());
   await root
     .evaluate(() => {
       type Send = (this: HTMLFormElement, submitter?: HTMLElement | null) => void;
@@ -1011,6 +1060,7 @@ export async function holdingSubmits<T>(root: FormRoot, step: () => Promise<T>):
   try {
     return await step();
   } finally {
+    if (lastHold(page)) await sleep(HOLD_AFTER_MS);
     await root
       .evaluate(() => {
         type Send = (this: HTMLFormElement, submitter?: HTMLElement | null) => void;
@@ -1034,6 +1084,7 @@ export async function holdingSubmits<T>(root: FormRoot, step: () => Promise<T>):
         }
       })
       .catch(() => undefined);
+    letSendsGo(page);
   }
 }
 

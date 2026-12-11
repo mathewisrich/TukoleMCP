@@ -1,0 +1,43 @@
+{
+ "jobPostingInfo": {
+  "id": "5869f7d56baa103f714b5be48ffc0000",
+  "title": "Senior Software Engineer, Platform Engineering - EDA Infrastructure",
+  "jobDescription": "<p>NVIDIA is hiring engineers to build and operate the governed infrastructure platform behind our Electronic Design Automation (EDA) and hardware engineering organization, giving teams a self-service path from source code to production that runs in the cloud and at each physical site. We need engineers with strong programming skills and a deep understanding of distributed systems. You should have real experience operating large-scale production infrastructure and the judgment to build a platfor",
+  "location": "US, WA, Remote",
+  "additionalLocations": [
+   "US, MA, Westford",
+   "US, TX, Austin",
+   "US, Remote",
+   "US, NC, Durham",
+   "US, CA, Remote"
+  ],
+  "postedOn": "Posted Today",
+  "startDate": "2026-12-10",
+  "timeType": "Full time",
+  "jobReqId": "JR2029683",
+  "jobPostingId": "Senior-Software-Engineer--Platform-Engineering---EDA-Infrastructure_JR2029683",
+  "jobPostingSiteId": "NVIDIAExternalCareerSite",
+  "country": {
+   "descriptor": "United States of America",
+   "id": "bc33aa3152ec42d4995f4791a106ed09"
+  },
+  "canApply": true,
+  "posted": true,
+  "includeResumeParsing": true,
+  "jobRequisitionLocation": {
+   "descriptor": "US, WA, Remote",
+   "country": {
+    "descriptor": "United States of America",
+    "id": "bc33aa3152ec42d4995f4791a106ed09",
+    "alpha2Code": "US"
+   }
+  },
+  "externalUrl": "https://nvidia.wd5.myworkdayjobs.com/NVIDIAExternalCareerSite/job/US-WA-Remote/Senior-Software-Engineer--Platform-Engineering---EDA-Infrastructure_JR2029683",
+  "questionnaireId": "2f2764b3a82910064296831695150000"
+ },
+ "hiringOrganization": {
+  "name": "2100 NVIDIA USA",
+  "url": ""
+ },
+ "userAuthenticated": false
+}

@@ -205,6 +205,22 @@ test("a question about someone else's name is never filled with the user's own",
   assert.equal((ask("Full name") as { answerKey?: string }).answerKey, "full_name");
 });
 
+test("a list known only by its choices is planned as private: never a standing or remembered answer", () => {
+  for (const [label, options] of [
+    ["Which best describes you?", ["Caucasian", "Middle Eastern", "Indigenous", "Multiracial"]],
+    ["Which of these describe you", ["White", "Asian", "Black or African American"]],
+    ["Select one", ["Male", "Female", "Non-binary"]],
+  ] as const) {
+    const plan = planField({ index: 0, label, kind: "select", required: false, options: [...options] });
+    assert.equal(plan.action, "leave", label);
+    assert.match((plan as { reason: string }).reason, /personal question/, label);
+    assert.equal((plan as { ask?: true }).ask, undefined, label);
+  }
+  // An ordinary list is still one to answer once and have remembered.
+  const plain = planField({ index: 0, label: "Which best describes you?", kind: "select", required: false, options: ["Student", "Professional"] });
+  assert.equal((plain as { ask?: true }).ask, true);
+});
+
 test("a question listing countries the user may work in is picked from their own saved list, never typed", () => {
   const ask = (kind: string) => planField({ index: 0, label: "In what countries are you legally authorized to work in?", kind, required: true, options: [] }) as { action: string; answerKey?: string; sensitive?: true };
   assert.equal(ask("combobox").action, "fill");

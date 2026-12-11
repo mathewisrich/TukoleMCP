@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test, type TestContext } from "node:test";
 import { jobText, NEEDS_TEXT_REQUEST, readBoard } from "../feeds.ts";
-import { ChallengedError, getJson, ownerFromTitle, PartialBoardError, request, timing, yearlyPay } from "./http.ts";
+import { BusyError, ChallengedError, checkedNetwork, getJson, ownerFromTitle, PartialBoardError, request, timing, yearlyPay } from "./http.ts";
 import { parseIcims } from "./icims.ts";
 import { jazzPosted, parseJazz } from "./jazzhr.ts";
 import { jobvitePageText, parseJobvite } from "./jobvite.ts";
@@ -15,6 +15,7 @@ import { parsePaylocity } from "./paylocity.ts";
 import { phenomJobText, phenomSiteOf } from "./phenom.ts";
 import { parseSuccessFactorsPage, successFactorsJobText, successFactorsTotal } from "./successfactors.ts";
 import { ukgBoard } from "./ukg.ts";
+import { readWorkday, workdayPosted, workdaySite, workdayText } from "./workday.ts";
 
 /**
  * Every reader is checked against small responses recorded from the real
@@ -35,16 +36,18 @@ interface Call {
   agent: string | null;
 }
 
-/** Replaces fetch for one test. Unknown addresses answer 404. */
+/** Replaces the network for one test: fetch, and the checked connection links go through. Unknown addresses answer 404. */
 function serve(t: TestContext, route: (url: string, body: Record<string, unknown> | undefined) => Response | undefined): Call[] {
   const original = globalThis.fetch;
   const calls: Call[] = [];
-  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+  const answer = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
     const url = String(input);
     const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : undefined;
     calls.push({ url, body, agent: new Headers(init?.headers).get("user-agent") });
     return route(url, body) ?? text("not found", 404);
-  }) as typeof fetch;
+  };
+  globalThis.fetch = answer as typeof fetch;
+  t.mock.method(checkedNetwork, "fetch", answer);
   t.after(() => {
     globalThis.fetch = original;
   });
@@ -747,6 +750,111 @@ test("avature: a job's text is every field its page shows, and nothing around th
   assert.doesNotMatch(detail.description, /Share this job/);
 });
 
+// --------------------------------------------------------------- workday
+
+const NOW = new Date("2026-12-11T12:00:00Z");
+const WD = "nvidia/wd5/NVIDIAExternalCareerSite";
+const WD_SEARCH = "https://nvidia.wd5.myworkdayjobs.com/wday/cxs/nvidia/NVIDIAExternalCareerSite/jobs";
+const WD_JOB_PATH = "job/US-WA-Remote/Senior-Software-Engineer--Platform-Engineering---EDA-Infrastructure_JR2029683";
+const WD_JOB_URL = `https://nvidia.wd5.myworkdayjobs.com/NVIDIAExternalCareerSite/${WD_JOB_PATH}`;
+
+test("workday: a token names the tenant, its data centre and the site", () => {
+  const expected = { tenant: "nvidia", host: "https://nvidia.wd5.myworkdayjobs.com", site: "NVIDIAExternalCareerSite" };
+  assert.deepEqual(workdaySite("nvidia/wd5/NVIDIAExternalCareerSite"), expected);
+  assert.deepEqual(workdaySite("nvidia.wd5/NVIDIAExternalCareerSite"), expected);
+  assert.equal(workdaySite("nvidia"), null);
+  assert.equal(workdaySite("a.wd1/x/../y"), null);
+});
+
+test("workday: posting ages become dates; 30+ days stays unknown", () => {
+  assert.equal(workdayPosted("Posted Today", NOW)?.toISOString(), "2026-12-11T12:00:00.000Z");
+  assert.equal(workdayPosted("Posted Yesterday", NOW)?.toISOString(), "2026-12-10T12:00:00.000Z");
+  assert.equal(workdayPosted("Posted 3 Days Ago", NOW)?.toISOString(), "2026-12-08T12:00:00.000Z");
+  assert.equal(workdayPosted("Posted 30+ Days Ago", NOW), null);
+});
+
+test("workday: a board is searched for the request's words, with places from each job's address", async (t) => {
+  const calls = serve(t, (url) => (url === WD_SEARCH ? json(fixture("workday-search.json")) : undefined));
+  const board = await readWorkday(WD, signal(), { words: "platform engineer", now: NOW });
+  assert.equal(board?.jobs.length, 3);
+  assert.deepEqual(calls.map((c) => c.body), [{ appliedFacets: {}, limit: 20, offset: 0, searchText: "platform engineer" }]);
+  const job = board!.jobs[1]!;
+  assert.equal(job.externalId, "Senior-Software-Engineer--Platform-Engineering---EDA-Infrastructure_JR2029683");
+  assert.equal(job.title, "Senior Software Engineer, Platform Engineering - EDA Infrastructure");
+  assert.equal(job.url, WD_JOB_URL);
+  assert.equal(job.location, "US, WA, Remote (+5 more)");
+  assert.equal(job.remote, true);
+  assert.equal(job.description, null);
+  assert.equal(job.postedAt?.toISOString(), NOW.toISOString());
+});
+
+test("workday: a large board is read three pages deep at most, never in full", async (t) => {
+  const page = JSON.parse(fixture("workday-search.json")) as { jobPostings: Record<string, unknown>[] };
+  const postings = (from: number) => Array.from({ length: 20 }, (_, i) => ({ ...page.jobPostings[0], externalPath: `/job/US-CA-Santa-Clara/Job_JR${from + i}` }));
+  // Workday states the total on the first page only.
+  const calls = serve(t, (_url, body) => json({ total: Number(body?.["offset"]) === 0 ? 2700 : 0, jobPostings: postings(Number(body?.["offset"])) }));
+  const board = await readWorkday(WD, signal(), { now: NOW });
+  assert.equal(board?.jobs.length, 60);
+  assert.deepEqual(calls.map((c) => c.body?.["offset"]), [0, 20, 40]);
+});
+
+test("workday: a page that fails part way stops the read instead of returning part of the board", async (t) => {
+  const postings = (JSON.parse(fixture("workday-search.json")) as { jobPostings: unknown[] }).jobPostings;
+  const full = Array.from({ length: 20 }, () => postings[0]);
+  serve(t, (_url, body) => (Number(body?.["offset"]) === 0 ? json({ total: 60, jobPostings: full }) : json({}, 500)));
+  await assert.rejects(readWorkday(WD, signal(), { now: NOW }), PartialBoardError);
+});
+
+test("workday: a missing site is no board", async (t) => {
+  serve(t, () => json({ errorCode: "HTTP_404" }, 404));
+  assert.equal(await readBoard("workday", WD, signal()), null);
+  assert.equal(await readBoard("workday", "not-a-token", signal()), null);
+});
+
+test("workday: a job's text comes from the same service at the job's own path", async (t) => {
+  const calls = serve(t, (url) => (url === `https://nvidia.wd5.myworkdayjobs.com/wday/cxs/nvidia/NVIDIAExternalCareerSite/${WD_JOB_PATH}` ? json(fixture("workday-job.json")) : undefined));
+  const detail = await jobText("workday", WD, { externalId: "Senior-Software-Engineer--Platform-Engineering---EDA-Infrastructure_JR2029683", url: WD_JOB_URL }, signal());
+  assert.equal(calls.length, 1);
+  assert.match(detail?.description ?? "", /^NVIDIA is hiring engineers/);
+  assert.equal(detail?.postedAt?.toISOString(), "2026-12-10T00:00:00.000Z");
+});
+
+test("workday: never more than two requests at once to one site", async (t) => {
+  let running = 0;
+  let peak = 0;
+  const original = globalThis.fetch;
+  globalThis.fetch = (async () => {
+    peak = Math.max(peak, ++running);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    running--;
+    return json(fixture("workday-job.json"));
+  }) as typeof fetch;
+  t.after(() => {
+    globalThis.fetch = original;
+  });
+  const texts = await Promise.all(Array.from({ length: 6 }, () => workdayText(WD, WD_JOB_URL, signal())));
+  assert.ok(texts.every((text) => text !== null));
+  assert.equal(peak, 2);
+});
+
+test("workday: a site that says it is busy is not asked again, and is left alone while other sites are read", async (t) => {
+  const calls = serve(t, (url) => (url.startsWith("https://busyco.wd1.") ? json({}, 429, { "retry-after": "1" }) : json(fixture("workday-search.json"))));
+  timing.scale = 1;
+  t.after(() => {
+    timing.scale = 0;
+  });
+  await assert.rejects(readWorkday("busyco/wd1/careers", signal()), BusyError);
+  await assert.rejects(readWorkday("busyco/wd1/other", signal()), BusyError);
+  assert.equal(calls.length, 1, "asked once, and not again");
+  assert.equal((await readWorkday("calmco/wd1/careers", signal()))?.jobs.length, 3);
+});
+
+test("workday: a browser check ends the read at once; Tukole does not try to pass it", async (t) => {
+  const calls = serve(t, () => text("<html><body>Enable JavaScript and cookies to continue</body></html>", 403));
+  await assert.rejects(readWorkday("checkco/wd3/careers", signal()), ChallengedError);
+  assert.equal(calls.length, 1);
+});
+
 // --------------------------------------------------------------- dispatch
 
 test("every kind of board can be read by its kind, and the list-only kinds fetch text", async (t) => {
@@ -761,7 +869,7 @@ test("every kind of board can be read by its kind, and the list-only kinds fetch
     ["oracle", "acme.fa.us2/CX_1"], ["successfactors", "career2.successfactors.eu/acme"], ["successfactors", "acme.jobs2web.com"],
     ["ukg", "recruiting.ultipro.com/ACM1000ACME/0aa2b3c4-0000-4000-8000-000000000001"], ["eightfold", "acme/acme.com"],
     ["paylocity", "0aa2b3c4-0000-4000-8000-000000000001"], ["adp", "0aa2b3c4-0000-4000-8000-000000000001"], ["phenom", "acme"],
-    ["avature", "acme/careers"],
+    ["avature", "acme/careers"], ["workday", "acme/wd5/careers"],
   ] as const) {
     assert.equal(await readBoard(kind, token, signal()), null, kind);
   }
@@ -769,14 +877,10 @@ test("every kind of board can be read by its kind, and the list-only kinds fetch
     "api.smartrecruiters.com", "acme.recruitee.com", "acme.jobs.personio.de", "acme.jobs.personio.com",
     "acme.teamtailor.com", "ats.rippling.com", "api.rippling.com", "careers.kula.ai", "app.jazz.co", "jobs.jobvite.com", "careers-acme.icims.com",
     "acme.fa.us2.oraclecloud.com", "career2.successfactors.eu", "acme.jobs2web.com", "recruiting.ultipro.com", "acme.eightfold.ai",
-    "recruiting.paylocity.com", "workforcenow.adp.com", "acme.phenompeople.com", "acme.avature.net",
+    "recruiting.paylocity.com", "workforcenow.adp.com", "acme.phenompeople.com", "acme.avature.net", "acme.wd5.myworkdayjobs.com",
   ]);
-  for (const kind of ["smartrecruiters", "rippling", "jobvite", "icims", "oracle", "ukg", "eightfold", "paylocity", "adp", "phenom", "avature"] as const) {
+  for (const kind of ["smartrecruiters", "rippling", "jobvite", "icims", "oracle", "ukg", "eightfold", "paylocity", "adp", "phenom", "avature", "workday"] as const) {
     assert.ok(NEEDS_TEXT_REQUEST.has(kind), kind);
   }
   assert.equal(await readBoard("manual", "x", signal()), null);
-  // Workday is never read: its firewall turns automated reads away.
-  assert.equal(await readBoard("workday", "acme/wd5/careers", signal()), null);
-  assert.ok(!NEEDS_TEXT_REQUEST.has("workday"));
-  assert.ok(!asked.some((host) => host.includes("workday")));
 });
