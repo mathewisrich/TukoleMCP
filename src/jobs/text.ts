@@ -1,3 +1,5 @@
+import { escapeRegExp } from "../strings.ts";
+
 /**
  * Turns a job posting into plain text and pulls checkable facts out of it with
  * fixed patterns. No model is involved: a fact is either written in the
@@ -10,6 +12,9 @@
 const ENTITIES: Readonly<Record<string, string>> = {
   amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", ndash: "–", mdash: "—",
   rsquo: "’", lsquo: "‘", rdquo: "”", ldquo: "“", bull: "•", hellip: "…",
+  // Ones that can spell out a style in an attribute: "display&colon;none".
+  colon: ":", semi: ";", lpar: "(", rpar: ")", comma: ",", period: ".", excl: "!", num: "#", sol: "/", bsol: "\\", percnt: "%",
+  equals: "=", lowbar: "_", tab: "\t", newline: "\n",
 };
 
 export function decodeEntities(text: string): string {
@@ -22,31 +27,388 @@ export function decodeEntities(text: string): string {
   });
 }
 
-const HIDDEN_STYLE = /display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:\s*0(?:px|pt|em)?\s*[;"']|opacity\s*:\s*0\s*[;"']/i;
-
 export interface CleanText {
   text: string;
-  /** True when the HTML contained elements styled to be invisible. Their text is removed. */
+  /**
+   * True when words were found in elements the markup itself hides: by an inline style, the hidden attribute,
+   * aria-hidden or a template. Those words are removed. Text hidden by a class in a style sheet cannot be told from
+   * the markup, so it stays, and this says only what was found.
+   */
   hadHiddenText: boolean;
 }
 
-/** HTML to readable text. Scripts, styles and invisible elements are dropped. */
-export function htmlToText(html: string): CleanText {
+export interface CleanOptions {
+  /** Elements left out whole, as hidden ones are, without counting as hidden text: a page's nav, header and footer. */
+  drop?: readonly string[];
+}
+
+/** Elements that hold nothing: no closing tag follows them. */
+const VOID = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "keygen", "link", "meta", "param", "source", "track", "wbr"]);
+/** Elements whose inside is raw text, not tags, and is never shown on the page. */
+const RAW_UNSHOWN = new Set(["script", "style", "noscript", "iframe", "noembed", "noframes"]);
+/**
+ * Elements whose inside is raw text that the page shows as it is. A title is the page's name: it is kept in a
+ * page's <head>, as before, and dropped anywhere else, where a browser never shows it.
+ */
+const RAW_SHOWN = new Set(["textarea", "title", "xmp", "plaintext"]);
+/** Closing tags that end a line of text. */
+const LINE_ENDS = new Set(["br", "p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "tr", "ul", "ol"]);
+/** SVG and MathML, where "/>" closes an element as in XML. In HTML it closes nothing. */
+const FOREIGN = new Set(["svg", "math"]);
+/** Elements inside SVG or MathML whose own inside is HTML again. */
+const HTML_INSIDE = new Set(["foreignobject", "desc", "title", "mi", "mo", "mn", "ms", "mtext", "annotation-xml"]);
+/** HTML elements that close any SVG or MathML left open before them, as a browser does. */
+const ENDS_FOREIGN = new Set([
+  "b", "big", "blockquote", "body", "br", "center", "code", "dd", "div", "dl", "dt", "em", "embed", "h1", "h2", "h3", "h4", "h5", "h6",
+  "head", "hr", "i", "img", "li", "listing", "menu", "meta", "nobr", "ol", "p", "pre", "ruby", "s", "small", "span", "strong", "strike",
+  "sub", "sup", "table", "tt", "u", "ul", "var",
+]);
+/** Words in a piece of HTML text: a letter or a digit, once entities are decoded. An entity left undecoded ("&rarr;") is a mark, not a word. */
+const hasWords = (text: string): boolean => /[\p{L}\p{N}]/u.test(decodeEntities(text).replace(/&[a-z]+;/gi, ""));
+
+const isSpace = (c: number): boolean => c === 32 || c === 9 || c === 10 || c === 12 || c === 13;
+const isLetter = (c: number): boolean => (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+const skipSpaces = (html: string, i: number): number => {
+  while (i < html.length && isSpace(html.charCodeAt(i))) i++;
+  return i;
+};
+
+/** Where a tag's name, or an attribute's, ends: at a space, "/" or ">", and an attribute's also at "=". */
+function nameEnd(html: string, i: number, attribute: boolean): number {
+  for (; i < html.length; i++) {
+    const c = html.charCodeAt(i);
+    if (isSpace(c) || c === 47 || c === 62 || (attribute && c === 61)) break;
+  }
+  return i;
+}
+
+interface Tag {
+  name: string;
+  /** Written with "/>". */
+  selfClosing: boolean;
+  /** Each attribute's first value, by its name in lower case. */
+  attrs: Map<string, string> | null;
+  /** Where the page goes on after the tag. */
+  next: number;
+}
+
+/**
+ * The tag that starts at a "<", read as a browser reads it: a ">" inside a quoted value does not end it. Null when
+ * the page ends inside the tag. Each character is looked at once.
+ */
+function readTag(html: string, lt: number): Tag | null {
+  let i = html.charCodeAt(lt + 1) === 47 ? lt + 2 : lt + 1;
+  const nameAt = i;
+  i = nameEnd(html, i, false);
+  const name = html.slice(nameAt, i).toLowerCase();
+  let attrs: Map<string, string> | null = null;
+  let selfClosing = false;
+  for (;;) {
+    i = skipSpaces(html, i);
+    if (i >= html.length) return null;
+    const c = html.charCodeAt(i);
+    if (c === 62) return { name, selfClosing, attrs, next: i + 1 };
+    if (c === 47) {
+      i++;
+      selfClosing = html.charCodeAt(i) === 62;
+      continue;
+    }
+    // An attribute. Its name's first character belongs to it, even an "=".
+    const attrAt = i;
+    i = nameEnd(html, i + 1, true);
+    const attr = html.slice(attrAt, i).toLowerCase();
+    let value = "";
+    i = skipSpaces(html, i);
+    if (html.charCodeAt(i) === 61) {
+      i = skipSpaces(html, i + 1);
+      const quote = html.charCodeAt(i);
+      if (quote === 34 || quote === 39) {
+        const close = html.indexOf(quote === 34 ? '"' : "'", i + 1);
+        if (close < 0) return null;
+        value = html.slice(i + 1, close);
+        i = close + 1;
+      } else {
+        const from = i;
+        while (i < html.length && !isSpace(html.charCodeAt(i)) && html.charCodeAt(i) !== 62) i++;
+        value = html.slice(from, i);
+      }
+    }
+    attrs ??= new Map();
+    if (!attrs.has(attr)) attrs.set(attr, value);
+  }
+}
+
+/** The end of "<!" or "<?" markup (a comment, a doctype) or of "</" with no name after it. -1 when the page ends first. */
+function markupEnd(html: string, lt: number): number {
+  if (html.startsWith("<!--", lt)) {
+    // "<!-->" and "<!--->" are empty comments.
+    if (html.startsWith(">", lt + 4)) return lt + 5;
+    if (html.startsWith("->", lt + 4)) return lt + 6;
+    const close = html.indexOf("-->", lt + 4);
+    return close < 0 ? -1 : close + 3;
+  }
+  if (html.startsWith("<![CDATA[", lt)) {
+    const close = html.indexOf("]]>", lt + 9);
+    return close < 0 ? -1 : close + 3;
+  }
+  const close = html.indexOf(">", lt + 2);
+  return close < 0 ? -1 : close + 1;
+}
+
+const rawClosers = new Map<string, RegExp>();
+
+/** Where a raw-text element's inside ends, and where the page goes on after its closing tag. */
+function rawEnd(html: string, from: number, name: string): { inside: number; next: number } {
+  const end = { inside: html.length, next: html.length };
+  // Nothing closes a plaintext element.
+  if (name === "plaintext") return end;
+  let marks = rawClosers.get(name);
+  if (!marks) {
+    marks = name === "script" ? /<!--|-->|<(\/?)script(?=[\t\n\f\r />])/gi : new RegExp(`<(/)${name}(?=[\\t\\n\\f\\r />])`, "gi");
+    rawClosers.set(name, marks);
+  }
+  marks.lastIndex = from;
+  // Inside a script, "<!--" and then "<script" hide the next "</script>", as they do in a browser.
+  let state: "plain" | "escaped" | "double" = "plain";
+  for (let m = marks.exec(html); m; m = marks.exec(html)) {
+    if (m[0] === "<!--") {
+      if (state === "plain") state = "escaped";
+    } else if (m[0] === "-->") state = "plain";
+    else if (!m[1]) {
+      if (state === "escaped") state = "double";
+    } else if (state === "double") state = "escaped";
+    else return { inside: m.index, next: readTag(html, m.index)?.next ?? html.length };
+  }
+  return end;
+}
+
+/** The open SVG and MathML elements, and the HTML inside them, so "/>" is read as a browser reads it. */
+class Namespaces {
+  readonly #open: { name: string; foreign: boolean }[] = [];
+  readonly #count = new Map<string, number>();
+
+  get foreign(): boolean {
+    return this.#open.at(-1)?.foreign ?? false;
+  }
+
+  /** Before a start tag: an HTML element such as a div closes SVG or MathML left open. */
+  breakOut(name: string): void {
+    if (ENDS_FOREIGN.has(name)) while (this.foreign) this.#pop();
+  }
+
+  /** A start tag that holds content. */
+  enter(name: string): void {
+    if (FOREIGN.has(name)) this.#push(name, true);
+    else if (this.foreign && HTML_INSIDE.has(name)) this.#push(name, false);
+  }
+
+  /** A closing tag: out of the element it names, when that is open. Each element is taken off once. */
+  leave(name: string): void {
+    if (!this.#count.get(name)) return;
+    while (this.#pop() !== name);
+  }
+
+  #push(name: string, foreign: boolean): void {
+    this.#open.push({ name, foreign });
+    this.#count.set(name, (this.#count.get(name) ?? 0) + 1);
+  }
+
+  #pop(): string {
+    const top = this.#open.pop()!;
+    this.#count.set(top.name, this.#count.get(top.name)! - 1);
+    return top.name;
+  }
+}
+
+/** An inline style as a browser reads it: in lower case, with entities decoded, comments taken out and escapes written out. */
+function cssOf(style: string): string {
+  // A number reference may leave off its ";" ("display&#58none"), as a browser allows.
+  const css = decodeEntities(style.replace(/&#(x[0-9a-f]+(?![0-9a-f;])|[0-9]+(?![0-9;]))/gi, "&#$1;")).toLowerCase();
+  let plain = "";
+  let at = 0;
+  // A comment runs to "*/", or to the end when it is never closed.
+  for (let open = css.indexOf("/*"); open >= 0; open = css.indexOf("/*", at)) {
+    plain += css.slice(at, open);
+    const close = css.indexOf("*/", open + 2);
+    at = close < 0 ? css.length : close + 2;
+  }
+  plain += css.slice(at);
+  return plain.replace(/\\(?:([0-9a-f]{1,6})[ \t\n\r\f]?|([^\n]))/g, (_whole, hex: string | undefined, char: string | undefined) => {
+    if (hex === undefined) return char ?? "";
+    const code = parseInt(hex, 16);
+    return code > 0 && code < 0x110000 ? String.fromCodePoint(code) : "�";
+  });
+}
+
+/** A CSS length or number: "0", "-9999px", ".5em". Null for anything else. */
+function cssLength(value: string | undefined): { n: number; unit: string } | null {
+  if (value === undefined) return null;
+  const number = /^[+-]?[\d.]+/.exec(value)?.[0];
+  if (number === undefined) return null;
+  const n = Number(number);
+  const unit = value.slice(number.length);
+  return Number.isFinite(n) && /^[a-z%]*$/.test(unit) ? { n, unit } : null;
+}
+
+/** A colour written one way, so "#FFF", "#ffffff" and "white" compare equal. */
+function colour(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined;
+  const v = value.replace(/\s+/g, "");
+  if (v === "white") return "#ffffff";
+  if (v === "black") return "#000000";
+  const short = /^#([0-9a-f])([0-9a-f])([0-9a-f])$/.exec(v);
+  return short ? `#${short[1]}${short[1]}${short[2]}${short[2]}${short[3]}${short[3]}` : v;
+}
+
+/** One declaration that hides an element by itself. */
+function hidesAlone(prop: string, value: string): boolean {
+  switch (prop) {
+    case "display":
+      return /^none\b/.test(value);
+    case "visibility":
+      return /^(?:hidden|collapse)\b/.test(value);
+    case "content-visibility":
+      return /^hidden\b/.test(value);
+    case "font-size":
+    case "opacity":
+      return cssLength(value)?.n === 0;
+    case "left":
+    case "top":
+    case "text-indent":
+    case "margin-left":
+    case "margin-top": {
+      // Moved far off the screen.
+      const at = cssLength(value);
+      return at !== null && at.n <= -999;
+    }
+    case "clip":
+      return value.startsWith("rect(");
+    case "clip-path":
+      return /^inset\(\s*(?:50|100)%/.test(value);
+    default:
+      return false;
+  }
+}
+
+/** An inline style that makes its element's text invisible. */
+function hiddenByStyle(style: string): boolean {
+  const props = new Map<string, string>();
+  for (const part of cssOf(style).split(";")) {
+    const colon = part.indexOf(":");
+    if (colon < 0) continue;
+    const prop = part.slice(0, colon).trim();
+    const value = part.slice(colon + 1).replace(/!\s*important\s*$/, "").trim();
+    if (hidesAlone(prop, value)) return true;
+    props.set(prop, value);
+  }
+  // Text with no colour, or the colour of its background.
+  const color = colour(props.get("color"));
+  if (color === "transparent" || (color !== undefined && color === colour(props.get("background-color") ?? props.get("background")))) return true;
+  // A box a pixel or less across, with what does not fit cut off.
+  const cut = ["overflow", "overflow-x", "overflow-y"].some((p) => /^(?:hidden|clip)\b/.test(props.get(p) ?? ""));
+  return cut && ["width", "height", "max-width", "max-height"].some((p) => {
+    const size = cssLength(props.get(p));
+    return size !== null && (size.n === 0 || (size.n <= 1 && size.unit === "px"));
+  });
+}
+
+/** The element's own markup hides it: a template, the hidden attribute, aria-hidden, or an inline style. */
+function hides(name: string, attrs: Map<string, string> | null): boolean {
+  if (name === "template") return true;
+  if (!attrs) return false;
+  if (attrs.has("hidden") || attrs.get("aria-hidden")?.trim().toLowerCase() === "true") return true;
+  const style = attrs.get("style");
+  return style !== undefined && hiddenByStyle(style);
+}
+
+/**
+ * HTML to readable text. Scripts, styles, comments and elements the markup hides are dropped.
+ *
+ * One pass over the tags, so a page of any shape takes time in step with its length. A hidden element is dropped to
+ * its own closing tag, counting the tags of its name opened inside it; tags that hold nothing (br, img, and "/>"
+ * inside SVG) are not counted. A hidden element never closed runs to the end of the page, as a browser hides it.
+ */
+export function htmlToText(html: string, options: CleanOptions = {}): CleanText {
+  const drop = new Set(options.drop?.map((name) => name.toLowerCase()));
+  const places = new Namespaces();
+  const out: string[] = [];
   let hadHiddenText = false;
-  const visible = html
-    .replace(/<(script|style|noscript)\b[\s\S]*?<\/\1>/gi, " ")
-    .replace(/<!--[\s\S]*?-->/g, " ")
-    .replace(/<([a-z][a-z0-9]*)\b([^>]*)>[\s\S]*?<\/\1>/gi, (whole, _tag: string, attrs: string) => {
-      if (!HIDDEN_STYLE.test(attrs)) return whole;
-      hadHiddenText = true;
-      return " ";
-    });
-  const text = decodeEntities(
-    visible
-      .replace(/<\s*(br|\/p|\/div|\/h[1-6]|\/tr|\/ul|\/ol)\s*\/?>/gi, "\n")
-      .replace(/<li\b[^>]*>/gi, "\n• ")
-      .replace(/<[^>]+>/g, " "),
-  )
+  /** While inside an element being left out: its name, how many of that name are open, and whether it is hidden. */
+  let skip: { name: string; depth: number; hidden: boolean } | null = null;
+  /** Inside the page's <head>, where its title is. */
+  let inHead = false;
+  const keep = (text: string): void => {
+    if (!skip) out.push(text);
+    else if (skip.hidden && !hadHiddenText && hasWords(text)) hadHiddenText = true;
+  };
+  let pos = 0;
+  while (pos < html.length) {
+    const lt = html.indexOf("<", pos);
+    if (lt < 0) {
+      keep(html.slice(pos));
+      break;
+    }
+    if (lt > pos) keep(html.slice(pos, lt));
+    const c = html.charCodeAt(lt + 1);
+    const closing = c === 47 && isLetter(html.charCodeAt(lt + 2));
+    if (!closing && !isLetter(c)) {
+      if (c === 33 || c === 63 || c === 47) {
+        // A comment, a doctype, or other markup that is not a tag.
+        const end = markupEnd(html, lt);
+        if (end < 0) break;
+        keep(" ");
+        pos = end;
+      } else {
+        // A "<" that starts no tag is text.
+        keep("<");
+        pos = lt + 1;
+      }
+      continue;
+    }
+    const tag = readTag(html, lt);
+    // A tag the page ends inside is not shown.
+    if (!tag) break;
+    pos = tag.next;
+    const { name } = tag;
+    if (closing) {
+      if (name === "head") inHead = false;
+      places.leave(name);
+      if (!skip) keep(LINE_ENDS.has(name) ? "\n" : " ");
+      else if (name === skip.name && --skip.depth === 0) {
+        skip = null;
+        keep(" ");
+      }
+      continue;
+    }
+    places.breakOut(name);
+    if (name === "head" || name === "body") inHead = name === "head";
+    if (VOID.has(name) || (tag.selfClosing && (places.foreign || FOREIGN.has(name)))) {
+      keep(name === "br" ? "\n" : " ");
+      continue;
+    }
+    if (RAW_UNSHOWN.has(name) || RAW_SHOWN.has(name)) {
+      // The inside is not read for tags, so a "</div>" in a script cannot end a hidden element early.
+      const end = rawEnd(html, pos, name);
+      if (!RAW_SHOWN.has(name) || (name === "title" && !inHead)) keep(" ");
+      else if (skip || !hides(name, tag.attrs)) keep(` ${html.slice(pos, end.inside)} `);
+      else if (hasWords(html.slice(pos, end.inside))) hadHiddenText = true;
+      pos = end.next;
+      continue;
+    }
+    places.enter(name);
+    if (skip) {
+      if (name === skip.name) skip.depth++;
+      continue;
+    }
+    const hidden = hides(name, tag.attrs);
+    if (hidden || drop.has(name)) {
+      keep(" ");
+      skip = { name, depth: 1, hidden };
+      continue;
+    }
+    keep(name === "li" ? "\n• " : " ");
+  }
+  const text = decodeEntities(out.join(""))
     .replace(/[ \t ]+/g, " ")
     .replace(/ *\n */g, "\n")
     .replace(/\n{3,}/g, "\n\n")
@@ -129,8 +491,50 @@ const NO_SPONSORSHIP = new RegExp(
 const YEARS =
   /(\d{1,2})\s*\+?\s*(?:or more\s+)?(?:-\s*\d{1,2}\s*)?years?['’]?\s+(?:of\s+)?(?:[\w/&,.-]+\s+){0,5}?experience/gi;
 
-const AMOUNT = String.raw`\$\s?(\d{2,3}(?:,\d{3})+(?:\.\d+)?|\d{2,3}(?:\.\d+)?\s?k)`;
-const PAY_RANGE = new RegExp(`${AMOUNT}\\s*(?:-|–|—|to)\\s*${AMOUNT}`, "i");
+/**
+ * The currencies a posting's pay is read in: each one's code, the ways it is written beside an amount, and its
+ * name in words. A bare "$" is US dollars unless another currency is written beside the amount ("$120,000 CAD").
+ */
+export const CURRENCIES: readonly { code: string; marks: readonly string[]; name: string }[] = [
+  { code: "USD", marks: ["US$", "USD", "$"], name: "US dollars" },
+  { code: "CAD", marks: ["CA$", "C$", "CAD"], name: "Canadian dollars" },
+  { code: "AUD", marks: ["AU$", "A$", "AUD"], name: "Australian dollars" },
+  { code: "NZD", marks: ["NZ$", "NZD"], name: "New Zealand dollars" },
+  { code: "SGD", marks: ["S$", "SGD"], name: "Singapore dollars" },
+  { code: "GBP", marks: ["£", "GBP"], name: "pounds" },
+  { code: "EUR", marks: ["€", "EUR"], name: "euros" },
+  { code: "INR", marks: ["₹", "INR", "Rs.", "Rs"], name: "rupees" },
+  { code: "CHF", marks: ["CHF"], name: "Swiss francs" },
+];
+
+/** A currency's code for a mark written beside an amount ("£", "CA$", "eur"), or null. */
+export function currencyOf(mark: string): string | null {
+  const m = mark.trim().toLowerCase();
+  return CURRENCIES.find((c) => c.marks.some((k) => k.toLowerCase() === m))?.code ?? null;
+}
+
+/** A currency's name in words: "US dollars", "pounds". An unknown code is said as it is. */
+export function currencyName(code: string): string {
+  return CURRENCIES.find((c) => c.code === code)?.name ?? code;
+}
+
+/** Any currency mark, as a pattern. A mark made of letters is a whole word ("EUR", not the start of "EUROPE"). */
+export const CURRENCY_MARK = CURRENCIES.flatMap((c) => c.marks)
+  .sort((a, b) => b.length - a.length)
+  .map((mark) => `${/^[a-z]/i.test(mark) ? "(?<![a-z])" : ""}${escapeRegExp(mark)}${/[a-z]$/i.test(mark) ? "(?![a-z])" : ""}`)
+  .join("|");
+/**
+ * An amount: "120k", "211.4K", "120,000", "120.000" (thousands marked with dots), "25,00,000" (lakhs, as written in
+ * India), with cents after the thousands allowed.
+ */
+const AMOUNT = String.raw`(?:\d{1,3}(?:[.,]\d{1,2})?\s?k(?![a-z])|\d{1,2}(?:,\d{2})+,\d{3}|\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{1,2})?)(?!\d)`;
+const MARKS = `(?:(?:${CURRENCY_MARK})\\s?){0,2}`;
+/** A range of two amounts, with the currency's marks before either or after either. */
+const PAY_RANGE = new RegExp(`${MARKS}(${AMOUNT})(?:\\s?(?:${CURRENCY_MARK}))?\\s*(?:-|–|—|to)\\s*${MARKS}(${AMOUNT})(?:\\s?(?:${CURRENCY_MARK}))?`, "gi");
+const MARK_IN = new RegExp(CURRENCY_MARK, "gi");
+/** Yearly pay outside these bounds is an hourly rate, a bonus or a typo. */
+const YEARLY_BOUNDS: Readonly<Record<string, readonly [number, number]>> = { INR: [100_000, 200_000_000] };
+const USUAL_BOUNDS = [30_000, 2_000_000] as const;
 
 export type JobFlag =
   | "citizenship"
@@ -302,14 +706,39 @@ export function visaStatements(text: string): { sponsorsVisa: boolean; welcomesO
 export interface PostingFacts {
   /** The lowest "N years of experience" the posting states, or null when it states none. */
   yearsRequired: number | null;
-  /** An annual US-dollar range written in the posting, or null. */
-  pay: { min: number; max: number } | null;
+  /** A yearly range written in the posting with its currency beside it, or null. */
+  pay: { min: number; max: number; currency: string } | null;
   flags: JobFlag[];
 }
 
-function dollars(raw: string): number {
-  const cleaned = raw.replace(/[,\s]/g, "").toLowerCase();
-  return cleaned.endsWith("k") ? Math.round(parseFloat(cleaned) * 1000) : Math.round(parseFloat(cleaned));
+/** An amount as a number: "211.4K" is 211,400; "120.000" and "120,000.00" are 120,000; "25,00,000" is 2,500,000. */
+function amount(raw: string): number {
+  const t = raw.replace(/\s/g, "").toLowerCase();
+  if (t.endsWith("k")) return Math.round(parseFloat(t.slice(0, -1).replace(",", ".")) * 1000);
+  return Number(t.replace(/[.,]\d{1,2}$/, "").replace(/[.,]/g, ""));
+}
+
+/**
+ * The first yearly pay range written in a text with a currency beside it. The currency is the one its marks name; a
+ * bare "$" is US dollars. Two different currencies other than US dollars beside one range say nothing for sure.
+ */
+function payIn(text: string): PostingFacts["pay"] {
+  let seen = 0;
+  for (const m of text.matchAll(PAY_RANGE)) {
+    if (++seen > 5) break;
+    // A code written just after the range, in brackets or not: "$120,000 - $150,000 (CAD)".
+    const after = new RegExp(`^\\s*\\(?\\s*(${CURRENCY_MARK})`, "i").exec(text.slice(m.index + m[0].length, m.index + m[0].length + 12))?.[1] ?? "";
+    const codes = new Set([...m[0].matchAll(MARK_IN), ...(after ? [[after]] : [])].map((k) => currencyOf(k[0]!)).filter((c): c is string => c !== null));
+    if (codes.size === 0) continue;
+    const others = [...codes].filter((c) => c !== "USD");
+    if (others.length > 1) continue;
+    const currency = others[0] ?? "USD";
+    const min = amount(m[1]!);
+    const max = amount(m[2]!);
+    const [low, high] = YEARLY_BOUNDS[currency] ?? USUAL_BOUNDS;
+    if (min >= low && max >= min && max <= high) return { min, max, currency };
+  }
+  return null;
 }
 
 export function extractFacts(text: string, hadHiddenText = false): PostingFacts {
@@ -331,14 +760,5 @@ export function extractFacts(text: string, hadHiddenText = false): PostingFacts 
 
   const years = [...text.matchAll(YEARS)].map((m) => Number(m[1])).filter((n) => n >= 1 && n <= 20);
 
-  let pay: PostingFacts["pay"] = null;
-  const range = PAY_RANGE.exec(text);
-  if (range) {
-    const min = dollars(range[1]!);
-    const max = dollars(range[2]!);
-    // Only annual salaries: hourly rates and bonuses are too small, typos too large.
-    if (min >= 30_000 && max >= min && max <= 2_000_000) pay = { min, max };
-  }
-
-  return { yearsRequired: years.length > 0 ? Math.min(...years) : null, pay, flags };
+  return { yearsRequired: years.length > 0 ? Math.min(...years) : null, pay: payIn(text), flags };
 }

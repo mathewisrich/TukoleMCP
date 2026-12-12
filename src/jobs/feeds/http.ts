@@ -18,6 +18,13 @@ const FIRST_WAIT_MS = 1_500;
 const MAX_WAIT_MS = 30_000;
 const MAX_REDIRECTS = 5;
 const REDIRECT_STATUS = new Set([301, 302, 303, 307, 308]);
+/** The most a page asked for as HTML may hold, counted once unpacked. A posting is far smaller. */
+export const MAX_PAGE_BYTES = 3 * 1024 * 1024;
+/**
+ * The most a board's feed (JSON or XML) may hold, counted once unpacked. A Greenhouse board of up to 1,000 jobs is
+ * read with every posting's text in one answer, which can pass 15 MB.
+ */
+export const MAX_FEED_BYTES = 25 * 1024 * 1024;
 
 export type Json = Record<string, unknown>;
 
@@ -53,6 +60,11 @@ export interface RequestOptions {
    * anywhere: ones the user gives, and ones found on the web. allowLocal is passed on.
    */
   checkAddresses?: { allowLocal: boolean };
+  /**
+   * The most the answer may hold once unpacked; a larger one is refused. MAX_PAGE_BYTES when HTML is asked for,
+   * MAX_FEED_BYTES otherwise.
+   */
+  maxBytes?: number;
 }
 
 /** How a checked request reaches the network. Tests put recorded answers in its place, as they do for fetch. */
@@ -150,6 +162,27 @@ async function fetchFollowing(url: string, init: PinnedInit, checks: { allowLoca
 }
 
 /**
+ * An answer's text, counted as it arrives, after gzip or brotli is unpacked. Past the limit reading stops and the
+ * answer is refused, so a small packed answer that unpacks to gigabytes is stopped early too.
+ */
+async function bodyText(response: Response, limit: number): Promise<string> {
+  if (!response.body) return "";
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (let part = await reader.read(); !part.done; part = await reader.read()) {
+    size += part.value.byteLength;
+    if (size > limit) {
+      await reader.cancel().catch(() => undefined);
+      throw new NotReadable("that page is too large to read");
+    }
+    chunks.push(part.value);
+  }
+  // Read as UTF-8, as response.text() reads it.
+  return new TextDecoder().decode(Buffer.concat(chunks, size));
+}
+
+/**
  * One request, retried when the server is busy or failing. Each attempt has
  * its own time limit; the caller's signal stops everything at once.
  */
@@ -185,7 +218,7 @@ export async function request(url: string, signal: AbortSignal, options: Request
       await sleep(backoff, signal);
       continue;
     }
-    const text = await response.text();
+    const text = await bodyText(response, options.maxBytes ?? (/html/i.test(headers["accept"] ?? "") ? MAX_PAGE_BYTES : MAX_FEED_BYTES));
     const challenged = isChallenge(response, text);
     // A browser check will not pass by asking again: stop at once rather than add to the load.
     if (challenged) challengedUntil.set(site, Date.now() + COOL_DOWN_MS * timing.scale);
@@ -224,7 +257,9 @@ export const date = (value: unknown): Date | null => {
   const d = typeof value === "string" || typeof value === "number" ? new Date(value) : null;
   return d && !Number.isNaN(d.getTime()) ? d : null;
 };
-export const mentionsRemote = (...texts: string[]): boolean => texts.some((t) => /\bremote\b/i.test(t));
+/** A few days remote in a week ("4 days in clinic, 1 day remote"): a job in one place, not a remote one. */
+const SOME_DAYS_REMOTE = /\b\d\s*days?\s+(?:a\s+week\s+|per\s+week\s+)?remote(?:ly)?\b|\bremote\s+\d\s*days?\b/i;
+export const mentionsRemote = (...texts: string[]): boolean => texts.some((t) => /\bremote\b/i.test(t) && !SOME_DAYS_REMOTE.test(t));
 /** Short text from a feed (a title, a place): tags dropped, entities decoded, spaces tidied. */
 export const plain = (value: string): string => htmlToText(value).text.replace(/\s+/g, " ").trim();
 /** Joins the parts of a place, each once. */
@@ -245,10 +280,23 @@ export function yearlyPay(min: unknown, max: unknown, currency: unknown, period:
 
 // ------------------------------------------------------------------- XML
 
-/** The inside of every <tag>…</tag> in a piece of XML. Tags of the same name must not nest. */
+/**
+ * The inside of every <tag>…</tag> in a piece of XML. Tags of the same name must not nest. Each closing tag is
+ * looked for once, from its opening tag, and the search stops when there is none, so a feed of tags that never
+ * close is read in one pass.
+ */
 export function xmlAll(xml: string, tag: string): string[] {
-  const name = escapeRegExp(tag);
-  return [...xml.matchAll(new RegExp(`<${name}(?:\\s[^>]*)?>([\\s\\S]*?)</${name}>`, "g"))].map((m) => m[1] ?? "");
+  const opens = new RegExp(`<${escapeRegExp(tag)}(?=[\\s>])`, "g");
+  const close = `</${tag}>`;
+  const found: string[] = [];
+  for (let open = opens.exec(xml); open; open = opens.exec(xml)) {
+    const inside = xml.indexOf(">", open.index) + 1;
+    const end = inside > 0 ? xml.indexOf(close, inside) : -1;
+    if (end < 0) break;
+    found.push(xml.slice(inside, end));
+    opens.lastIndex = end + close.length;
+  }
+  return found;
 }
 
 /**
@@ -266,10 +314,20 @@ export function xmlText(xml: string, tag: string): string {
 
 /** The schema.org JobPosting a page carries in a JSON-LD block, when it has one. */
 export function jobPostingData(html: string): Json | null {
-  for (const block of html.matchAll(/<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi)) {
+  // Each script's closing tag is looked for once, from its opening tag; the search stops when there is none.
+  const opens = /<script\b/gi;
+  const closes = /<\/script\s*>/gi;
+  for (let open = opens.exec(html); open; open = opens.exec(html)) {
+    const inside = html.indexOf(">", open.index) + 1;
+    if (inside <= 0) break;
+    closes.lastIndex = inside;
+    const close = closes.exec(html);
+    if (!close) break;
+    opens.lastIndex = close.index + close[0].length;
+    if (!/\btype\s*=\s*["']?application\/ld\+json\b/i.test(html.slice(open.index, inside))) continue;
     let data: unknown;
     try {
-      data = JSON.parse(block[1]!);
+      data = JSON.parse(html.slice(inside, close.index));
     } catch {
       continue;
     }
@@ -316,12 +374,16 @@ export function elementAt(html: string, marker: RegExp): string | null {
   const start = html.lastIndexOf("<", m.index);
   const name = /^<([a-z0-9]+)/i.exec(html.slice(start))?.[1]?.toLowerCase();
   if (start < 0 || !name) return null;
-  const tags = new RegExp(`<(/?)${name}\\b[^>]*>`, "gi");
+  // Each tag's end is found with indexOf, and the search stops at a tag that never ends, so this is one pass.
+  const tags = new RegExp(`<(/?)${name}\\b`, "gi");
   tags.lastIndex = start;
   let depth = 0;
   for (let t = tags.exec(html); t; t = tags.exec(html)) {
+    const end = html.indexOf(">", t.index);
+    if (end < 0) return null;
     depth += t[1] ? -1 : 1;
-    if (depth === 0) return html.slice(start, t.index + t[0].length);
+    if (depth === 0) return html.slice(start, end + 1);
+    tags.lastIndex = end + 1;
   }
   return null;
 }
