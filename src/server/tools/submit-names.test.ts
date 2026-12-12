@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { StoredJob } from "../../store/store.ts";
+import { saysSubmit } from "../../safety/submit-words.ts";
 import { passedNotNamed, wordNotPassed } from "./apply.ts";
 
 const job = (id: number, title: string, company: string) => ({ id, title, company }) as StoredJob;
@@ -49,4 +50,13 @@ test("employer and role are read apart: every passed job must be at a named comp
   assert.equal(passedNotNamed("Submit both", [acmeEngineer, betaAnalyst]), null);
   assert.equal(wordNotPassed("Submit both immediately", [acmeEngineer, betaAnalyst]), null);
   assert.equal(wordNotPassed("Submit all 3", [acmeEngineer, acmeAnalyst, betaAnalyst]), null);
+});
+
+test("a list that pairs employers and roles is refused by the words, since the name checks alone would let a crossed pair go", () => {
+  // passedNotNamed reads employer and role apart, so "Acme analyst and Beta engineer" fits an Acme engineer and a Beta
+  // analyst. The words grammar refuses such a list; widening it must keep this case refused, or pair the names per job.
+  for (const words of ["Submit the Acme analyst and Beta engineer applications", "Submit both the Acme analyst and Beta engineer applications", "Submit Acme analyst and Beta engineer"]) {
+    assert.equal(saysSubmit(words, [], ["Acme", "Beta"]).ok, false, words);
+  }
+  assert.equal(saysSubmit("Submit both applications", [], ["Acme", "Beta"]).ok, true);
 });

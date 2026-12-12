@@ -87,7 +87,7 @@ const STATUS_FACT = new RegExp(
   [
     String.raw`\b(?:on|have|hold|holding|under|with) an? (?:TN|H-?1B|H-?4|L-?1[AB]?|O-?1|E-?3|F-?1|J-?1|EAD|OPT|CPT)\b|\bDACA\b|\bTPS\b`,
     String.raw`\bpetition\b|\blawful(?:ly)? (?:permanent )?resident\b|\bresident alien\b|\b(?:u\.?\s?s\.?|us|american|united states) national\b`,
-    String.raw`^(?:she|he|they|ze|xe)\s*/\s*(?:her|him|them|hir|zir|xem)\b`,
+    String.raw`^(?:she|he|they)\s*/\s*(?:her|him|them)\b`,
     String.raw`\b(?:i was|i've been|i’ve been|i have been|i spent [\w-]+ years?) in the (?:u\.?\s?s\.?\s)?(?:army|navy|air force|marines?|marine corps|coast guard|national guard|space force|military|armed forces|reserves?)\b`,
     String.raw`\b(?:i use|i need|i rely on|i'm in|i am in) (?:a |an )?(?:wheelchair|screen reader|hearing aids?|service (?:dog|animal))\b`,
   ].join("|"),
