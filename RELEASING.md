@@ -32,9 +32,10 @@ Do these once, before the first release.
 2. **Rules > Rulesets**:
    - A branch ruleset for `main`: require a pull request and the status check **CI passed**, and block force pushes.
    - A tag ruleset for `v*`, so only you can create or move release tags.
-3. **Code security**: turn on **Private vulnerability reporting**, **Dependabot alerts** and **Dependabot security updates**. Leave CodeQL's default setup off, because `.github/workflows/codeql.yml` runs it.
+3. **Code security**: turn on **Private vulnerability reporting** and **Dependabot alerts**. Alerts only send an email about a known security hole; they open no pull requests. Leave **Dependabot security updates** off, and leave CodeQL's default setup off, because `.github/workflows/codeql.yml` runs it.
 4. **General > Features**: turn on **Discussions**. The issue forms link to it for questions.
-5. On the repository's front page, under **About**, add the website, a short description and topics: `mcp`, `mcp-server`, `model-context-protocol`, `job-search`, `resume`, `claude`, `cursor`, `chatgpt`, `typescript`.
+5. **General > Social preview**: upload `assets/social-preview.png` (1280 by 640). It is the card people see when a link to the repository is shared.
+6. On the repository's front page, under **About**, add the website, a short description and topics: `mcp`, `mcp-server`, `model-context-protocol`, `job-search`, `resume`, `claude`, `cursor`, `chatgpt`, `typescript`.
 
 ## Each release
 
@@ -104,6 +105,6 @@ The workflow needs no change: npm 11.5.1 and newer, which Node 24 includes, uses
 
 ## Dependency updates
 
-Dependabot opens weekly pull requests: one for all minor and patch updates, one per major update, and one for GitHub Actions. It waits seven days after a release before proposing it.
+Updates are done by hand, before each release. Run `npm outdated`, take minor and patch updates with `npm update`, and take a major update only after reading its changelog. Wait seven days after a library's release before taking it, so a compromised release does not reach Tukole the day it ships. Keep `@types/node` on 22, the oldest Node Tukole supports. Update the pinned GitHub Actions the same way.
 
 When `playwright-core` changes, run `npm run version:sync` on the pull request (the README's Linux command names its version) and check that the browser tests still pass. A new `playwright-core` usually means a new Chromium build, which users download again the next time they install the browser.

@@ -1,6 +1,8 @@
-# Tukole MCP
+<p align="center"><img src="assets/icon.svg" width="112" height="112" alt="Tukole logo: a black T and a white square on orange"></p>
 
-Exa for jobs, built into your AI assistant.
+<h1 align="center">Tukole MCP</h1>
+
+<p align="center">Exa for jobs, built into your AI assistant.</p>
 
 Tukole is an [MCP](https://modelcontextprotocol.io) server that runs on your own computer. Ask Claude, Cursor, VS Code or ChatGPT for jobs in plain words, and Tukole reads them live from the companies' own job boards. It tailors your resume using only facts you wrote, fills application forms in a browser of its own, and sends a form only when you tell it to.
 
