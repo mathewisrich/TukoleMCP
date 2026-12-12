@@ -6,7 +6,7 @@ import { isPrivateChoice, isPrivateQuestion, questionKey } from "../../browser/m
 import { describeCheck, mustClear } from "../../browser/person-check.ts";
 import { companyLimit, MAX_PER_COMPANY } from "../../safety/company-limit.ts";
 import { PROTECTED_ANSWER_KEYS, shareableFields, shareableText, showsPrivate, touchesProtectedTopic, type SharedField } from "../../safety/privacy.ts";
-import { saysSubmit } from "../../safety/submit-words.ts";
+import { namedInWords, saysSubmit } from "../../safety/submit-words.ts";
 import { slug, type Profile } from "../../store/facts.ts";
 import type { StoredJob } from "../../store/store.ts";
 import { Refusal } from "../refusal.ts";
@@ -183,6 +183,19 @@ export const submitApplication = tool({
     // The companies being sent to: "submit to Acme" names one of them, a stronger yes than "it".
     const words = saysSubmit(users_latest_message, pages, jobs.map((job) => job.company));
     if (!words.ok) throw new Refusal(`Not submitted: ${words.why}.`);
+    // The words decide which jobs go, not the call: "submit to Acme" sends only the job at Acme, "submit it" one job.
+    const said = namedInWords(users_latest_message, jobs.map((job) => job.company));
+    const unnamed = said.companies.length > 0 ? jobs.filter((job) => !said.companies.includes(job.company)) : [];
+    if (unnamed.length > 0) {
+      throw new Refusal(
+        `Not submitted: the user's message names ${said.companies.join(" and ")}, and it does not name ${unnamed.map((job) => `${job.title} at ${job.company} (job ${job.id})`).join("; ")}. Pass only the jobs the message names.`,
+      );
+    }
+    if (said.count !== null && said.count !== ids.length) {
+      throw new Refusal(
+        `Not submitted: the user's message speaks of ${said.count === 1 ? "one application" : `${said.count} applications`}, and ${ids.length} ${ids.length === 1 ? "was" : "were"} passed. Pass only the ${said.count === 1 ? "job" : "jobs"} the message means, or ask the user which.`,
+      );
+    }
     // Every form must be open, filled, and shown to the user as it stands now.
     const unseen = jobs.flatMap((job) => {
       const open = ctx.browser.form(job.id);

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { saysSubmit } from "./submit-words.ts";
+import { namedInWords, saysApprove, saysSubmit } from "./submit-words.ts";
 
 test("plain instructions to submit pass", () => {
   for (const words of [
@@ -442,4 +442,34 @@ test("a yes with a little chatter passes; a company counts only when it is one o
   for (const words of ["Submit to Zeta Corp", "Apply to Acme Bank", "Submit it to a different company", "Send it to Acme's recruiter", "Then show me the form again before you submit. Submit it."]) {
     assert.equal(saysSubmit(words, [], companies).ok, false, words);
   }
+});
+
+test("the words say which jobs go: a named company, or how many", () => {
+  const companies = ["Acme", "Beta Labs", "Gamma"];
+  const said = (words: string) => namedInWords(words, companies);
+  assert.deepEqual(said("Submit to Acme"), { companies: ["Acme"], count: null });
+  assert.deepEqual(said("Send the Gamma application").companies, ["Gamma"]);
+  for (const one of ["Submit it", "Submit number 2", "Submit job 1", "Submit the first one"]) assert.equal(said(one).count, 1, one);
+  assert.equal(said("Submit both").count, 2);
+  assert.equal(said("Submit all three").count, 3);
+  assert.equal(said("Submit 1 and 3").count, 2);
+  assert.deepEqual(said("Submit them all"), { companies: [], count: null });
+});
+
+test("a request for time or another look before the order is not a yes", () => {
+  for (const words of [
+    "Give me 5 minutes. Then submit it.",
+    "Give me a chance to look it over, then submit it",
+    "Show me the form one more time, then submit it",
+    "Let's go over it again, then submit it",
+    "I have to read it over, then submit it",
+    "Submit it. Give me a few minutes.",
+    "Send me the form so I can check it one more time. Then submit it.",
+  ]) assert.equal(saysSubmit(words).ok, false, words);
+  assert.equal(saysSubmit("Submit it. Then show me the tracker.").ok, true);
+});
+
+test("an approval needs words about the proposal, not a bare pleasantry", () => {
+  for (const words of ["Perfect", "Good morning", "I'm fine, thanks", "Give me a minute, then save it"]) assert.equal(saysApprove(words).ok, false, words);
+  for (const words of ["yes", "looks perfect", "LGTM", "go ahead and save it to my facts"]) assert.equal(saysApprove(words).ok, true, words);
 });
