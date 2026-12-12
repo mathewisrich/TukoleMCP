@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { chooseOption, chooseOwnOption, isPrivateQuestion, planField, resumeField, type FormField } from "./match.ts";
+import { chooseOption, chooseOwnOption, isPrivateQuestion, PERSON_CHECK_LEFT, planField, resumeField, type FormField } from "./match.ts";
 
 const field = (label: string, kind = "text", options: string[] = []): FormField => ({ index: 0, label, kind, required: false, options });
+/** A job in the US: a work-authorization question that names no place is then about the US. */
+const US_JOB = { inUS: true };
 const key = (label: string, kind?: string): string | null => {
-  const plan = planField(field(label, kind));
+  const plan = planField(field(label, kind), US_JOB);
   return plan.action === "fill" ? plan.answerKey : null;
 };
 
@@ -157,7 +159,7 @@ test("the standing answer to 'have you worked here before' fits each company's w
 });
 
 test("'legally eligible to begin employment' is the plain authorization question", () => {
-  const plan = planField(field("If offered employment by Amazon, would you be legally eligible to begin employment immediately?", "combobox"));
+  const plan = planField(field("If offered employment by Amazon, would you be legally eligible to begin employment immediately?", "combobox"), US_JOB);
   assert.equal(plan.action === "fill" && plan.answerKey, "authorized_to_work");
 });
 
@@ -261,7 +263,7 @@ test("no private answer is ever planned for a box that takes typing, whatever it
     }
     // The same question with a list of choices uses the user's own saved answer.
     for (const kind of ["select", "radio", "yesno", "combobox"]) {
-      const plan = planField(field(label, kind));
+      const plan = planField(field(label, kind), US_JOB);
       assert.equal(plan.action === "fill" && plan.answerKey, wanted, `${label} (${kind})`);
       assert.equal(plan.action === "fill" && plan.sensitive, true, `${label} (${kind})`);
     }
@@ -388,4 +390,44 @@ test("a disability accommodation question and sponsorship for another country ar
   // The plain questions still use the saved answers.
   assert.equal(key("Disability status", "select"), "disability");
   assert.equal(key("Will you now or in the future require visa sponsorship?", "select"), "requires_sponsorship");
+});
+
+test("a saved work-authorization answer is used only for the US", () => {
+  const plain = field("Will you now or in the future require visa sponsorship?", "select", ["Yes", "No"]);
+  // No place named: about the job's country, so used only when the job is in the US.
+  assert.equal(planField(plain, US_JOB).action, "fill");
+  assert.equal(planField(plain, { inUS: false }).action, "leave");
+  assert.equal(planField(plain).action, "leave");
+  for (const label of [
+    "Are you legally authorized to work in South Africa?",
+    "Will you now or in the future require sponsorship to work in South Korea?",
+    "Are you legally authorized to work in this country?",
+    "Are you authorized to work in the Philippines?",
+  ]) assert.equal(planField(field(label, "select", ["Yes", "No"]), label.includes("this country") ? {} : US_JOB).action, "leave", label);
+  assert.equal(key("Are you legally authorized to work in the United States?", "select"), "authorized_to_work");
+});
+
+test("the same private questions in other words are still private", () => {
+  for (const label of [
+    "Do you have authorization to work in the United States?",
+    "Are you legally able to work in the United States?",
+    "Are you allowed to work in the US?",
+    "Are you eligible for employment in the United States?",
+    "Have you ever served in the U.S. Armed Forces?",
+  ]) assert.equal(isPrivateQuestion(label), true, label);
+});
+
+test("a choice that claims citizenship or a visa is never taken for a plain yes or no", () => {
+  assert.equal(chooseOwnOption("authorized_to_work", ["Yes, I am a U.S. citizen or permanent resident", "No"], "Yes"), null);
+  assert.equal(chooseOwnOption("requires_sponsorship", ["No, I am a U.S. citizen or green card holder", "Yes"], "No"), null);
+  assert.equal(chooseOwnOption("requires_sponsorship", ["Yes", "No"], "No"), "No");
+});
+
+test("a robot check is never planned, whatever its box", () => {
+  for (const label of ["I'm not a robot", "Type the characters you see in the picture", "What is 3 + 4?", "Are you human?"]) {
+    for (const kind of ["checkbox", "text"]) assert.equal(planField(field(label, kind), US_JOB).action, "leave", `${label} (${kind})`);
+  }
+  // "Human resources" is not a check that a person is there.
+  const hr = planField(field("Human resources contact email", "text"), US_JOB);
+  assert.notEqual(hr.action === "leave" ? hr.reason : null, PERSON_CHECK_LEFT);
 });

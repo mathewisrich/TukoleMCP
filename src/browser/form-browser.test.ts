@@ -334,7 +334,7 @@ before(async () => {
   await mkdir(home.dir, { recursive: true });
   await writeFile(home.factsFile, SAMPLE_FACTS.replace("SENTINEL-AUTH-YES", "Yes").replace("SENTINEL-SPONSOR", "No").replace("- Gender:\n", "- Gender: Female\n"));
   const listing = (title: string, url: string, company = "Delta AI") => ({
-    title, company, location: "Remote", remote: true, url, postedAt: NOW.toISOString(), pay: null, yearsRequired: null, flags: [],
+    title, company, location: "Remote - Austin, TX", remote: true, url, postedAt: NOW.toISOString(), pay: null, yearsRequired: null, flags: [],
     postingRead: true, source: { kind: "listing" as const, feed: "fixture" }, foundBy: ["listings" as const], score: 1, why: [], matched: [],
   });
   const data: OfflineJobs = {
@@ -367,7 +367,7 @@ before(async () => {
     readPosting: offlinePostingReader(data),
     readLink: offlineLinkReader(data, true),
     people: { webSearch: null, fetchText: async () => null },
-    browser: (browser = new WatchedBrowser({ allowLocal: true, download: false, env: process.env })),
+    browser: (browser = new WatchedBrowser({ allowLocal: true, download: false, env: process.env, jobSystemHosts: ["127.0.0.1"] })),
   });
   closeServer = made.close;
   client = await connectClient(made, "browser-test");

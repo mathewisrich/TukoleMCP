@@ -1,4 +1,6 @@
 import path from "node:path";
+import { ATS_NAMES, type AtsKind } from "../jobs/ats.ts";
+import { PROTECTED_ANSWER_KEYS } from "../safety/privacy.ts";
 import { attachFile, clearBox, dayFor, fillText, holdingSubmits, listChoices, phoneCountry, phoneSetTo, pickOption, presentMarks, refuseCookies, searchChoice, searchPick, valuesOf, type FormRoot } from "./forms.ts";
 import {
   CHOICE_KINDS,
@@ -38,7 +40,80 @@ export interface FilledField {
   sensitive: boolean;
   /** True when the user can answer this once and have it remembered for every later form. */
   ask: boolean;
+  /** Left because the form is not on a job system Tukole knows (FillLimits.unknownSite). */
+  heldForSite?: true;
 }
+
+/**
+ * The hosts the job systems Tukole knows (jobs/ats.ts) serve their own application pages from. Workday is not here:
+ * Tukole's browser never opens a Workday page.
+ */
+const JOB_SYSTEM_HOSTS: readonly (readonly [AtsKind, RegExp])[] = [
+  ["greenhouse", /(?:^|\.)greenhouse\.io$/],
+  ["lever", /(?:^|\.)lever\.co$/],
+  ["ashby", /(?:^|\.)ashbyhq\.com$/],
+  ["workable", /(?:^|\.)workable\.com$/],
+  ["bamboohr", /\.bamboohr\.com$/],
+  ["breezy", /\.breezy\.hr$/],
+  ["pinpoint", /\.pinpointhq\.com$/],
+  ["gem", /^jobs\.gem\.com$/],
+  ["smartrecruiters", /(?:^|\.)smartrecruiters\.com$/],
+  ["recruitee", /\.recruitee\.com$/],
+  ["personio", /\.jobs\.personio\.(?:de|com)$/],
+  ["teamtailor", /\.teamtailor\.com$/],
+  ["rippling", /^ats\.rippling\.com$/],
+  ["kula", /^careers\.kula\.ai$/],
+  ["jazzhr", /\.applytojob\.com$/],
+  ["jobvite", /^jobs\.jobvite\.com$/],
+  ["icims", /\.icims\.com$/],
+  ["oracle", /\.fa(?:\.[a-z0-9-]+)*\.oraclecloud\.com$/],
+  ["successfactors", /^career\d*\.(?:successfactors|sapsf)\.(?:com|eu)$|\.jobs2web\.com$/],
+  ["ukg", /^recruiting2?\.ultipro\.com$|\.rec\.pro\.ukg\.net$/],
+  ["eightfold", /\.eightfold\.ai$/],
+  ["paylocity", /^recruiting\.paylocity\.com$/],
+  ["adp", /^workforcenow\.adp\.com$/],
+  ["phenom", /\.phenompeople\.com$/],
+  ["avature", /\.avature\.net$/],
+];
+
+/**
+ * The job system an application form's page is on, by the page's address: its name ("Greenhouse"), or null when the
+ * page is not on one Tukole knows. Only an https page counts. `alsoKnown` are hosts that stand in for a job system:
+ * the tests serve theirs from 127.0.0.1.
+ */
+export function jobSystemAt(url: string, alsoKnown: readonly string[] = []): string | null {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return null;
+  }
+  const host = u.hostname.toLowerCase().replace(/\.$/, "");
+  if (host !== "" && alsoKnown.includes(host)) return host;
+  if (u.protocol !== "https:") return null;
+  const known = JOB_SYSTEM_HOSTS.find(([, pattern]) => pattern.test(host));
+  return known ? ATS_NAMES[known[0]] : null;
+}
+
+/** What the filler knows about the job and the page, which narrows what it puts in. */
+export interface FillLimits {
+  /** The job is in the United States (jobInUS in match.ts): a work-authorization question that names no place is about it. */
+  jobInUS?: boolean;
+  /**
+   * Set when the form is not on a job system Tukole knows: the page's site. There the user's work-authorization and
+   * personal answers, their home address and the answers they keep private are left for them to put in by hand.
+   */
+  unknownSite?: string;
+  /** The saved answers the user keeps in a private part of their facts file. */
+  privateKeys?: ReadonlySet<string>;
+}
+
+/** The saved answers that make up the user's home address. */
+const ADDRESS_KEYS: ReadonlySet<string> = new Set(["home_address", "postal_code"]);
+
+/** Why an answer is left on a page that is not on a job system Tukole knows. */
+export const unknownSiteNote = (site: string): string =>
+  `not put in: the form is on ${site || "a page with no address of its own"}, which is not a job system Tukole knows, so your home address and private answers are left for you; put them in yourself, in Tukole's window, only if you trust the site`;
 
 /** Fields that take typing. A number box ("Start date year", "Years of experience") and a date box are among them. */
 const TYPED = new Set(["text", "email", "tel", "url", "textarea", "number", "date"]);
@@ -147,10 +222,23 @@ export async function fillForm(
   signal?: AbortSignal,
   /** The resume made for this job, as a file on this machine, when there is one. */
   resumePath: string | null = null,
+  limits: FillLimits = {},
 ): Promise<FilledField[]> {
   // No click made while filling (a Yes/No button, a choice, a calendar day) may send the form.
-  return holdingSubmits(root, () => fillHeld(root, fields, answers, remembered, signal, resumePath));
+  return holdingSubmits(root, () => fillHeld(root, fields, answers, remembered, signal, resumePath, limits));
 }
+
+/**
+ * How a private answer is taken from a search box's choices: the choice that says exactly the words searched, or the
+ * one chooseOwnOption takes. Never the only choice that merely starts with them ("Yes, I am a U.S. citizen" for "Yes").
+ */
+const ownChoice = (answerKey: string, saved: string) => (shown: readonly string[], typed: string): number => {
+  const plain = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  const exact = shown.flatMap((text, i) => (plain(text) === plain(typed) ? [i] : []));
+  if (exact.length === 1) return exact[0]!;
+  const own = chooseOwnOption(answerKey, shown, saved);
+  return own === null ? -1 : shown.indexOf(own);
+};
 
 async function fillHeld(
   root: FormRoot,
@@ -159,6 +247,7 @@ async function fillHeld(
   remembered: ReadonlyMap<string, string>,
   signal: AbortSignal | undefined,
   resumePath: string | null,
+  limits: FillLimits,
 ): Promise<FilledField[]> {
   const report: FilledField[] = [];
   // What each filled field should hold, by its mark, with the line of the report that says it was filled.
@@ -234,7 +323,7 @@ async function fillHeld(
       }
       continue;
     }
-    const plan = planField(field);
+    const plan = planField(field, { inUS: limits.jobInUS === true });
     const sensitive = plan.action === "fill" && plan.sensitive === true;
     const base = { label: field.label, kind: field.kind, required: field.required, sensitive, ask: plan.action === "leave" && plan.ask === true && field.entry === undefined };
     const leave = (note: string, answerKey: string | null = null): void => {
@@ -288,6 +377,15 @@ async function fillHeld(
     // In an education or work entry, only the first entry's school, degree, employer and title come from saved answers.
     if (inEntry && (field.entry! > 0 || !ENTRY_KEYS.has(plan.answerKey))) {
       leave("part of an education or work entry; fill it from your resume", plan.answerKey);
+      continue;
+    }
+    // On a page that is not on a job system Tukole knows, the user's work-authorization and personal answers, their
+    // home address and what they keep private are never put in: any page can read a box as it is filled.
+    if (
+      limits.unknownSite !== undefined &&
+      (sensitive || PROTECTED_ANSWER_KEYS.has(plan.answerKey) || ADDRESS_KEYS.has(plan.answerKey) || limits.privateKeys?.has(plan.answerKey) === true)
+    ) {
+      report.push({ ...base, action: "needs_you", answerKey: plan.answerKey, note: unknownSiteNote(limits.unknownSite), heldForSite: true });
       continue;
     }
     // Pronouns are given only where a form will not go in without them.
@@ -365,7 +463,7 @@ async function fillHeld(
         let picked: string | null = null;
         let opened = false;
         for (const text of ownSearchTexts(plan.answerKey, answer.value)) {
-          const pick = await searchPick(root, field.index, text);
+          const pick = await searchPick(root, field.index, text, { choose: ownChoice(plan.answerKey, answer.value) });
           opened = opened || pick.opened;
           picked = pick.picked;
           if (picked || !pick.opened) break;
@@ -377,7 +475,7 @@ async function fillHeld(
           // A list of kinds of work status takes the user's own chosen sentence, when they have saved one.
           const status = plan.answerKey === "authorized_to_work" ? (answers.get("work_status")?.value ?? "") : "";
           const same = chooseOwnOption(plan.answerKey, offered.choices, answer.value) ?? (status ? chooseOwnOption("work_status", offered.choices, status) : null);
-          if (same) picked = (await searchPick(root, field.index, same)).picked;
+          if (same) picked = (await searchPick(root, field.index, same, { choose: ownChoice("", same) })).picked;
         }
         if (!picked) {
           leave(opened ? `your saved answer is “${answer.value}”, but the list has no choice worded exactly so; pick it yourself` : "the list would not open; pick it yourself", plan.answerKey);

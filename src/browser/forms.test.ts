@@ -98,7 +98,7 @@ test("a form is read, the saved details are typed in, and nothing else is touche
     after(() => rmSync(folder, { recursive: true, force: true }));
     const pdf = path.join(folder, "Resume_Acme.pdf");
     writeFileSync(pdf, "%PDF-1.4 test");
-    const report = await fillForm(page, fields, answers, remembered, undefined, pdf);
+    const report = await fillForm(page, fields, answers, remembered, undefined, pdf, { jobInUS: true });
     assert.equal(report[5]!.note, "attached Resume_Acme.pdf");
     assert.deepEqual(report.filter((f) => f.action === "filled").map((f) => f.answerKey ?? f.label), [
       "first_name", "last_name", "email", "linkedin", "Resume/CV", "authorized_to_work", "requires_sponsorship", "gender", "Current company", "Are you open to relocation?", "Have you interviewed here before?",
@@ -193,4 +193,30 @@ test("a date box gets the day the answer names, or thirty days from now when the
   const today = new Date(2026, 10, 18);
   assert.equal(dayFor("3 to 4 weeks after an offer, so I can give notice", today).toDateString(), new Date(2026, 11, 18).toDateString());
   assert.equal(dayFor("01/15/2027", today).toDateString(), new Date(2027, 0, 15).toDateString());
+});
+
+test("on a page that is not a job system Tukole knows, the private answers are left for the user", { skip: NO_BROWSER }, async () => {
+  const browser = await launchChromium();
+  try {
+    const page = await browser.newPage();
+    await page.route("**/*", (route) => route.abort());
+    await page.setContent(FORM);
+    const answers = new Map([
+      ["first_name", { label: "First name", value: "Test" }],
+      ["authorized_to_work", { label: "Authorized", value: "Yes" }],
+      ["requires_sponsorship", { label: "Sponsorship", value: "No" }],
+      ["gender", { label: "Gender", value: "Male" }],
+    ]);
+    const report = await fillForm(page, await readFields(page), answers, new Map(), undefined, undefined, { jobInUS: true, unknownSite: "careers.example.com" });
+    assert.deepEqual(report.filter((f) => f.heldForSite).map((f) => f.answerKey).sort(), ["authorized_to_work", "gender", "requires_sponsorship"]);
+    assert.equal(report.find((f) => f.answerKey === "first_name")?.action, "filled");
+    const state = await page.evaluate(() => ({
+      authChosen: document.querySelectorAll("[name=auth]:checked").length,
+      sponsorship: (document.getElementById("s") as HTMLSelectElement).value,
+      gender: (document.getElementById("k") as HTMLSelectElement).selectedIndex,
+    }));
+    assert.deepEqual(state, { authChosen: 0, sponsorship: "", gender: 0 });
+  } finally {
+    await browser.close();
+  }
 });

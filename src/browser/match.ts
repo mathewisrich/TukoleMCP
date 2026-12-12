@@ -61,7 +61,13 @@ const RULES: readonly (readonly [key: string, pattern: RegExp])[] = [
   ["postal_code", /\b(zip|postal)( ?code)?\b/],
 ];
 
-const AUTHORIZED = /authori[sz]ed to work|legally (authori[sz]ed|eligible|permitted)|eligible to work|right to work|work authori[sz]ation/;
+/**
+ * A question about the right to work, in any of the ways forms put it: work or employment paired with authorization,
+ * eligible, legal, allowed, permitted or a right ("Do you have authorization to work...", "Are you legally able to
+ * work...", "eligible for employment", "unrestricted work rights").
+ */
+const AUTHORIZED =
+  /authori[sz]ed to work|legally (authori[sz]ed|eligible|permitted)|eligible to work|right to work|work authori[sz]ation|\b(?:authori[sz]ation|authori[sz]ed|eligib(?:le|ility)|allowed|permitted|permission|entitled)\b(?: [\w.'-]+){0,3}? (?:to|for)(?: [\w.'-]+){0,2}? (?:work|employment|be employed)\b|\b(?:legal(?:ly)?|lawful(?:ly)?)\b(?: [\w.'-]+){0,3}? (?:work|working|employ\w*)\b|\b(?:work|working|employment|employ(?:ed)?)\b(?: [\w.'-]+){0,4}? (?:legally|lawfully)\b|\b(?:work|employment)\b(?: [\w.'-]+){0,2}? (?:authori[sz]ation|authori[sz]ed|eligibility|permits?|permission|rights?)\b|\brights? to (?:employment|be employed)\b/;
 const SPONSORSHIP = /sponsor/;
 /** The plain yes-or-no authorization question, not a request to describe a status. */
 const AUTHORIZED_PLAIN = /\b(are|am) (you|i)\b[^.?]{0,40}\b(authori[sz]ed|eligible|permitted|allowed) to work\b|\bwould you be legally (eligible|authori[sz]ed|permitted) to (begin|start) (employment|work)/;
@@ -75,12 +81,105 @@ const TWISTED = /\bwithout\b|\bunless\b|\bnot (require|need)\b|\bno (need|requir
  */
 const VISA = /\bvisa\b|immigra|citizen|permanent residen|green card|work permit|\bh-?1b\b|\b(stem )?opt\b(?![ -]?(in|out)\b)|\bcpt\b(?! cod)|\bu\.? ?s\.? persons?\b|\bitar\b|\bexport control/;
 /** Questions a person should answer themselves. They are never filled. */
-const PERSONAL = /\b(gender|transgender|\bsex\b|lgbt|race|ethnic|hispanic|latino|veteran|military (service|status)|disab|pronouns?\b|sexual orientation|nationality|national origin|marital|religio|date of birth|age\b|how old|salary|compensation|pay expectation)/;
+const PERSONAL = /\b(gender|transgender|\bsex\b|lgbt|race|ethnic|hispanic|latino|veteran|military (service|status)|disab|pronouns?\b|sexual orientation|nationality|national origin|marital|religio|date of birth|age\b|how old|salary|compensation|pay expectation|armed forces|military\b|uniformed services?\b|active duty\b|national guard\b|reservists?\b|served in the (?:u\.? ?s\.? )?(?:army|navy|air force|marines?|marine corps|coast guard|space force|reserves?)\b)/;
 /**
  * A question about work in some place other than the United States, or in "the country you are applying
  * for", which the form does not name. The saved answers are about the US, so such a question is left.
  */
 const OTHER_PLACE = /\bthe (country|countries|location|region)\b|\bcountry (for which|where|in which|of the (role|job|position))\b|\bother than\b|\boutside\b|\b(canada|mexico|united kingdom|uk|england|scotland|ireland|germany|france|netherlands|spain|portugal|italy|poland|switzerland|sweden|norway|denmark|finland|belgium|austria|israel|india|singapore|japan|australia|new zealand|brazil|eu|european union|europe|emea|apac|latam)\b/;
+/** Words that say where, other than "this country": a question with one names some place the saved answers may not be about. */
+const PLACE_WORD = /\b(?:countr(?:y|ies)|nations?|states?|provinces?|territor(?:y|ies)|regions?|jurisdictions?|cit(?:y|ies)|abroad|overseas|internationally|worldwide|globally|anywhere|elsewhere)\b/;
+/** What may follow "in", "within" and the like without naming a place: "in the future", "in a full-time role". */
+const NOT_A_PLACE = new Set([
+  "future", "past", "next", "coming", "near", "meantime", "order", "accordance", "addition", "lieu", "respect", "regard", "regards", "relation",
+  "connection", "light", "case", "general", "particular", "short", "full", "full-time", "part-time", "person", "writing", "advance", "role",
+  "position", "job", "capacity", "way", "manner", "form", "company", "organization", "organisation", "team", "field", "industry", "office", "time",
+  "now", "years", "year", "months", "month", "weeks", "process", "application", "question", "support", "compliance", "good", "standing",
+  "employer", "employers", "us",
+]);
+const DETERMINER = new Set(["the", "a", "an", "any", "this", "that", "our", "your", "their", "my", "its"]);
+
+/**
+ * Which place a work-authorization question is about: "us" when it names the United States, "none" when it names no
+ * place at all ("Will you now or in the future require visa sponsorship?", "...to work in this country?"), and "other"
+ * when it names, or may name, any other place. Every place not known to be the US counts as other: the saved answers
+ * are about the US, and a question about anywhere else is the user's.
+ */
+export function placeNamed(question: string): "us" | "none" | "other" {
+  const plain = question.toLowerCase().replace(/\s+/g, " ").trim();
+  if (OTHER_PLACE.test(plain)) return "other";
+  // The United States as forms write it, made one word. A lower-case "us" is the country only after "in" and the like.
+  const l = question
+    .replace(/\bUS\b/g, " the-us ")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .replace(/\b(?:the )?(?:united states(?: of america)?|u\.\s?s\.?(?:\s?a\.?)?|usa|america)(?![a-z])/g, " the-us ")
+    .replace(/\b(in|within|inside|throughout|across) (?:the )?us\b/g, "$1 the-us")
+    .replace(/\b(?:the )+the-us\b/g, "the-us")
+    .replace(/\bthis country\b/g, " ")
+    .replace(/\s+/g, " ");
+  if (PLACE_WORD.test(l)) return "other";
+  // Whatever follows "in", "within" or "from" must be the US or a word that is not a place ("in South Korea" is one).
+  for (const m of l.matchAll(/\b(?:in|within|inside|throughout|across|from)\s+([a-z0-9.'-]+)(?:\s+([a-z0-9.'-]+))?/g)) {
+    const first = m[1]!;
+    const next = DETERMINER.has(first) ? (m[2] ?? "") : first;
+    if (next !== "the-us" && !NOT_A_PLACE.has(next)) return "other";
+  }
+  // "In the US or Mexico": a second place joined to the US.
+  if (/the-us\s*(?:,|\/|&|\bor\b|\band\b)\s*(?!(?:will|would|do|does|did|are|is|have|has|can|could|require|requires|need|needs|now|if|for|on|without|with|the-us)\b)[a-z]/.test(l)) return "other";
+  return /\bthe-us\b/.test(l) ? "us" : "none";
+}
+
+/** Canadian provinces, written short: "Toronto, ON" is not in a US state. */
+const PROVINCE = /^(?:ab|bc|mb|nb|nl|ns|nt|nu|on|pe|qc|sk|yt)$/i;
+/** The US itself, as a job's location writes it. */
+const US_NAME = /^(?:the )?(?:united states(?: of america)?|u\.?s\.?a?\.?|america)$/i;
+
+/** Whether one place in a job's location is in the US: the US itself, or a city in a state ("Austin, TX", "Austin, Texas"). */
+function placeInUS(place: string): boolean {
+  const parts = place
+    .replace(/\b(?:remote|hybrid|on-?site|in[- ]office|based|anywhere in)\b/gi, " ")
+    .replace(/\b\d{5}(?:-\d{4})?\b/g, " ")
+    .split(/[,()[\]–—-]/)
+    .map((p) => p.replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+  if (parts.length === 0) return false;
+  const last = parts[parts.length - 1]!;
+  if (US_NAME.test(last)) return true;
+  if (parts.length < 2 || parts.some((p) => PROVINCE.test(p))) return false;
+  // A state written short, as US locations write it ("TX"), or in full; Georgia is also a country, so only "GA" says it.
+  if (/^[A-Z]{2}$/.test(last)) return STATES[last] !== undefined;
+  return last.toLowerCase() !== "georgia" && Object.values(STATES).some((s) => s.toLowerCase() === last.toLowerCase());
+}
+
+/**
+ * Whether a job is in the United States, by its location: every place it names is in the US. "Remote", no location,
+ * or any place not known to be in the US is not. Only then does a work-authorization question that names no place
+ * take the user's saved answers, which are about the US.
+ */
+export function jobInUS(location: string): boolean {
+  const places = location.split(/\s*(?:;|\||\/|•|\n|\bor\b|\band\b)\s*/i).map((p) => p.trim()).filter(Boolean);
+  return places.length > 0 && places.every(placeInUS);
+}
+
+/**
+ * The words of a check that a person is there, drawn as an ordinary field of the form: "I'm not a robot", "Type the
+ * characters you see in the picture", "What is 3 + 4?". Such a field is never ticked, typed or picked by Tukole.
+ */
+const PERSON_CHECK =
+  /captcha|\bnot an? (?:ro)?bot\b|\bare you an? (?:ro)?bot\b|\bare you (?:an? )?human\b|\b(?:i am|i'm|i’m|im) (?:an? )?human\b|\b(?:prove|verify|confirm) (?:that )?you(?:'re|’re| are) (?:an? )?human\b|\bhuman (?:verification|check|test)\b|\b(?:robot|bot|spam) (?:check|test|verification|question)\b|\banti-?(?:spam|bot|robot)\b|\b(?:characters?|letters?|numbers?|digits?|words?|code|text) (?:that )?you see\b|\b(?:characters?|letters?|code|text|word) (?:shown|displayed) (?:in|on|above|below)\b|\b(?:type|enter) the (?:characters?|letters?|text|words?|numbers?) (?:(?:in|from|on) the (?:picture|image)|(?:shown )?(?:above|below))\b|\b(?:type|enter) the code (?:(?:in|from|on) the (?:picture|image)|shown (?:above|below|in the (?:picture|image)))\b|\b(?:what is|what's|solve|how much is|calculate) \d+ ?(?:\+|plus|x|×|\*|times|minus) ?\d+\b/;
+/** A short label that is only about robots or being human ("Robot check", "Are you human?"). */
+const PERSON_CHECK_SHORT = /\b(?:robots?|bots?|human(?! resources))\b/;
+
+/** Whether a field of the form is a check that a person is there, by its words or its name in the page. */
+export function isPersonCheck(field: { label: string; name?: string }): boolean {
+  const l = field.label.toLowerCase().replace(/\s+/g, " ").trim();
+  return PERSON_CHECK.test(l) || (l.length <= 40 && PERSON_CHECK_SHORT.test(l)) || /captcha/i.test(field.name ?? "");
+}
+
+/** Why a check that a person is there is left. */
+export const PERSON_CHECK_LEFT =
+  "a check that a person is there; only you clear it, in Tukole's window (fill the form again with visible: true). Tukole never ticks, types or solves it";
 /** Words that make a question about a name ask how to say it, not what it is. */
 const PRONOUNCE = /\bpronunciation\b|\bpronounce\b|\bphonetic/;
 /** "Start date month", "End date year", "Graduation year": one part of a school entry's dates. */
@@ -115,8 +214,15 @@ export function isPrivateQuestion(label: string): boolean {
 /** Why a private question that has no saved answer of the user's is left. */
 const PRIVATE_LEFT = "a work-authorization or personal question with no saved answer of yours for it; yours to answer";
 
-export function planField(field: FormField): FieldPlan {
-  const plan = planByWords(field);
+/** What the filler knows about the job: whether it is in the United States (jobInUS). */
+export interface JobFacts {
+  inUS?: boolean;
+}
+
+export function planField(field: FormField, job: JobFacts = {}): FieldPlan {
+  // A check that a person is there is the user's alone: never ticked, typed, remembered or asked of a model.
+  if (isPersonCheck(field)) return { action: "leave", reason: PERSON_CHECK_LEFT };
+  const plan = planByWords(field, job);
   // The user's own work-authorization, citizenship and personal answers are used only on a
   // plainly worded question with exactly one matching choice. A box that takes typing has no choices,
   // so such an answer never goes into one, whatever the question says.
@@ -135,7 +241,11 @@ export function planField(field: FormField): FieldPlan {
   return plan;
 }
 
-function planByWords(field: FormField): FieldPlan {
+/** Why a work-authorization question about another place, or about no place on a job not known to be in the US, is left. */
+const ELSEWHERE =
+  "a work-authorization question that names a place other than the United States, or names no place on a job not known to be in the US; your saved answers are about the US, so this one is yours to answer";
+
+function planByWords(field: FormField, job: JobFacts): FieldPlan {
   // A search box read by its placeholder ("Search institution") asks for what it searches.
   const label = field.label.toLowerCase().replace(/\s+/g, " ").trim().replace(/^search (for )?(?=\S)/, "");
   if (label === "") return { action: "leave", reason: "the field has no label" };
@@ -156,8 +266,18 @@ function planByWords(field: FormField): FieldPlan {
   const eligibility = SPONSORSHIP.test(label) || AUTHORIZED.test(label) || VISA.test(label);
   if (eligibility) {
     if (!TWISTED.test(label) && !OTHER_PLACE.test(label)) {
-      if (NEEDS_SPONSORSHIP.test(label) && (!AUTHORIZED.test(label) || /\bwill you (now|in the future|now or in the future|now, or in the future,?)[^.?]{0,40}\b(require|need)\b[^.?]{0,80}sponsor/.test(label))) return { action: "fill", answerKey: "requires_sponsorship", sensitive: true };
-      if (AUTHORIZED_PLAIN.test(label) && !SPONSORSHIP.test(label) && !VISA.test(label)) return { action: "fill", answerKey: "authorized_to_work", sensitive: true };
+      const key =
+        NEEDS_SPONSORSHIP.test(label) && (!AUTHORIZED.test(label) || /\bwill you (now|in the future|now or in the future|now, or in the future,?)[^.?]{0,40}\b(require|need)\b[^.?]{0,80}sponsor/.test(label))
+          ? "requires_sponsorship"
+          : AUTHORIZED_PLAIN.test(label) && !SPONSORSHIP.test(label) && !VISA.test(label)
+            ? "authorized_to_work"
+            : null;
+      if (key) {
+        // The saved answers are about the US: used only when the question names the US, or names no place and the job is in the US.
+        const where = placeNamed(field.label);
+        if (where === "other" || (where === "none" && job.inUS !== true)) return { action: "leave", reason: ELSEWHERE };
+        return { action: "fill", answerKey: key, sensitive: true };
+      }
     }
     return { action: "leave", reason: "a work-authorization question worded in a way Tukole will not guess at; yours to answer" };
   }
@@ -261,7 +381,8 @@ export function chooseOwnOption(answerKey: string, options: readonly string[], a
   }
   if (answerKey === "veteran") {
     const isNo = /^(no|not a veteran|i am not a veteran|not a protected veteran)$/.test(wanted);
-    return isNo ? only((o) => /\bnot a (protected )?veteran\b/.test(o) || o === "no") : only((o) => o.startsWith(`${wanted} `));
+    // "I am a veteran, but not a protected veteran" says the user is a veteran: never taken for No.
+    return isNo ? only((o) => (/\bnot a (protected )?veteran\b/.test(o) && !/\b(i am|i m|identify as) an? (protected )?veteran\b/.test(o)) || o === "no") : only((o) => o.startsWith(`${wanted} `));
   }
   if (answerKey === "gender") {
     const same: Record<string, RegExp> = { male: /^(male|man)$/, female: /^(female|woman)$/ };
@@ -279,7 +400,8 @@ export function chooseOwnOption(answerKey: string, options: readonly string[], a
     return key.length >= 4 ? only((o) => new RegExp(`\\b${key}\\b`).test(o) && !/two or more|decline|prefer not/.test(o)) : null;
   }
   if (answerKey === "disability") {
-    if (wanted === "no") return only((o) => /^no\b/.test(o) && !/prefer|wish|decline/.test(o));
+    // "No answer" declines; it is not No.
+    if (wanted === "no") return only((o) => /^no\b/.test(o) && !/prefer|wish|decline|\banswer\b|\bsay\b|disclose|\bresponse\b/.test(o));
     if (wanted === "yes") return only((o) => /^yes\b/.test(o));
     if (/prefer not|decline|do not wish|don t wish/.test(wanted)) return only((o) => /prefer not|decline|do not wish|don t wish|do not want/.test(o));
     return null;
@@ -294,10 +416,14 @@ export function chooseOwnOption(answerKey: string, options: readonly string[], a
     if (wanted === "yes") return only((o) => o === "yes" || /^yes\b/.test(o));
     return null;
   }
-  // Yes or no: "Yes" also fits "Yes, I am authorized to work".
-  if (wanted === "yes" || wanted === "no") return only((o) => o === wanted || o.startsWith(`${wanted} `));
+  // Yes or no: "Yes" also fits "Yes, I am authorized to work", but never a choice whose further words claim a status the
+  // user's Yes or No did not say ("Yes, I am a U.S. citizen or permanent resident", "No, I hold a green card").
+  if (wanted === "yes" || wanted === "no") return only((o) => o === wanted || (o.startsWith(`${wanted} `) && !CLAIMS_STATUS.test(o.slice(wanted.length))));
   return null;
 }
+
+/** Words that make a longer Yes or No choice claim a citizenship, residence or visa status. */
+const CLAIMS_STATUS = /citizen|residen|visa|green card|sponsor|immigra|naturali|asylum|refugee|work permit|\bh 1b\b|\bopt\b|\bcpt\b|\bead\b/;
 
 /**
  * The wordings to look for in a search-and-pick box for one of the user's own
@@ -502,7 +628,8 @@ export function tickLists(fields: readonly FormField[]): TickList[] {
   const named = new Map<string, TickList>();
   const loose: FormField[] = [];
   for (const field of fields) {
-    if (field.kind !== "checkbox" || field.label === "") continue;
+    // A check that a person is there ("I'm not a robot") is never part of a list that may be ticked.
+    if (field.kind !== "checkbox" || field.label === "" || isPersonCheck(field)) continue;
     const cut = field.label.lastIndexOf(": ");
     if (cut >= 10) {
       const question = field.label.slice(0, cut);

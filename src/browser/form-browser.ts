@@ -5,7 +5,7 @@ import type { Browser, BrowserContext, Page } from "playwright-core";
 import { checkAddress } from "../safety/addresses.ts";
 import { showsPrivate, touchesProtectedTopic } from "../safety/privacy.ts";
 import { looksSubmitted } from "./confirmation.ts";
-import { fillForm, type FilledField } from "./fill.ts";
+import { fillForm, jobSystemAt, type FilledField } from "./fill.ts";
 import {
   choicesOf,
   fillText,
@@ -32,8 +32,11 @@ import {
   fieldFor,
   isPrivateAsk,
   isPrivateChoice,
+  isPersonCheck,
   isPrivateQuestion,
+  jobInUS,
   looksLikeApplication,
+  PERSON_CHECK_LEFT,
   planField,
   resumeField,
   tickedBy,
@@ -67,6 +70,25 @@ const PAY = /\b(salary|compensation|pay expectations?|desired pay)\b/i;
 const PRIVATE_CHOICES =
   /\b(white|asian|black|african american|native hawaiian|pacific islander|american indian|alaska native|two or more races|hispanic|latin[oax]|male|female|man|woman|non-?binary|transgender|veteran|disabilit\w*|citizen\w*|green card|permanent resident)\b/i;
 const OWN_ONLY = "this one comes only from the user's own saved answers in facts.md (Private: form answers); they change it there, then the form is filled again";
+/** Why an answer from the chat that itself says something private is not put in. */
+const PRIVATE_VALUE =
+  "the answer itself says something about work authorization, citizenship, a visa or sponsorship, or a personal matter (gender, race, veteran or disability status); Tukole never types such words from the chat. The user writes them into the form themselves, in Tukole's window, if they want them there";
+/** Pay words, wherever they are in a text. */
+const PAY_WORDS = /\b(salary|compensation|pay expectations?|desired pay)\b/gi;
+/** A plain statement about oneself in a private matter's words ("I am a woman", "I'm Asian", "I served in the Army"). */
+const OWN_STATEMENT =
+  /\b(?:i am|i'm|i’m|im|i identify as|identify as)\s+(?:an?\s+)?(?:[\w-]+\s+){0,2}?(?:man|woman|male|female|non-?binary|transgender|white|caucasian|asian|black|african american|hispanic|latin[oaxe]|indigenous|native american|middle eastern|pacific islander|veteran|disabled|citizen|permanent resident)\b|\bserved in the (?:u\.?\s?s\.?\s)?(?:army|navy|air force|marines?|marine corps|coast guard|national guard|space force|military|armed forces|reserves?)\b/i;
+
+/**
+ * Whether an answer given in the chat itself says something private: what the protected-topic test catches
+ * (citizenship, a visa, sponsorship, veteran status, a disability), a short answer that is itself a private choice
+ * ("Female", "Asian"), or a statement about oneself in those words. Such an answer is never typed or picked from the
+ * chat, whatever the box asks. Pay is not private here.
+ */
+export function privateAnswer(answer: string): boolean {
+  const said = answer.replace(PAY_WORDS, " ").replace(/\s+/g, " ").trim();
+  return touchesProtectedTopic(said) || (said.length <= 40 && isPrivateChoice(said)) || OWN_STATEMENT.test(said);
+}
 
 /**
  * Whether a question, or the choices it offers, is about work authorization or a personal matter. Pay is not.
@@ -404,6 +426,11 @@ async function unmaskPage(page: Page): Promise<void> {
 export interface BrowserOptions {
   /** Pages on 127.0.0.1 may be opened. Only the tests turn this on. */
   allowLocal: boolean;
+  /**
+   * Hosts that stand in for a job system Tukole knows, besides the real ones (jobSystemAt in fill.ts). Only the tests
+   * set it, for their pages on 127.0.0.1; any other page is filled as one on an unknown site.
+   */
+  jobSystemHosts?: readonly string[];
   /** Chromium may be downloaded when it is missing. */
   download: boolean;
   /** Where TUKOLE_CHROMIUM is read from. */
@@ -462,6 +489,11 @@ export interface FillOutcome {
   state: number;
   /** Requests the page tried to send to the form's own site while Tukole filled it, which were stopped ("POST https://…"). */
   held?: string[];
+  /**
+   * Set when the form is not on a job system Tukole knows: its site, and the questions whose saved answers (home
+   * address, work authorization, personal matters, anything the user keeps private) were left for the user.
+   */
+  unknownSite?: { site: string; left: string[] };
 }
 
 export class FormBrowser {
@@ -552,15 +584,18 @@ export class FormBrowser {
 
   /**
    * Opens a job's application form and types in the user's saved answers, then stops. It looks in every frame of
-   * the page for the form, and follows an "Apply" link or button when the form is not on the page.
+   * the page for the form, and follows an "Apply" link or button when the form is not on the page. On a page that is
+   * not on a job system Tukole knows, the user's home address, their work-authorization and personal answers and
+   * the answers in `privateKeys` are left for them.
    */
   async fill(
-    job: { id: number; applyUrl: string },
+    job: { id: number; applyUrl: string; location?: string },
     answers: ReadonlyMap<string, { label: string; value: string }>,
     remembered: ReadonlyMap<string, string>,
     resumePath: string | null,
     visible: boolean,
     signal: AbortSignal,
+    privateKeys: ReadonlySet<string> = new Set(),
   ): Promise<FillOutcome> {
     checkAddress(job.applyUrl, this.options.allowLocal);
     const before = this.forms.get(job.id);
@@ -569,7 +604,7 @@ export class FormBrowser {
     const context = await this.open(visible);
     const page = await context.newPage();
     try {
-      return await this.fillOn(page, job, answers, remembered, resumePath, signal);
+      return await this.fillOn(page, job, answers, remembered, resumePath, signal, privateKeys);
     } catch (err) {
       // A form that could not be filled is not left open, so it can never be submitted.
       this.forms.delete(job.id);
@@ -580,11 +615,12 @@ export class FormBrowser {
 
   private async fillOn(
     page: Page,
-    job: { id: number; applyUrl: string },
+    job: { id: number; applyUrl: string; location?: string },
     answers: ReadonlyMap<string, { label: string; value: string }>,
     remembered: ReadonlyMap<string, string>,
     resumePath: string | null,
     signal: AbortSignal,
+    privateKeys: ReadonlySet<string>,
   ): Promise<FillOutcome> {
     page.setDefaultTimeout(NAVIGATION_TIMEOUT_MS);
     await page.goto(job.applyUrl, { waitUntil: "domcontentloaded" });
@@ -660,7 +696,18 @@ export class FormBrowser {
       return { found: false, url: page.url(), report: [], checks, followed, note, state: this.stateCounter, ...held() };
     }
     const { root, fields } = found;
-    const report = await fillForm(root, fields, answers, remembered, signal, resumePath);
+    // The page the form itself is on (a job system's frame inside a company's page counts as the job system's).
+    // Elsewhere the user's address and private answers are left: any page can read a box as it is filled.
+    const site = (() => {
+      try {
+        return new URL(root.url()).hostname;
+      } catch {
+        return "";
+      }
+    })();
+    const known = jobSystemAt(root.url(), this.options.jobSystemHosts) !== null;
+    const limits = { jobInUS: jobInUS(job.location ?? ""), privateKeys, ...(known ? {} : { unknownSite: site }) };
+    const report = await fillForm(root, fields, answers, remembered, signal, resumePath, limits);
     // An answer can make the form show a further question. Look again, and fill only what was not there before.
     for (let pass = 0; pass < 2; pass++) {
       await sleep(600);
@@ -669,13 +716,17 @@ export class FormBrowser {
       const done = new Set(tickLists(again).filter((list) => seen.has(list.question)).flatMap((list) => list.boxes.map((b) => b.index)));
       const extra = again.filter((f) => f.label !== "" && !seen.has(f.label) && !done.has(f.index));
       if (extra.length === 0) break;
-      report.push(...(await fillForm(root, extra, answers, remembered, signal, null)));
+      report.push(...(await fillForm(root, extra, answers, remembered, signal, null, limits)));
     }
     const checks = await personChecks(page).catch(() => []);
     seen.push(report.map((f) => f.label).join("\n"));
     this.forms.set(job.id, { jobId: job.id, page, root, state: this.stateCounter, pressedAt: null, checks, found: true, report, seen });
     const filled = report.filter((f) => f.action === "filled").length;
-    return { found: true, url: page.url(), report, checks, followed, note: `filled ${filled} of ${report.length} questions; nothing was submitted`, state: this.stateCounter, ...held() };
+    const leftForSite = report.filter((f) => f.heldForSite === true).map((f) => f.label);
+    return {
+      found: true, url: page.url(), report, checks, followed, note: `filled ${filled} of ${report.length} questions; nothing was submitted`, state: this.stateCounter, ...held(),
+      ...(known ? {} : { unknownSite: { site, left: leftForSite } }),
+    };
   }
 
   /**
@@ -793,7 +844,10 @@ export class FormBrowser {
       (ownBox !== "" && PRIVATE_CHOICES.test(ownBox)) ||
       // A search box shows no choices until it is typed into: a private list is known there by the answer itself.
       (CHOICE_KINDS.has(field.kind) && isPrivateChoice(answer));
+    if (isPersonCheck(field)) return { question: field.label, done: false, note: PERSON_CHECK_LEFT };
     if (own && !pay) return { question: field.label, done: false, note: OWN_ONLY };
+    // An ordinary box still never takes private words from the chat ("I am a US citizen and a veteran").
+    if (!pay && (TYPED_KINDS.has(field.kind) || field.kind === "combobox") && privateAnswer(answer)) return { question: field.label, done: false, note: PRIVATE_VALUE };
     if (field.kind === "file" || resumeField(fields)?.index === field.index) return { question: field.label, done: false, note: "files are attached when the form is filled: approve a resume for this job, then fill the form again" };
     try {
       if (TYPED_KINDS.has(field.kind)) {
