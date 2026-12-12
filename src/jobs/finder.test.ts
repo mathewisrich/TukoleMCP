@@ -9,7 +9,7 @@ import { gzipSync } from "node:zlib";
 import { homePaths } from "../store/home.ts";
 import { Store } from "../store/store.ts";
 import type { FeedJob } from "./feeds/types.ts";
-import { fromLive, offlineFinder, realLinkReader, searchDeps } from "./finder.ts";
+import { fromLive, JOB_FIELD_MAX, offlineFinder, realLinkReader, searchDeps, withinLimits } from "./finder.ts";
 import { FEEDS } from "./listings.ts";
 import { liveDeps } from "./live/deps.ts";
 import { findJobs } from "./live/search.ts";
@@ -114,6 +114,22 @@ test("Himalayas is searched for the request's words a few pages deep; a job's li
   asked.length = 0;
   await himalayas("", AbortSignal.timeout(5_000));
   assert.deepEqual(asked, ["https://himalayas.app/jobs/api?limit=20"]);
+});
+
+test("a Himalayas page of jobs already seen does not end the search early", async (t) => {
+  const posting = (slug: string) => ({ title: "Engineer", companyName: "Far Co", guid: `https://himalayas.app/companies/far-co/jobs/${slug}`, locationRestrictions: [], description: "<p>Build things.</p>" });
+  const pages: Record<string, object[]> = { "1": [posting("a")], "2": [posting("a")], "3": [posting("b")] };
+  t.mock.method(globalThis, "fetch", async (input: string | URL | Request) => new Response(JSON.stringify({ jobs: pages[new URL(String(input)).searchParams.get("page") ?? ""] ?? [] })));
+  const himalayas = FEEDS.find(([name]) => name === "Himalayas")![1];
+  const listings = await himalayas("engineer", AbortSignal.timeout(5_000));
+  assert.deepEqual(listings.map((l) => l.url), ["a", "b"].map((slug) => `https://himalayas.app/companies/far-co/jobs/${slug}`));
+});
+
+test("a page's company, place and date are cut like its title, so a page cannot fill every reply", () => {
+  const long = "x".repeat(50_000);
+  const kept = withinLimits({ title: long, company: long, location: long, postedAt: long });
+  assert.deepEqual([kept.title.length, kept.company.length, kept.location.length, kept.postedAt?.length], [JOB_FIELD_MAX.title, JOB_FIELD_MAX.company, JOB_FIELD_MAX.location, JOB_FIELD_MAX.postedAt]);
+  assert.deepEqual(withinLimits({ title: "Engineer", company: "Acme", location: "Austin, TX", postedAt: null }), { title: "Engineer", company: "Acme", location: "Austin, TX", postedAt: null });
 });
 
 test("a job found on a listing feed keeps the feed's own apply link, and a link without one is applied to where it points", () => {

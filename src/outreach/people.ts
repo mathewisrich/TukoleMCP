@@ -74,6 +74,18 @@ export function peopleQueries(company: string, role: string | null): string[] {
 }
 
 /**
+ * A text as the link and address patterns read it: its first 100 KB, without any unbroken run longer than an address
+ * or a link can be. A page with one long run of letters cannot then hold the search up.
+ */
+export function scannable(text: string): string {
+  return text
+    .slice(0, 100_000)
+    .split(/(\s+)/)
+    .filter((piece) => piece.length <= 320 || /^\s+$/.test(piece))
+    .join("");
+}
+
+/**
  * The recruiters and hiring managers at a company, from public search results. `blocked` is the user's current
  * employer and their "Do not contact" list (Profile.blocked): its people and its customers are never contacted, so a
  * person whose headline names one of them is left out, whatever else it says.
@@ -125,8 +137,9 @@ export async function findPeople(
     .slice(0, 8)
     .map((r) => ({ title: r.title.slice(0, 160), url: r.url }));
 
-  // The company's own domain, then the addresses its own public pages show.
-  const domain = options.domain?.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "").replace(/\/.*$/, "") || companyDomain(company, [...(options.hints ?? []).flatMap(linksInText), ...results.map((r) => r.url)]);
+  // The company's own domain, then the addresses its own public pages show. Every text is cut first (scannable).
+  const hints = (options.hints ?? []).map(scannable);
+  const domain = options.domain?.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "").replace(/\/.*$/, "") || companyDomain(company, [...hints.flatMap(linksInText), ...results.map((r) => r.url)]);
   let pattern: PeopleResult["email_pattern"] = null;
   const publicAddresses = new Set<string>();
   if (!domain) {
@@ -134,11 +147,11 @@ export async function findPeople(
   } else {
     const samples: { email: string; name: string | null }[] = [];
     const seenOn = new Map<string, string>();
-    const texts: [string, string][] = (options.hints ?? []).map((h, i) => [`the job posting${i ? ` ${i + 1}` : ""}`, h]);
+    const texts: [string, string][] = hints.map((h, i) => [`the job posting${i ? ` ${i + 1}` : ""}`, h]);
     for (const path of ["", "/about", "/contact", "/team", "/careers"]) {
       const url = `https://${domain}${path}`;
       const text = await deps.fetchText(url, signal);
-      if (text) texts.push([url, text]);
+      if (text) texts.push([url, scannable(text)]);
     }
     for (const [where, text] of texts) {
       for (const email of emailsAt(text, domain)) {

@@ -105,10 +105,28 @@ export async function loadOffline(file: string): Promise<OfflineJobs> {
   return data;
 }
 
+/**
+ * The longest a job's own words may be, as a page or a feed gives them. A page chooses its company and place, and
+ * they reach every later reply about the job, so they are cut like the title.
+ */
+export const JOB_FIELD_MAX = { title: 200, company: 120, location: 200, postedAt: 40 } as const;
+const cut = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text);
+
+/** A job's title, company, place and posting date within JOB_FIELD_MAX. */
+export function withinLimits<T extends { title: string; company: string; location: string; postedAt: string | null }>(job: T): T {
+  return {
+    ...job,
+    title: cut(job.title, JOB_FIELD_MAX.title),
+    company: cut(job.company, JOB_FIELD_MAX.company),
+    location: cut(job.location, JOB_FIELD_MAX.location),
+    postedAt: job.postedAt === null ? null : job.postedAt.slice(0, JOB_FIELD_MAX.postedAt),
+  };
+}
+
 /** A job found live, as the store keeps it, with the posting's text when the search read it. */
 export function fromLive(j: LiveJob): NewJob {
   const ats = j.source.kind === "board" ? j.source.ats : "manual";
-  return {
+  return withinLimits({
     title: j.title,
     company: j.company,
     location: j.location,
@@ -125,7 +143,7 @@ export function fromLive(j: LiveJob): NewJob {
     score: j.score,
     why: j.why,
     description: j.description ?? null,
-  };
+  });
 }
 
 // ------------------------------------------------------------------ reading one posting
@@ -244,8 +262,8 @@ export function realLinkReader(allowLocal: boolean): ReadLink {
     const address = (Array.isArray(place) ? place[0] : place) as Record<string, unknown> | undefined;
     const where = address ? [str((address["address"] as Record<string, unknown> | undefined)?.["addressLocality"]), str((address["address"] as Record<string, unknown> | undefined)?.["addressRegion"])].filter(Boolean).join(", ") : "";
     const facts = extractFacts(text, hadHiddenText);
-    return {
-      title: title.slice(0, 200) || "(untitled posting)",
+    return withinLimits<NewJob & { description: string }>({
+      title: title || "(untitled posting)",
       company: postingOwner(data).name ?? host,
       location: where,
       remote: str(data?.["jobLocationType"]).toUpperCase() === "TELECOMMUTE" || /\bremote\b/i.test(`${where} ${title}`),
@@ -261,7 +279,7 @@ export function realLinkReader(allowLocal: boolean): ReadLink {
       score: null,
       why: [],
       description: text,
-    };
+    });
   };
 }
 

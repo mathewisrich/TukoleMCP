@@ -149,9 +149,9 @@ async function himalayas(words: string, signal: AbortSignal): Promise<Listing[]>
   for (let page = 1; page <= HIMALAYAS_PAGES; page++) {
     const body = (await getJson(`https://himalayas.app/jobs/api/search?q=${encodeURIComponent(q)}&page=${page}`, signal)) as Json;
     const jobs = Array.isArray(body["jobs"]) ? (body["jobs"] as Json[]) : [];
-    const before = found.size;
+    // Only an empty page ends the search: a page of jobs already seen (results shift) can be followed by new ones.
     for (const listing of jobs.map(himalayasListing)) if (!found.has(listing.url)) found.set(listing.url, listing);
-    if (jobs.length === 0 || found.size === before) break;
+    if (jobs.length === 0) break;
   }
   return [...found.values()];
 }

@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { parseFacts } from "../store/facts.ts";
 import { SAMPLE_FACTS } from "../testing/fixtures.ts";
 import { blockedRecipient, checkOutreach } from "./checks.ts";
-import { findPeople, type PeopleDeps } from "./people.ts";
+import { findPeople, scannable, type PeopleDeps } from "./people.ts";
 
 /** A recorded web search: two recruiters who name Delta AI, one of them at the user's current employer. */
 const search: PeopleDeps = {
@@ -41,4 +41,13 @@ test("a job held now is the current employer however its dates say so", () => {
   const employer = (dates: string): string[] => parseFacts(`## Work: Engineer | Acme Pay | ${dates} | Remote\n- Built a retry service.\n`).blocked;
   for (const dates of ["Jan 2023 - Present", "2021 – current", "Since 2022", "Jan 2023 -", "2023 –", "2022 - Ongoing"]) assert.deepEqual(employer(dates), ["Acme Pay"], dates);
   for (const dates of ["2019 - 2021", "Jan 2020 - Dec 2022", "2018"]) assert.deepEqual(employer(dates), [], dates);
+});
+
+test("a posting with one long unbroken run of letters is cut before the link and address patterns read it", () => {
+  const text = `Apply at https://acme.example/jobs or write to jobs@acme.example ${"a-".repeat(40_000)} end`;
+  const kept = scannable(text);
+  assert.match(kept, /https:\/\/acme\.example\/jobs/);
+  assert.match(kept, /jobs@acme\.example/);
+  assert.doesNotMatch(kept, /a-a-a-a-/);
+  assert.ok(scannable("word ".repeat(50_000)).length <= 100_000);
 });
