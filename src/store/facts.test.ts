@@ -34,6 +34,14 @@ test("work, projects, education, skills and contact are read with stable ids", (
   assert.ok(p.master.skills.some((s) => /Go/.test(s.items.join(" "))));
 });
 
+test("skills lines under one label are one group, in the order written, each skill once", () => {
+  const p = parseFacts("# My facts\n\n## Skills\n- Go, Python\n- Kafka, Postgres, Go\n- Cloud: AWS\n- cloud: Terraform\n");
+  assert.deepEqual(p.master.skills, [
+    { label: "Skills", items: ["Go", "Python", "Kafka", "Postgres"] },
+    { label: "Cloud", items: ["AWS", "Terraform"] },
+  ]);
+});
+
 test("private lines stay out of the resume and out of what is shared", () => {
   const p = parseFacts(SAMPLE_FACTS);
   const beta = p.master.experience[1]!;
@@ -55,6 +63,14 @@ test("form answers are read by key, empty lines are left for the user, and the c
   assert.equal(p.answers.get("current_company")?.value, "Acme Pay");
   assert.ok(p.blocked.includes("Acme Pay"));
   assert.ok(p.blocked.includes("Gamma Corp"));
+});
+
+test("a job held now is the current employer however its end is written, and a past one is not", () => {
+  const held = (dates: string): boolean => parseFacts(`# My facts\n\n## Work: Store Manager | Example Mart Limited | ${dates} | Lagos\n`).blocked.includes("Example Mart Limited");
+  for (const dates of ["Jan 2019 - Present", "2019 - current", "Since 2019", "2019 -", "June 2018 – Till Date", "2018 to date", "January 2019 – Date"]) {
+    assert.ok(held(dates), dates);
+  }
+  for (const dates of ["2015 - 2019", "Feb. 2016 – Dec. 2018", "March 2013 – December 2015"]) assert.ok(!held(dates), dates);
 });
 
 test("private values are found as whole words; a plain yes or no hides nothing", () => {
@@ -82,4 +98,40 @@ test("the first school's month and year are form answers", () => {
   const years = parseFacts(SAMPLE_FACTS);
   assert.equal(years.answers.get("education_start_year")?.value, "2016");
   assert.equal(years.answers.has("education_start_month"), false);
+});
+
+test("a line is private however the mark is written, and the word alone gets a note by line number", () => {
+  const facts = [
+    "## Contact",
+    "- Name: Test Candidate",
+    "## Notes",
+    "- My salary is 85k [private]",
+    "- (private) salary two is 86k",
+    "- private: salary three is 87k",
+    "- [ private ] salary four is 88k",
+    "- **[private]** salary five is 89k",
+    "- _(private)_ salary six is 90k",
+    "- This one is private too, but has no mark",
+    "## Work: Analyst | Private Equity Group, Example Capital | 2020 - 2023",
+    "- Built a model of fund returns.",
+    "## Private key facts",
+    "- KEYFACT-123",
+    "## Work: Private Duty Nurse | Home Care Inc | 2018 - 2020",
+    "- Built a model of fund returns.",
+  ].join("\n");
+  const profile = parseFacts(facts);
+  const shown = JSON.stringify(shareableFacts(profile.facts));
+  for (const n of ["85k", "86k", "87k", "88k", "89k", "90k"]) assert.doesNotMatch(shown, new RegExp(n), n);
+  assert.equal(profile.facts.filter((f) => f.isPrivate && f.section === "Notes").length, 6);
+  // The mark is taken off the text it keeps.
+  assert.ok(profile.facts.some((f) => f.isPrivate && f.text === "My salary is 85k"));
+  // The unmarked line is named by its number only, never by its words.
+  const note = profile.notes.find((n) => /has the word "private"/.test(n));
+  assert.ok(note, profile.notes.join("\n"));
+  assert.match(note!, /^line 10: /);
+  assert.doesNotMatch(note!, /has no mark,? so|too, but/);
+  // A "Private Equity" or "Private Duty Nurse" job is a job; a "Private key facts" heading is private.
+  assert.match(shown, /fund returns/);
+  assert.doesNotMatch(shown, /KEYFACT/);
+  assert.ok(profile.master.experience.length >= 2, JSON.stringify(profile.master.experience.map((e) => e.org)));
 });

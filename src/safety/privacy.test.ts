@@ -117,3 +117,25 @@ test("a private value is found only as a whole word", () => {
   assert.equal(showsPrivate("Brazilian Real", ["Brazil"]), false);
   assert.equal(showsPrivate("anything", []), false);
 });
+
+test("age, pregnancy, faith, orientation and a criminal record are held back like the other protected facts", async () => {
+  const { touchesProtectedTopic } = await import("./privacy.ts");
+  for (const text of [
+    "Date of birth: 1990-01-01",
+    "Age: 34",
+    "I'm 34 years old",
+    "I am pregnant and due in May",
+    "On maternity leave in 2023",
+    "Religion: Example",
+    "Sexual orientation: Example",
+    "I am gay",
+    "No criminal record",
+    "Convicted in 2015",
+  ]) {
+    assert.equal(touchesProtectedTopic(text), true, text);
+  }
+  // Ordinary work words do not trip it.
+  for (const text of ["Cut page load time by 30%", "Built an age-out job for stale caches", "Managed the stage gate review", "Led a team of 5 engineers"]) {
+    assert.equal(touchesProtectedTopic(text), false, text);
+  }
+});

@@ -82,6 +82,17 @@ const PROTECTED_TOPICS: readonly RegExp[] = [
   /\bdisability\s*(?::|status|self[\s-]identification|answer)/i,
   /\b(?:i|they|he|she)\s+(?:have|has)\s+a\s+disability\b/i,
   /\bprefer not to (?:say|answer|disclose)\b/i,
+  // The same kind of fact, though no form law names it: age, pregnancy, faith, orientation, a criminal record.
+  /\b(?:date of birth|birth\s?date|DOB)\b/i,
+  /\bage\s*[:=]\s*\d/i,
+  /\b(?:i am|i'm|im)\s+\d{2}\s+(?:years?\s+old|yrs?\s+old|y\/o)\b/i,
+  /\bpregnan(?:t|cy)\b/i,
+  /\bmaternity\s+leave\b/i,
+  /\breligio(?:n|us)\s*(?::|affiliation|beliefs?|preference)/i,
+  /\bsexual\s+orientation\b/i,
+  /\b(?:gay|lesbian|bisexual|asexual|pansexual|queer)\b/i,
+  /\bcriminal\s+(?:record|history|conviction|background|charges?)\b/i,
+  /\b(?:felon(?:y|ies)?|convicted|misdemeanou?rs?|incarcerat(?:ed|ion))\b/i,
 ];
 
 /** True when the text touches one of the protected subjects. */

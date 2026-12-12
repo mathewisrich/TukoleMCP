@@ -179,7 +179,17 @@ const keyFor = (table: readonly (readonly [string, RegExp])[], label: string): s
 };
 
 const BULLET = /^ {0,2}[-*•]\s+(.*)$/;
-const PRIVATE_MARK = /^\[private\]\s*/i;
+/**
+ * The private mark, the ways people write it: "[private]" or "(private)" anywhere in the line, with spaces inside
+ * or bold around it, or "private:" at the start. "My salary is 85k [private]" is as private as "[private] My salary".
+ */
+const MARK = String.raw`[*_]{0,2}[\[(]\s*private\s*[\])][*_]{0,2}`;
+const PRIVATE_MARK = new RegExp(MARK, "i");
+const PRIVATE_MARKS = new RegExp(String.raw`\s*${MARK}\s*`, "gi");
+const PRIVATE_LEAD = /^[*_]{0,2}private[*_]{0,2}\s*[:–-]\s*/i;
+/** "private" as a word, but not the finance and tech phrases that only contain it ("Private Equity", "private key"). */
+const SAYS_PRIVATE =
+  /\bprivate\b(?!\s+(?:equity|credit|debt|capital|banking|bank|banker|wealth|markets?|sector|clients?|client|school|practice|company|companies|placement|label|cloud|network|key|keys|beta|repo|repos|repositories|api|members?|methods?))/i;
 const OWN_ID = /\s*\{#([A-Za-z0-9][A-Za-z0-9_-]{0,60})\}\s*$/;
 
 export const slug = (text: string): string =>
@@ -190,8 +200,11 @@ export const slug = (text: string): string =>
     .slice(0, 24)
     .replace(/-+$/, "") || "entry";
 
-/** Dates of a job held now: "Jan 2023 - Present", "2021 - current", "since 2022", or a range left open ("2023 -"). */
-const runsToNow = (dates: string): boolean => /\b(?:present|current|now|today|ongoing)\b|^\s*since\b|[-–—]\s*$/i.test(dates);
+/**
+ * Dates of a job held now: "Jan 2023 - Present", "2021 - current", "since 2022", a range left open ("2023 -"), and
+ * "2018 - Till Date" or "2019 - Date" as Indian and Nigerian resumes write it.
+ */
+const runsToNow = (dates: string): boolean => /\b(?:present|current|now|today|ongoing|till date|to date)\b|^\s*since\b|[-–—]\s*(?:date\s*)?$/i.test(dates);
 
 /** "Label: value", or null when the line has no colon. */
 function keyValue(text: string): { label: string; value: string } | null {
@@ -245,15 +258,23 @@ export function parseFacts(markdown: string): Profile {
       const title = heading[1]!;
       const kind = kindOf(title);
       const base = kind === "work" || kind === "project" ? slug(parts(title)[kind === "work" ? 1 : 0] || parts(title)[0] || title) : slug(title);
-      current = { heading: title, kind, isPrivate: /private/i.test(title), line, id: uniqueId(base), items: [] };
+      // A job, school or project heading names a place ("Private Duty Nurse", "Private University"): it is private only
+      // when marked. Any other heading with the word "private" in it is private, whatever follows the word.
+      const named = kind === "work" || kind === "education" || kind === "project";
+      const isPrivate = named ? PRIVATE_MARK.test(title) || PRIVATE_LEAD.test(title) : /\bprivate\b/i.test(title);
+      current = { heading: title, kind, isPrivate, line, id: uniqueId(base), items: [] };
       sections.push(current);
       return;
     }
     const bullet = BULLET.exec(text);
     if (!bullet || !current) return;
     let item = bullet[1]!.trim();
-    const isPrivate = PRIVATE_MARK.test(item);
-    item = item.replace(PRIVATE_MARK, "");
+    const isPrivate = PRIVATE_LEAD.test(item) || PRIVATE_MARK.test(item);
+    item = item.replace(PRIVATE_LEAD, "").replace(PRIVATE_MARKS, " ").trim();
+    // The word without the mark: say so by line number only, so the user can mark it before the model sees it.
+    if (!isPrivate && !current.isPrivate && SAYS_PRIVATE.test(item)) {
+      notes.push(`line ${line}: has the word "private" but no mark, so the chat app can see it; start it with "[private]" to keep it on this computer`);
+    }
     const own = OWN_ID.exec(item);
     if (own) item = item.slice(0, own.index).trim();
     if (item === "") return;
@@ -319,7 +340,12 @@ export function parseFacts(markdown: string): Profile {
       for (const it of live) {
         const kv = keyValue(it.text);
         const items = (kv ? kv.value : it.text).split(/\s*[,;]\s*/).filter(Boolean);
-        if (items.length > 0) master.skills.push({ label: kv?.label ?? "Skills", items });
+        const label = kv?.label ?? "Skills";
+        // Lines under one label are one group: skills listed a few to a line ("Go, Python", then "Kafka, Redis")
+        // show once, under one "Skills", not as a "Skills" line each.
+        const group = master.skills.find((g) => g.label.toLowerCase() === label.toLowerCase());
+        if (group) group.items.push(...items.filter((item) => !group.items.includes(item)));
+        else if (items.length > 0) master.skills.push({ label, items });
       }
       continue;
     }
