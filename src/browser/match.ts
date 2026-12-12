@@ -176,15 +176,27 @@ export function jobInUS(location: string): boolean {
  * The words of a check that a person is there, drawn as an ordinary field of the form: "I'm not a robot", "Type the
  * characters you see in the picture", "What is 3 + 4?". Such a field is never ticked, typed or picked by Tukole.
  */
-const PERSON_CHECK =
-  /captcha|\bnot an? (?:ro)?bot\b|\bare you an? (?:ro)?bot\b|\bare you (?:an? )?human\b|\b(?:i am|i'm|i’m|im) (?:an? )?human\b|\b(?:prove|verify|confirm) (?:that )?you(?:'re|’re| are) (?:an? )?human\b|\bhuman (?:verification|check|test)\b|\b(?:robot|bot|spam) (?:check|test|verification|question)\b|\banti-?(?:spam|bot|robot)\b|\b(?:characters?|letters?|numbers?|digits?|words?|code|text) (?:that )?you see\b|\b(?:characters?|letters?|code|text|word) (?:shown|displayed) (?:in|on|above|below)\b|\b(?:type|enter) the (?:characters?|letters?|text|words?|numbers?) (?:(?:in|from|on) the (?:picture|image)|(?:shown )?(?:above|below))\b|\b(?:type|enter) the code (?:(?:in|from|on) the (?:picture|image)|shown (?:above|below|in the (?:picture|image)))\b|\b(?:what is|what's|solve|how much is|calculate) \d+ ?(?:\+|plus|x|×|\*|times|minus) ?\d+\b/;
-/** A short label that is only about robots or being human ("Robot check", "Are you human?"). */
-const PERSON_CHECK_SHORT = /\b(?:robots?|bots?|human(?! resources))\b/;
+/** "human" as a word about being a person, not "human resources", "human factors" or "human-centered design". */
+const HUMAN = String.raw`human(?![- ]?(?:resources?|factors|rights|capital|services|centered|centred|in[- ]the[- ]loop|computer|interest|interface))\b`;
+const PERSON = String.raw`(?:an? )?(?:real |actual |live )?(?:person|${HUMAN}|people)`;
+const PERSON_CHECK = new RegExp(
+  [
+    String.raw`captcha|\bnot an? (?:ro)?bot\b|\bare you an? (?:ro)?bot\b|\bare you ${PERSON}\b|^(?:i am|i'm|i’m|im) ${PERSON}\.?$|\b(?:i am|i'm|i’m|im) (?:an? )?(?:real|actual|live) (?:person|human)\b`,
+    String.raw`\b(?:prove|verify|confirm|show)(?: that)? you(?:'re|’re| are)? (?:not (?:an? )?(?:ro)?bot|${PERSON}|not (?:an? )?(?:automated|machine|computer|script|program))\b`,
+    String.raw`\b${HUMAN} (?:verification|check|test)\b|\b(?:robot|bot|spam) (?:check|test|verification|question|protection)\b|\banti-?(?:spam|bot|robot)\b|\bsecurity (?:question|check|code)\b`,
+    String.raw`\b(?:characters?|letters?|numbers?|digits?|words?|code|text) (?:that )?you see\b|\b(?:characters?|letters?|code|text|word) (?:shown|displayed) (?:in|on|above|below)\b`,
+    String.raw`\b(?:type|enter) the (?:characters?|letters?|text|words?|numbers?) (?:(?:in|from|on) the (?:picture|image)|(?:shown )?(?:above|below))\b|\b(?:type|enter) the code (?:(?:in|from|on) the (?:picture|image)|shown (?:above|below|in the (?:picture|image)))\b`,
+    String.raw`\b(?:what is|what's|solve|how much is|calculate) \d+ ?(?:\+|plus|x|×|\*|times|minus) ?\d+\b|\b\d+ ?(?:\+|plus|×) ?\d+\b|\b(?:sum|total|product) of \d+ and \d+\b`,
+    String.raw`\b(?:first|second|third|fourth|fifth|last) (?:letter|word|digit|character) of\b|\bwhich of these is an? (?:animal|colou?r|fruit|number|vegetable|shape)\b`,
+  ].join("|"),
+);
+/** A label that is only about robots or being human ("Robot", "Human?", "Not a robot", "Human or robot"), nothing more. */
+const PERSON_CHECK_SHORT = /^(?:human|robots?|bots?|not an? (?:ro)?bot|(?:i am |i'm |i’m )?(?:an? )?human|human or (?:an? )?(?:ro)?bot|(?:ro)?bot or (?:an? )?human)$/;
 
 /** Whether a field of the form is a check that a person is there, by its words or its name in the page. */
 export function isPersonCheck(field: { label: string; name?: string }): boolean {
   const l = field.label.toLowerCase().replace(/\s+/g, " ").trim();
-  return PERSON_CHECK.test(l) || (l.length <= 40 && PERSON_CHECK_SHORT.test(l)) || /captcha/i.test(field.name ?? "");
+  return PERSON_CHECK.test(l) || PERSON_CHECK_SHORT.test(l.replace(/[^\p{L}\p{N}' ’]+/gu, " ").replace(/\s+/g, " ").trim()) || /captcha/i.test(field.name ?? "");
 }
 
 /** Why a check that a person is there is left. */

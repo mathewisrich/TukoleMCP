@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { chooseOption, chooseOwnOption, isPrivateQuestion, jobInUS, PERSON_CHECK_LEFT, planField, resumeField, type FormField } from "./match.ts";
+import { chooseOption, chooseOwnOption, isPersonCheck, isPrivateQuestion, jobInUS, PERSON_CHECK_LEFT, planField, resumeField, type FormField } from "./match.ts";
 
 const field = (label: string, kind = "text", options: string[] = []): FormField => ({ index: 0, label, kind, required: false, options });
 /** A job in the US: a work-authorization question that names no place is then about the US. */
@@ -455,4 +455,13 @@ test("a longer Yes or No choice is taken only when it is the only one and repeat
 
 test("a work-authorization question about another office names a place", () => {
   assert.equal(planField(field("Are you authorized to work at our Toronto office?", "select", ["Yes", "No"]), US_JOB).action, "leave");
+});
+
+test("a check that a person is there is known in plain words, and a question about robots or human work is not one", () => {
+  for (const label of ["Please verify that you are a real person", "Verify you're not automated", "I am a real person", "3 + 4 = ?", "What is the sum of 2 and 5?", "Enter the security code shown", "Prove you are a person", "Bot protection: write the third letter of “career”", "Are you human?", "Not a robot"]) {
+    assert.equal(isPersonCheck({ label }), true, label);
+  }
+  for (const label of ["Describe your experience with robots", "Robot Framework experience?", "Human-centered design experience?", "Are you a human resources professional?", "Human factors experience (years)", "Have you worked with trading bots?", "Favorite robot?", "I am a person with a disability", "5+ years of Python"]) {
+    assert.equal(isPersonCheck({ label }), false, label);
+  }
 });
