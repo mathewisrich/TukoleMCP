@@ -19,8 +19,15 @@ export interface ToolContext {
   browser: FormBrowser;
   /** The names of the web search services a key is set for. Never the keys. */
   searchServices: string[];
+  /** Tukole was started as its Claude Desktop extension, whose settings in Claude hold the optional keys. */
+  extension: boolean;
   /** The form state each job's filled form was in when its result was last shown to the user, by job id. */
   shown: Map<number, number>;
+  /**
+   * The lines import_profile read in this session, from pasted text or a file, shown or not. A link or web address
+   * the model writes may not carry them (checkChosenAddress, in shared.ts).
+   */
+  importedLines: Set<string>;
   progress: (message: string) => Promise<void>;
   signal: AbortSignal;
   now: () => Date;
