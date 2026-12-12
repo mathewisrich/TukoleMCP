@@ -110,6 +110,28 @@ const SENDS_ON_CHANGE = `<!doctype html><html><body><h1>Clerk at Sierra Sends</h
 const JS_SEND = `<!doctype html><html><body><h1>Data Analyst at Hotel Data</h1>
 <form id="f"><label for="em">Email</label><input id="em" name="email" type="email"><label for="zip">Zip code</label><input id="zip" name="zip"><button type="button" id="go">Apply now</button></form>
 <script>document.getElementById("go").addEventListener("click", () => fetch("/send-js", { method: "POST", body: new FormData(document.getElementById("f")) }));</script></body></html>`;
+/**
+ * A form that sends by script with a file part, so its body cannot be read, after a counting beacon on the click; the
+ * site's answer is set by the address: 200 (taken), 422 (a box is wrong) or 500 (a server error, maybe after saving).
+ */
+const UPLOAD = (answer: string): string => `<!doctype html><html><body><h1>Upload Clerk</h1>
+<form id="f" action="/send-up-${answer}" method="post" enctype="multipart/form-data">
+  <label for="fn">First Name *</label><input id="fn" name="first_name" required>
+  <label for="ln">Last Name *</label><input id="ln" name="last_name" required>
+  <label for="em">Email *</label><input id="em" name="email" type="email" required>
+  <button type="submit">Submit application</button>
+</form><div id="msg"></div>
+<script>document.getElementById("f").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  fetch("/beacon", { method: "POST", body: "click" });
+  const fd = new FormData(e.target);
+  fd.append("cv", new Blob(["a short resume"]), "cv.txt");
+  const r = await fetch(e.target.action, { method: "POST", body: fd });
+  const msg = document.getElementById("msg");
+  if (r.status === 200) { e.target.remove(); msg.setAttribute("role", "status"); msg.textContent = "We have your details."; }
+  else if (r.status === 422) { document.getElementById("em").setAttribute("aria-invalid", "true"); msg.className = "invalid-feedback"; msg.textContent = "Please enter a valid email."; }
+  else { msg.setAttribute("role", "alert"); msg.textContent = "Your application could not be submitted."; }
+});</script></body></html>`;
 /** A form with private questions of every shape: a select, radios in a fieldset, a gender list, and an address from the private part of the facts file. */
 const PRIVATE_FORM = `<!doctype html><html><body><h1>Privacy Analyst</h1>
 <form action="/send-private" method="post">
@@ -309,6 +331,8 @@ before(async () => {
         posts.push({ path: url, body });
         if (url.startsWith("/send-fail")) return void res.writeHead(200, { "content-type": "text/html" }).end(FAILED);
         if (url.startsWith("/send-code")) return void res.writeHead(200, { "content-type": "text/html" }).end(CODE_PAGE);
+        if (url.startsWith("/beacon")) return void res.writeHead(204).end();
+        if (url.startsWith("/send-up-")) return void res.writeHead(Number(url.slice("/send-up-".length))).end();
         res.writeHead(303, { location: "/thanks" }).end();
       });
       return;
@@ -322,7 +346,7 @@ before(async () => {
       : url.startsWith("/mike-this") ? MIKE_FORM("/send-mike-this") : url.startsWith("/mike-other") ? MIKE_FORM("/send-mike-other")
       : url.startsWith("/nowhere") ? NOWHERE : url.startsWith("/origins") ? ORIGINS : url.startsWith("/quiet") ? QUIET
       : url.startsWith("/success-stories") ? "<html><body><p>Our people</p></body></html>"
-      : url.startsWith("/tango") ? BIG_DATA
+      : url.startsWith("/tango") ? BIG_DATA : url.startsWith("/upload-") ? UPLOAD(url.slice("/upload-".length))
       : url.startsWith("/redraw-read") ? REDRAW("read") : url.startsWith("/redraw-hidden") ? REDRAW("hidden") : url.startsWith("/sierra") ? SENDS_ON_CHANGE : null;
     if (page === null) return void res.writeHead(404).end();
     res.writeHead(200, { "content-type": "text/html" }).end(page);
@@ -357,6 +381,9 @@ before(async () => {
       listing("Redraw Clerk", `${base}/redraw-hidden`, "Romeo Redraw"),
       listing("Sends Clerk", `${base}/sierra`, "Sierra Sends"),
       listing("Texts Clerk", `${base}/tango`, "Tango Texts"),
+      listing("Upload Clerk", `${base}/upload-200`, "Uniform Uploads"),
+      listing("Upload Clerk", `${base}/upload-422`, "Victor Uploads"),
+      listing("Upload Clerk", `${base}/upload-500`, "Whiskey Uploads"),
     ],
     postings: { [`${base}/job`]: "We build models in Python. Requirements: Python, Go.", [`${base}/robot`]: "We build models." },
   };
@@ -752,4 +779,30 @@ test("which questions are private: by their words or by the choices they offer; 
     ["Text messages", ["Opt in", "Opt out"]],
     ["Preferred office", ["Austin", "New York"]],
   ] as const) assert.equal(privateAsk(question, options), false, question);
+});
+
+test("a form whose body cannot be read is still judged by its own request: taken, turned down, or a server error after it may have saved", { skip: NO_BROWSER, timeout: 240_000 }, async () => {
+  const sendTo = async (company: string): Promise<Record<string, unknown>> => {
+    const found = await call("find_jobs", { companies: [company] });
+    const jobId = found.body["jobs"][0]["id"] as number;
+    const filled = await call("fill_application", { job_id: jobId });
+    assert.ok(filled.ok && filled.body["form_found"] === true, filled.text);
+    const sent = await call("submit_application", { job_ids: [jobId], users_latest_message: "Submit it." });
+    assert.ok(sent.ok, sent.text);
+    return sent.body["results"][0] as Record<string, unknown>;
+  };
+  const taken = await sendTo("Uniform Uploads");
+  assert.equal(taken["button_pressed"], true, JSON.stringify(taken));
+  assert.equal(taken["in_the_tracker"], true, JSON.stringify(taken));
+
+  const wrong = await sendTo("Victor Uploads");
+  assert.equal(wrong["in_the_tracker"], false, JSON.stringify(wrong));
+  assert.ok(Array.isArray(wrong["the_form_says"]), JSON.stringify(wrong));
+
+  // The words say it could not be submitted, but a 500 may come after the site saved it: tracked, never sent again.
+  const lost = await sendTo("Whiskey Uploads");
+  assert.equal(lost["in_the_tracker"], true, JSON.stringify(lost));
+  assert.equal(lost["stage"], "sent, not confirmed");
+  assert.match(String(lost["note"]), /server error/);
+  assert.equal(posts.filter((p) => p.path.startsWith("/send-up-")).length, 3);
 });

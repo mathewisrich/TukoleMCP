@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { afterPress, denies, formChanges } from "./form-browser.ts";
+import { afterPress, denies, formChanges, pickApplication } from "./form-browser.ts";
 
 test("what a page changed after the review is named by question, never by answer", () => {
   const shown = new Map<string, string | null>([["Email", "test@example.com"], ["Phone", "555-555-0100"], ["Gender", "Female"]]);
@@ -62,9 +62,24 @@ test("after the press the wire decides first: a refusal, a lost answer and a sen
     assert.equal(r.lost, answer ?? 0);
   }
   // Under 400 with the form gone: a footer line is no refusal, an alert that denies the send is.
-  assert.deepEqual(afterPress({ ...base, answer: 200, moved: true, newLines: ["Having trouble? Try again later or contact support."] }).problems, []);
-  assert.deepEqual(afterPress({ ...base, answer: 200, moved: true, marked: ["Something went wrong, please try again later"] }).problems, ["Something went wrong, please try again later"]);
+  assert.deepEqual(afterPress({ ...base, answer: 200, moved: true, formGone: true, newLines: ["Having trouble? Try again later or contact support."] }).problems, []);
+  assert.deepEqual(afterPress({ ...base, answer: 200, moved: true, formGone: true, marked: ["Something went wrong, please try again later"] }).problems, ["Something went wrong, please try again later"]);
+  // The same form shown again at the post's address, its boxes marked: it has moved but not gone, and it did not go in.
+  assert.deepEqual(afterPress({ ...base, answer: 200, moved: true, marked: ["Email: This field is required."] }).problems, ["Email: This field is required."]);
   // Under 400 with the form still there: the words decide.
   assert.deepEqual(afterPress({ ...base, answer: 200, newLines: ["Your session has expired."] }).problems, ["Your session has expired."]);
   assert.deepEqual(afterPress({ ...base, answer: 200, newLines: ["We have your details."] }).problems, []);
+});
+
+test("the application is found without reading its body", () => {
+  const w = (o: Partial<{ carries: boolean; navigates: boolean; multipart: boolean; toTarget: boolean }>, name: string) => ({ carries: false, navigates: false, multipart: false, toTarget: false, ...o, name });
+  const beacon = w({}, "beacon");
+  // A resume makes the body unreadable: the form's own frame load, a multipart write, then the form's target, is the application.
+  assert.equal(pickApplication([beacon, w({ navigates: true }, "post")])?.name, "post");
+  assert.equal(pickApplication([beacon, w({ multipart: true }, "upload")])?.name, "upload");
+  assert.equal(pickApplication([beacon, w({ toTarget: true }, "action")])?.name, "action");
+  assert.equal(pickApplication([w({ multipart: true }, "upload"), w({ carries: true }, "email")])?.name, "email");
+  // Two writes and nothing to tell them apart: not picked, so the words decide.
+  assert.equal(pickApplication([beacon, w({}, "other")]), undefined);
+  assert.equal(pickApplication([beacon])?.name, "beacon");
 });

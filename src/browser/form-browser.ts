@@ -548,7 +548,7 @@ async function problemsOn(root: FormRoot): Promise<string[]> {
  * - The application answered 4xx, or 503 (the server says it did not handle it): turned down.
  * - Answered 500, 502, 504 and the like, or not at all: the site may have saved it before failing (RFC 9110 9.2.2), so
  *   it is not confirmed (lost), never turned down; it counts toward the company's two and is not pressed again.
- * - Answered under 400 with the page moved or the form gone: it went. A new alert or status box that denies the send
+ * - Answered under 400 with the form no longer on the page: it went. A new alert or status box that denies the send
  *   still counts; a line of page text (a footer's "try again later") does not.
  * - Answered under 400 with the form still there, or no single request to read: the words decide.
  */
@@ -569,15 +569,41 @@ export function afterPress(seen: {
   if (answer === null) return { problems: [], lost: 0 };
   if (answer !== undefined && answer >= 500 && answer !== 503) return { problems: [], lost: answer };
   if (answer !== undefined && answer >= 400) return { problems: words.length > 0 ? words : [`the site turned the application down (it answered ${answer})`], lost: null };
-  if (answer !== undefined && (moved || formGone)) return { problems: marked.filter(denies), lost: null };
+  if (answer !== undefined && formGone) return { problems: marked.filter(denies), lost: null };
   return { problems: words, lost: null };
 }
 
 /** A request that wrote to a server after the press, and how it was answered. */
 interface Write {
+  request: WireRequest;
+  /** How this request itself was answered (a 303 for a send that redirects to its receipt). */
   status: number | null;
-  /** It carried the user's email: the application itself. */
+  /** It carried the user's email: the application itself. A body with a file part cannot be read, so this is often false. */
   carries: boolean;
+  /** It loads the form's own frame: an ordinary form post. */
+  navigates: boolean;
+  /** It is multipart/form-data: a form with a file going up. */
+  multipart: boolean;
+  /** It goes to the form's own target: the button's formaction, else the form's action. */
+  toTarget: boolean;
+}
+
+/**
+ * The application among the writes after the press, found without reading a body: the one that carries the user's
+ * email, else the one that loads the form's own frame, else a multipart one, else one to the form's target, else the
+ * only write. None of these, and it is not told apart: the words decide.
+ */
+export function pickApplication<T extends Pick<Write, "carries" | "navigates" | "multipart" | "toTarget">>(writes: readonly T[]): T | undefined {
+  return writes.find((w) => w.carries) ?? writes.find((w) => w.navigates) ?? writes.find((w) => w.multipart) ?? writes.find((w) => w.toTarget) ?? (writes.length === 1 ? writes[0] : undefined);
+}
+
+/** How the attempt ended: a send that redirects to its receipt is one attempt, answered by the last link of the chain. */
+async function answerOf(write: Write): Promise<number | null> {
+  let last = write.request;
+  for (let next = last.redirectedTo(); next !== null; next = next.redirectedTo()) last = next;
+  if (last === write.request) return write.status;
+  const answered = await Promise.race([last.response().catch(() => null), new Promise<null>((done) => setTimeout(() => done(null), 2000))]);
+  return answered?.status() ?? null;
 }
 
 /** A form's questions and their present answers, by question. Compared, never shown: a private answer is in it. */
@@ -1170,10 +1196,36 @@ export class FormBrowser {
     // wire decides whether the application went, before any words on the page do.
     const writes: Write[] = [];
     const email = open.email ?? null;
+    const formFrame = "mainFrame" in root ? root.mainFrame() : root;
+    // Where the form sends: the button's formaction overrides the form's action; no action sends to the page itself.
+    const target = await button
+      .first()
+      .evaluate((b) => {
+        const el = b as HTMLButtonElement;
+        const raw = el.getAttribute("formaction") ?? el.form?.getAttribute("action") ?? null;
+        if (raw === null) return el.form ? document.URL : null;
+        return new URL(raw, document.baseURI).href;
+      })
+      .catch(() => null);
+    const place = (url: string): string => {
+      try {
+        const u = new URL(url);
+        return `${u.origin}${u.pathname}`;
+      } catch {
+        return url;
+      }
+    };
     const watch = (request: WireRequest): void => {
       if (!["POST", "PUT", "PATCH"].includes(request.method())) return;
       const body = request.postData() ?? "";
-      const entry: Write = { status: null, carries: email !== null && email !== "" && (body.includes(email) || body.includes(encodeURIComponent(email))) };
+      const entry: Write = {
+        request,
+        status: null,
+        carries: email !== null && email !== "" && (body.includes(email) || body.includes(encodeURIComponent(email))),
+        navigates: request.isNavigationRequest() && request.frame() === formFrame,
+        multipart: /multipart\/form-data/i.test(request.headers()["content-type"] ?? ""),
+        toTarget: target !== null && place(request.url()) === place(target),
+      };
       writes.push(entry);
       request
         .response()
@@ -1199,7 +1251,7 @@ export class FormBrowser {
   ): Promise<SubmitResult & { pressed: boolean; waitingChecks: string[] }> {
     const { page, root } = open;
     const { formUrl, saidBefore, wasAt, codeBox, problemsBefore } = seen;
-    const application = (): Write | undefined => (writes.find((w) => w.carries) ?? (writes.length === 1 ? writes[0] : undefined));
+    const application = (): Write | undefined => pickApplication(writes);
     open.pressedAt = open.state;
     try {
       await button.first().click({ timeout: 8000 });
@@ -1246,9 +1298,10 @@ export class FormBrowser {
     // was answered under 400 and the form is still there do the page's words decide.
     const main = application();
     const moved = page.url() !== formUrl;
-    const formGone = !moved && !(await button.first().isVisible().catch(() => false));
+    // Gone means the form is no longer on the page: the same form shown again at the post's address has not gone.
+    const formGone = !(await button.first().isVisible().catch(() => false));
     const marked = (await problemsOn(root)).filter((p) => !problemsBefore.has(p));
-    const { problems, lost } = afterPress({ wrote: writes.length > 0, answer: main === undefined ? undefined : main.status, moved, formGone, marked, newLines });
+    const { problems, lost } = afterPress({ wrote: writes.length > 0, answer: main === undefined ? undefined : await answerOf(main), moved, formGone, marked, newLines });
     const later = mustClear(await personChecks(page).catch(() => []));
     return {
       submitted: false,
