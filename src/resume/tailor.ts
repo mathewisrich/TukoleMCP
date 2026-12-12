@@ -1,6 +1,6 @@
 import { writeFile } from "node:fs/promises";
 import { checkDraft, entryHeadings, factsByEntry, type ResumeCheck } from "./draft-check.ts";
-import type { MasterResume } from "./master.ts";
+import { entriesOf, type MasterResume } from "./master.ts";
 import { checkParse } from "./parse-check.ts";
 import { pdfSession } from "./pdf.ts";
 import { renderResume } from "./template.ts";
@@ -35,11 +35,13 @@ export async function checkLines(profile: Profile, lines: readonly { id: string;
   const { vocabulary, writing } = await loadCheckers();
   // The user's own skills lines count as known skills, so a skill they list is recognised wherever it is written.
   vocabulary.add(profile.master.skills.flatMap((s) => s.items).filter((s) => s.length >= 2 && s.length <= 40), "Your skills");
-  const notes = profile.facts.filter((f) => !f.isPrivate).map((f) => ({ section: f.section, text: f.text }));
+  // A line under a role's or project's own heading is a fact about that entry only.
+  const entryOf = new Map(entriesOf(profile.master).flatMap((e) => e.bullets.map((b) => [b.id, e.id] as const)));
+  const notes = profile.facts.filter((f) => !f.isPrivate).map((f) => ({ section: f.section, text: f.text, entry: entryOf.get(f.id) ?? null }));
   return checkDraft(profile.master, lines, {
     vocabulary,
     tells: (text, original) => writing.tells(text, original),
-    facts: factsByEntry(entryHeadings(profile.master), notes),
+    facts: factsByEntry(entryHeadings(profile.master, (word) => vocabulary.knows(word)), notes),
   });
 }
 
@@ -51,19 +53,30 @@ export interface Rendered {
   leftOutToFit: string[];
 }
 
-/** The master resume with the lines that passed, the ones left out taken away. */
+/**
+ * The master resume with the lines that passed, the ones left out taken away. `check.lines` holds one result for
+ * each written line, in the same order: each line is paired with its own result by position, so a line that failed
+ * never borrows the pass of another line with the same id. A bullet written more than once keeps the user's wording.
+ */
 export function tailored(master: MasterResume, check: ResumeCheck, written: readonly { id: string; text: string }[], leaveOut: ReadonlySet<string>): { resume: MasterResume; lines: Rendered["lines"] } {
-  const passed = new Map(written.filter((w) => check.lines.find((l) => l.id === w.id)?.ok).map((w) => [w.id, w.text.trim()]));
-  const failed = new Map(check.lines.filter((l) => !l.ok).map((l) => [l.id, l.reason ?? "failed the fact check"]));
+  const tries = new Map<string, { text: string; ok: boolean; why: string | null }[]>();
+  written.forEach((w, i) => {
+    const result = check.lines[i];
+    const own = result !== undefined && result.id === w.id;
+    const ok = own && result.ok;
+    tries.set(w.id, [...(tries.get(w.id) ?? []), { text: w.text.trim(), ok, why: ok ? null : own && result.reason ? result.reason : "failed the fact check" }]);
+  });
   const lines: Rendered["lines"] = [];
   const take = (bullets: readonly { id: string; text: string }[]): { id: string; text: string }[] =>
     bullets
       .filter((b) => !leaveOut.has(b.id))
       .map((b) => {
-        const mine = passed.get(b.id);
-        const reworded = mine !== undefined && mine !== b.text;
-        lines.push({ id: b.id, text: reworded ? mine : b.text, status: reworded ? "reworded" : failed.has(b.id) ? "kept the user's wording" : "yours", ...(failed.has(b.id) ? { why: failed.get(b.id)! } : {}) });
-        return { id: b.id, text: reworded ? mine : b.text };
+        const mine = tries.get(b.id) ?? [];
+        const why = mine.length > 1 ? "it was written more than once, so which wording was meant is not known" : (mine[0]?.why ?? null);
+        const text = mine.length === 1 && mine[0]!.ok ? mine[0]!.text : b.text;
+        const reworded = text !== b.text;
+        lines.push({ id: b.id, text, status: reworded ? "reworded" : why ? "kept the user's wording" : "yours", ...(why ? { why } : {}) });
+        return { id: b.id, text };
       });
   const resume: MasterResume = {
     ...master,

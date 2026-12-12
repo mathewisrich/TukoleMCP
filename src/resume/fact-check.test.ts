@@ -57,3 +57,17 @@ test("a rewording may draw on the person's own facts about the same work, and on
   assert.match(checkRewrite(frontend.replace("Next.js", "Vue"), { ...base, facts }).reason ?? "", /Vue/);
   assert.match(checkRewrite(`${frontend.slice(0, -1)} for 40 staff.`, { ...base, facts }).reason ?? "", /40/);
 });
+
+test("a name is caught after a full stop, colon or semicolon, and inside no other word", () => {
+  assert.equal(check("Integrated Adyen card and bank payments with HMAC-verified webhooks. Netflix adopted the design.").reason, 'adds the name "Netflix"');
+  assert.equal(check("Integrated Adyen card and bank payments with HMAC-verified webhooks for: Netflix.").reason, 'adds the name "Netflix"');
+  assert.equal(check("Integrated Adyen card and bank payments with HMAC-verified webhooks; Visa licensed it.").reason, 'adds the name "Visa"');
+  // "AI" is not found inside "secure" or "failed", nor "Uber" inside "Kubernetes".
+  assert.equal(check("Integrated Adyen card and bank payments with AI and HMAC-verified webhooks.").reason, 'adds the name "AI"');
+});
+
+test("a number written in words or with a magnitude is caught", () => {
+  assert.equal(check("Integrated Adyen payments for twelve teams with HMAC-verified webhooks.").reason, 'adds the number "twelve"');
+  assert.equal(check("Integrated Adyen payments with HMAC-verified webhooks for 3 million members.").reason, 'adds the number "3 million"');
+  assert.equal(check("Cut failed Adyen payments by ninety percent with HMAC-verified webhooks.").reason, 'adds the number "ninety percent"');
+});

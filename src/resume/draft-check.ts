@@ -1,4 +1,4 @@
-import { checkRewrite } from "./fact-check.ts";
+import { checkRewrite, holdsWord } from "./fact-check.ts";
 import { entriesOf, type MasterResume } from "./master.ts";
 import type { Vocabulary } from "./vocabulary.ts";
 
@@ -23,34 +23,44 @@ export interface ResumeCheck {
 /** Heading words too common to tie a fact to one role or project. */
 const GENERIC = /^(software|engineer|engineering|developer|development|lead|senior|staff|full|stack|systems|data|infrastructure|contract|part|time|university|college|institute|school|office|group|team|remote|present)$/i;
 
-/** The names that tie a fact to one role or project: the employer or product, and product names written in its bullets. */
-function namesOf(heading: string, bullets: { text: string }[]): string[] {
-  const fromHeading = heading.match(/[A-Z][A-Za-z0-9]{3,}|[A-Z]{3,}\d*/g) ?? [];
-  // Product names written inside the bullets: "LedgerLite", "PayFlow", "ACME".
-  const fromBullets = bullets.flatMap((b) => b.text.match(/\b[A-Z][a-z]+[A-Z][A-Za-z]+\b|\b[A-Z]{4,}\b/g) ?? []);
-  return [...new Set([...fromHeading, ...fromBullets])].filter((n) => !GENERIC.test(n));
-}
+/** The employer or product a heading names. */
+const headingNames = (heading: string): string[] => (heading.match(/[A-Z][A-Za-z0-9]{3,}|[A-Z]{3,}\d*/g) ?? []).filter((n) => !GENERIC.test(n));
+/** Product names written inside an entry's bullets: "LedgerLite", "PayFlow", "ACME". */
+const PRODUCT = /\b[A-Z][a-z]+[A-Z][A-Za-z]+\b|\b[A-Z]{4,}\b/g;
 
-/** For each role and project in the user's resume, the names a fact must mention to belong to it. */
-export function entryHeadings(master: MasterResume): Map<string, string[]> {
-  return new Map<string, string[]>([
-    ...master.experience.map((e) => [e.id, namesOf(e.org, e.bullets)] as const),
-    ...master.projects.map((p) => [p.id, namesOf(p.name, p.bullets)] as const),
-  ]);
+/**
+ * For each role and project in the user's resume, the names a fact must mention to belong to it: the employer or
+ * product in its heading, and product names written in its bullets. A skill ("TypeScript") names no one piece of
+ * work, and neither does a word written in the bullets of two entries.
+ */
+export function entryHeadings(master: MasterResume, isSkill: (word: string) => boolean = () => false): Map<string, string[]> {
+  const entries = [
+    ...master.experience.map((e) => ({ id: e.id, heading: e.org, bullets: e.bullets })),
+    ...master.projects.map((p) => ({ id: p.id, heading: p.name, bullets: p.bullets })),
+  ];
+  const products = entries.map((e) => new Set(e.bullets.flatMap((b) => b.text.match(PRODUCT) ?? []).filter((n) => !GENERIC.test(n) && !isSkill(n))));
+  const inOneEntry = (name: string): boolean => products.filter((p) => p.has(name)).length === 1;
+  return new Map(entries.map((e, i) => [e.id, [...new Set([...headingNames(e.heading), ...[...products[i]!].filter(inOneEntry)])]]));
 }
 
 /**
- * Shares the user's other facts out among their roles and projects. A fact belongs to an entry only when it
- * names that employer or product, so nothing crosses from one piece of work to another. At most six an entry.
+ * Shares the user's other facts out among their roles and projects. A line written under a role's or project's
+ * own heading (`entry`) belongs to that entry alone. Any other fact belongs to an entry only when it names that
+ * employer or product as a whole word, so nothing crosses from one piece of work to another. At most six an entry.
  */
-export function factsByEntry(headings: ReadonlyMap<string, string[]>, facts: readonly { section: string; text: string }[]): Map<string, string[]> {
+export function factsByEntry(headings: ReadonlyMap<string, string[]>, facts: readonly { section: string; text: string; entry?: string | null }[]): Map<string, string[]> {
   const byEntry = new Map<string, string[]>([...headings.keys()].map((id) => [id, []]));
+  const add = (id: string, text: string): void => {
+    const list = byEntry.get(id);
+    if (list && list.length < 6 && text.length > 30) list.push(text.slice(0, 320));
+  };
   for (const fact of facts) {
-    const where = `${fact.section} ${fact.text}`.toLowerCase();
-    for (const [id, names] of headings) {
-      const list = byEntry.get(id)!;
-      if (list.length < 6 && fact.text.length > 30 && names.some((n) => where.includes(n.toLowerCase()))) list.push(fact.text.slice(0, 320));
+    if (fact.entry) {
+      add(fact.entry, fact.text);
+      continue;
     }
+    const where = `${fact.section}\n${fact.text}`;
+    for (const [id, names] of headings) if (names.some((n) => holdsWord(where, n))) add(id, fact.text);
   }
   return byEntry;
 }

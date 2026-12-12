@@ -20,16 +20,24 @@ const lines = z
   .max(80)
   .describe(`Your reworded lines, one per bullet: the bullet's id from tailor_resume or get_profile_facts, a colon, then the new wording, such as ${LINE_EXAMPLE}`);
 
-/** The lines as {id, text}, or a refusal that shows the form each line takes. */
-function parseLines(written: readonly string[]): { id: string; text: string }[] {
+/**
+ * The lines as {id, text}, or a refusal that shows the form each line takes. With `oncePerBullet` (the lines for
+ * a PDF), a bullet named by more than one line is refused too: only one wording of a bullet can go on the page.
+ */
+function parseLines(written: readonly string[], { oncePerBullet = false } = {}): { id: string; text: string }[] {
   const bad = written.filter((line) => !LINE.test(line));
   if (bad.length > 0) {
     throw new Refusal(`Each line is a bullet's id, a colon, then the new wording, such as ${LINE_EXAMPLE} These are not: ${bad.map((line) => JSON.stringify(line.slice(0, 60))).join(", ")}.`);
   }
-  return written.map((line) => {
+  const parsed = written.map((line) => {
     const [, id, text] = LINE.exec(line)!;
     return { id: id!, text: text! };
   });
+  const twice = [...new Set(parsed.map((l) => l.id).filter((id, i, ids) => ids.indexOf(id) !== i))];
+  if (oncePerBullet && twice.length > 0) {
+    throw new Refusal(`Each bullet takes one line, and more than one line names ${twice.join(", ")}. Send one wording for each bullet; check_resume can compare several wordings first.`);
+  }
+  return parsed;
 }
 
 export const tailorResume = tool({
@@ -132,7 +140,7 @@ export const renderResumePdf = tool({
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
   async run({ job_id, bullets, leave_out }, ctx) {
     const job = needJob(ctx, job_id);
-    const written = parseLines(bullets);
+    const written = parseLines(bullets, { oncePerBullet: true });
     const profile = await ctx.profile();
     if (!profile.master.basics.name) throw new Refusal('The facts file has no name under Contact, so a resume cannot be made. The user adds "- Name: ..." there.');
     const ids = new Set([...profile.master.experience, ...profile.master.projects].flatMap((e) => e.bullets.map((b) => b.id)));
