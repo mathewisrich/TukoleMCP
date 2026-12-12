@@ -13,10 +13,11 @@ Tukole answers your AI client, and your client passes those answers to its model
 - It sends job postings, your facts except the private ones, form questions, and summaries and pictures of filled forms with private answers hidden.
 - It never sends lines you marked private, anything under a heading with "private" in it, or your answers about work authorization, sponsorship, citizenship, gender, pronouns, race and ethnicity, veteran status and disability. Tukole's code holds these back, and tests check that they never appear in a tool result.
 - It never sends your Exa or Tavily key.
+- It shows the model the lines of a file you name only when the file reads as a resume. Any other file is saved as a proposal for you to open yourself.
 
 ## What Tukole sends over the network
 
-Tukole reads public job boards and listing feeds, the pages and forms you ask it to open, and Exa or Tavily search when you give it a key. It downloads its browser once, from Playwright's servers, when you ask. It sends no telemetry, no crash reports and no update checks. The [README](README.md#privacy) lists every destination and when each is used.
+Tukole reads public job boards and listing feeds, the pages and forms you ask it to open, and Exa or Tavily search when you give it a key. The AI model writes the addresses Tukole opens, so Tukole checks each one first: it refuses an address that holds your contact details, your facts, your saved answers or a line from a file it read for you, and a link off the job boards it knows with a long query. It downloads its browser once, from Playwright's servers, when you ask. It sends no telemetry, no crash reports and no update checks. The [README](README.md#privacy) lists every destination and when each is used.
 
 When you tell Tukole to submit an application, the answers in that form go to the employer's application site, as they would if you filled it in by hand.
 

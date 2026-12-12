@@ -1,5 +1,4 @@
 import { existsSync } from "node:fs";
-import path from "node:path";
 import { z } from "zod";
 import type { FilledField } from "../../browser/fill.ts";
 import { privateAsk, type FormBrowser, type PictureGuard } from "../../browser/form-browser.ts";
@@ -11,7 +10,7 @@ import { saysSubmit } from "../../safety/submit-words.ts";
 import { slug, type Profile } from "../../store/facts.ts";
 import type { StoredJob } from "../../store/store.ts";
 import { Refusal } from "../refusal.ts";
-import { needJob, stamp } from "./shared.ts";
+import { formPicture, needJob, stamp } from "./shared.ts";
 import { tool } from "./tool.ts";
 
 /** Application forms: filled in Tukole's own browser, changed one answer at a time, and sent only on the user's word. */
@@ -74,7 +73,7 @@ export const fillApplication = tool({
     await ctx.progress("opening the form");
     const out = await ctx.browser.fill(job, profile.answers, remembered, resumePath, visible ?? false, ctx.signal);
     const now = ctx.now();
-    const picture = await ctx.browser.screenshot(job.id, path.join(ctx.home.formsDir, `${slug(job.company)}-${job.id}-${stamp(now)}.png`), pictureGuard(profile)).catch(() => null);
+    const picture = await formPicture(ctx.home.formsDir, `${slug(job.company)}-${job.id}-${stamp(now)}`, (file) => ctx.browser.screenshot(job.id, file, pictureGuard(profile)));
     const fields = privateHeldBack(shareableFields(out.report), out.report, profile);
     const waiting = mustClear(out.checks);
     const left = fields.filter((f) => f.done === "left for the user");
@@ -144,7 +143,8 @@ export const changeFormAnswer = tool({
     const keep =
       changed.done && remember !== false && !pay && !isPrivateQuestion(changed.question) && !isPrivateChoice(answer) && !touchesProtectedTopic(`${changed.question} ${answer}`);
     if (keep) ctx.store.rememberAnswer(questionKey(changed.question), changed.question, answer, ctx.now());
-    const picture = await ctx.browser.screenshot(job.id, path.join(ctx.home.formsDir, `${slug(job.company)}-${job.id}-${stamp(ctx.now())}.png`), pictureGuard(await ctx.profile())).catch(() => null);
+    const guard = pictureGuard(await ctx.profile());
+    const picture = await formPicture(ctx.home.formsDir, `${slug(job.company)}-${job.id}-${stamp(ctx.now())}`, (file) => ctx.browser.screenshot(job.id, file, guard));
     ctx.shown.set(job.id, changed.state);
     return {
       question: changed.question,
@@ -180,7 +180,8 @@ export const submitApplication = tool({
     const jobs = ids.map((id) => needJob(ctx, id));
     // The words are checked against each job's posting and form pages too: a line from them is not the user's.
     const pages = jobs.flatMap((job) => [job.description ?? "", ...(ctx.browser.form(job.id)?.seen ?? [])]);
-    const words = saysSubmit(users_latest_message, pages);
+    // The companies being sent to: "submit to Acme" names one of them, a stronger yes than "it".
+    const words = saysSubmit(users_latest_message, pages, jobs.map((job) => job.company));
     if (!words.ok) throw new Refusal(`Not submitted: ${words.why}.`);
     // Every form must be open, filled, and shown to the user as it stands now.
     const unseen = jobs.flatMap((job) => {

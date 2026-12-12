@@ -1,6 +1,6 @@
 import type { Page, Route } from "playwright-core";
 import { siteOf } from "../safety/addresses.ts";
-import { showsPrivate } from "../safety/privacy.ts";
+import { carries } from "../safety/carried.ts";
 
 /**
  * The network half of the hold Tukole keeps on a form while it fills it (holdingSubmits, forms.ts, is the other
@@ -200,15 +200,9 @@ export function heldSends(page: Page): HeldSend[] {
 /**
  * A stopped send as the fill reports it to the chat: its method and address, or its method alone when the address
  * carries one of the user's answers (a page that saves "/answers/gender/Female" as it is picked). Answers are kept
- * out of the address with its query already; a page can put them in its path or its host name too.
+ * out of the address with its query already; a page can put them in its path or its host name too. The check is
+ * the one Tukole uses on the links the model writes (safety/carried.ts).
  */
 export function describeSend(send: HeldSend, answers: readonly string[]): string {
-  let address = send.url;
-  try {
-    address = decodeURIComponent(send.url);
-  } catch {
-    // Not encoded, or badly encoded: looked at as it is.
-  }
-  const values = answers.map((answer) => answer.trim()).filter((answer) => answer.length >= 3);
-  return showsPrivate(address, values) ? `${send.method} (its address carries one of the user's answers, so it is not shown)` : `${send.method} ${send.url}`;
+  return carries(send.url, answers) ? `${send.method} (its address carries one of the user's answers, so it is not shown)` : `${send.method} ${send.url}`;
 }

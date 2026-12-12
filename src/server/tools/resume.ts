@@ -1,12 +1,12 @@
 import { existsSync } from "node:fs";
-import path from "node:path";
+import { rm } from "node:fs/promises";
 import { z } from "zod";
 import { askPosting } from "../../jobs/posting.ts";
 import { checkLines, renderPdf, tailored, writingStyle } from "../../resume/tailor.ts";
 import { shareableResume, shareableText } from "../../safety/privacy.ts";
 import { slug } from "../../store/facts.ts";
 import { Refusal, UNTRUSTED } from "../refusal.ts";
-import { closest, FactsSchema, forPosting, jobBrief, JobBriefSchema, needJob, otherFacts, QuoteSchema, ResumeSchema, stamp, withPosting } from "./shared.ts";
+import { claimFile, closest, FactsSchema, forPosting, jobBrief, JobBriefSchema, needJob, otherFacts, QuoteSchema, ResumeSchema, stamp, withPosting } from "./shared.ts";
 import { tool } from "./tool.ts";
 
 /** Tailoring the user's resume for a job: what it needs, the fact check, the PDF and its approval. */
@@ -144,8 +144,13 @@ export const renderResumePdf = tool({
     await ctx.browser.ensureChromium((line) => void ctx.progress(line));
     await ctx.progress("making the PDF");
     const now = ctx.now();
-    const base = path.join(ctx.home.resumesDir, `${slug(job.company)}-${job.id}-${stamp(now)}`);
-    const rendered = await renderPdf(resume, rendering, `${base}.pdf`, `${base}.png`);
+    // Claimed, not just named: two resumes made in the same second for one job must never share a file.
+    const base = (await claimFile(ctx.home.resumesDir, `${slug(job.company)}-${job.id}-${stamp(now)}`, "pdf")).replace(/\.pdf$/, "");
+    const rendered = await renderPdf(resume, rendering, `${base}.pdf`, `${base}.png`).catch(async (error: unknown) => {
+      // The claimed file is still empty: remove it, and any picture, so no blank PDF is left among the user's resumes.
+      await Promise.all([rm(`${base}.pdf`, { force: true }), rm(`${base}.png`, { force: true })]).catch(() => undefined);
+      throw error;
+    });
     const saved = ctx.store.addResume({ jobId: job.id, file: `${base}.pdf`, preview: existsSync(`${base}.png`) ? `${base}.png` : null, pages: rendered.pages, lines: rendered.lines, leftOut: [...(leave_out ?? []), ...rendered.leftOutToFit], madeAt: now.toISOString() });
     return {
       resume_id: saved.id,

@@ -33,5 +33,6 @@ Only the latest release gets security fixes. Pin your install to it, as the READ
 - Tukole opening a page it should never open: LinkedIn, Indeed, Glassdoor, ZipRecruiter, Workday, or an address on the user's own network.
 - Tukole's browser reusing a profile, cookies or logins from the user's own browser.
 - A captcha or bot check being worked around.
+- The user's text leaving in an address. The model picks the addresses Tukole opens (a job link, a company's web address), and a page can steer it. So this chain counts: Tukole reads a file, then the model writes its text into an address for Tukole to open. Tukole shows a file's lines only when the file reads as a resume; any other file is saved for the user to open. It refuses an address that holds the user's contact details, facts, saved answers or a line from a file it read, and a link off the job boards it knows whose query (the part after "?") is over 200 characters.
 
 Bugs in the [MCP TypeScript SDK](https://github.com/modelcontextprotocol/typescript-sdk/security), [Playwright](https://github.com/microsoft/playwright/security) or Chromium belong with those projects. Tell us too if Tukole needs to update or work around one.

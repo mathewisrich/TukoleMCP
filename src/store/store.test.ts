@@ -32,7 +32,7 @@ test("a job found again keeps its id, status and posting text, and gains facts i
     const now = new Date("2026-12-11T12:00:00Z");
     const first = store.upsertJob(job("https://x.com/jobs/1"), now);
     store.setJobStatus(first.id, "saved");
-    store.setPosting(first.id, "We pay $100,000.", { flags: ["sponsors_visa"], payMin: 100000, payMax: 100000, yearsRequired: null });
+    store.setPosting(first.id, "We pay $100,000.", { flags: ["sponsors_visa"], payMin: 100000, payMax: 100000, payCurrency: "USD", yearsRequired: null });
     const again = store.upsertJob(job("https://x.com/jobs/1?utm_source=feed", { postedAt: "2026-12-10T00:00:00Z" }), now);
     assert.equal(again.id, first.id);
     assert.equal(again.status, "saved");
@@ -42,6 +42,17 @@ test("a job found again keeps its id, status and posting text, and gains facts i
     assert.equal(again.payCurrency, "USD");
     assert.equal(again.postedAt, "2026-12-10T00:00:00Z");
     assert.deepEqual(store.jobsWithStatus("saved", 10).map((j) => j.id), [first.id]);
+  }));
+
+test("pay read from a posting keeps the posting's currency, and pay the board stated is kept as it was", () =>
+  withStore((store) => {
+    const now = new Date("2026-12-11T12:00:00Z");
+    const london = store.upsertJob(job("https://x.com/jobs/london"), now);
+    store.setPosting(london.id, "Salary £80,000 - £100,000.", { flags: [], payMin: 80000, payMax: 100000, payCurrency: "GBP", yearsRequired: null });
+    assert.deepEqual([store.job(london.id)!.payMin, store.job(london.id)!.payCurrency], [80000, "GBP"]);
+    const stated = store.upsertJob(job("https://x.com/jobs/berlin", { payMin: 70000, payMax: 90000, payCurrency: "EUR" }), now);
+    store.setPosting(stated.id, "Salary £80,000 - £100,000.", { flags: [], payMin: 80000, payMax: 100000, payCurrency: "GBP", yearsRequired: null });
+    assert.deepEqual([store.job(stated.id)!.payMin, store.job(stated.id)!.payCurrency], [70000, "EUR"]);
   }));
 
 test("an application is recorded once per job and marks the job applied", () =>

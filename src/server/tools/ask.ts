@@ -3,7 +3,7 @@ import { flagWords } from "../../jobs/flags.ts";
 import { askPosting } from "../../jobs/posting.ts";
 import type { StoredJob } from "../../store/store.ts";
 import { Refusal, UNTRUSTED } from "../refusal.ts";
-import { applicationBrief, ApplicationBriefSchema, forPosting, jobBrief, JobBriefSchema, needJob, QuoteSchema, withPosting } from "./shared.ts";
+import { applicationBrief, ApplicationBriefSchema, checkChosenAddress, forPosting, jobBrief, JobBriefSchema, needJob, QuoteSchema, withPosting } from "./shared.ts";
 import { tool } from "./tool.ts";
 
 /** One job in full, and questions about it answered from its posting's own lines. */
@@ -46,6 +46,8 @@ export const getJob = tool({
       const known = ctx.store.jobByUrl(url!);
       if (known) job = known;
       else {
+        // A link the model wrote: it may not carry the user's text out to the site (shared.ts).
+        await checkChosenAddress(ctx, url!, "link");
         await ctx.progress("reading the link");
         const read = await ctx.readLink(url!, ctx.signal);
         job = ctx.store.upsertJob(read, now);

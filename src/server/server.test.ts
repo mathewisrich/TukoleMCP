@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync, statSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -37,6 +37,13 @@ class FakeBrowser {
   private state = 0;
   private open = new Map<number, number>();
   downloads = 0;
+  browserStatus(): { state: "ready" } | { state: "missing"; why: string } {
+    return this.installed ? { state: "ready" } : { state: "missing", why: "Tukole's browser is not installed (test)" };
+  }
+  startDownload(): { state: "ready" } | { state: "missing"; why: string } {
+    if (!this.installed) this.downloads++;
+    return this.browserStatus();
+  }
   async ensureChromium(_progress?: unknown, mayDownload = true): Promise<void> {
     if (!this.installed && mayDownload) this.downloads++;
     if (!this.installed) throw new BrowserMissing("Tukole's browser is not installed (test)");
@@ -68,6 +75,8 @@ class FakeBrowser {
   }
   async submit(jobId: number): Promise<{ submitted: boolean; pressed: boolean; waitingChecks: string[]; problems: string[]; note: string; needsCode?: true }> {
     if (jobId === this.throwOn) throw new Error("page.click: Target page, context or browser has been closed\nCall log: ...");
+    // A real press waits on the page for seconds; a short wait lets calls made together overlap the same way.
+    await new Promise((resolve) => setTimeout(resolve, 10));
     this.pressed.push(jobId);
     if (jobId === this.codeOn) return { submitted: false, pressed: true, waitingChecks: [], problems: [], needsCode: true, note: "the form emailed the user a verification code" };
     return { submitted: true, pressed: true, waitingChecks: [], problems: [], note: "the job system showed its confirmation" };
@@ -231,11 +240,11 @@ State University, B.S. Computer Science, 2016 - 2020`;
   assert.equal(proposed.body["facts_file_changed"], false);
   assert.equal(await readFile(home.factsFile, "utf8"), before);
   assert.equal(proposed.body["preview"]["resume"]["experience"][0]["org"], "Acme Pay");
-  const applied = await call("approve_profile_import", { proposal_id: proposed.body["proposal_id"] });
+  const applied = await call("approve_profile_import", { proposal_id: proposed.body["proposal_id"], users_latest_message: "Yes, that looks right" });
   assert.ok(applied.ok, applied.text);
   assert.equal(applied.body["now_holds"]["work_entries"], 1);
   assert.ok(existsSync(applied.body["copy_of_the_file_before"]));
-  const twice = await call("approve_profile_import", { proposal_id: proposed.body["proposal_id"] });
+  const twice = await call("approve_profile_import", { proposal_id: proposed.body["proposal_id"], users_latest_message: "Yes, that looks right" });
   assert.equal(twice.body["applied"], false);
   // The rest of the tests use the made-up person's full facts file.
   await writeFile(home.factsFile, SAMPLE_FACTS);
@@ -329,6 +338,25 @@ test("render_resume_pdf without the browser says how to install it, and an unkno
   assert.match(missing.text, /not installed/);
 });
 
+test("a resume PDF that could not be made leaves no empty file in the resumes folder", async () => {
+  const wasInstalled = browser.installed;
+  const named = process.env["TUKOLE_CHROMIUM"];
+  const listed = (): string[] => (existsSync(home.resumesDir) ? readdirSync(home.resumesDir).sort() : []);
+  const earlier = listed();
+  // The stand-in says the browser is there, so the file is claimed; the real start then fails.
+  browser.installed = true;
+  process.env["TUKOLE_CHROMIUM"] = path.join(dir, "no-such-chromium");
+  try {
+    const failed = await call("render_resume_pdf", { job_id: 1, bullets: [] });
+    assert.equal(failed.ok, false, failed.text);
+    assert.deepEqual(listed(), earlier);
+  } finally {
+    browser.installed = wasInstalled;
+    if (named === undefined) delete process.env["TUKOLE_CHROMIUM"];
+    else process.env["TUKOLE_CHROMIUM"] = named;
+  }
+});
+
 test("submit is refused without the user's words, and before the form was filled and shown", async () => {
   const noWords = await call("submit_application", { job_ids: [1], users_latest_message: "looks good" });
   assert.equal(noWords.ok, false);
@@ -412,6 +440,41 @@ test("at most two applications at one company, counting the ones in the same mes
 /** A job at a company no other test uses. */
 const add = (company: string, n: number): number =>
   store.upsertJob({ title: "Engineer", company, location: "Remote", remote: true, url: `https://jobs.example.com/${company}/${n}`, applyUrl: `https://jobs.example.com/${company}/${n}`, postedAt: null, payMin: null, payMax: null, payCurrency: null, yearsRequired: null, flags: [], source: { kind: "link" }, score: null, why: [] }, NOW).id;
+
+test("submit calls made at the same moment still send at most two at one company", async () => {
+  // Found in review: one call per job, all at once, each read the same count before any was recorded.
+  const jobs = [add("Mu Robotics", 1), add("Mu Robotics", 2), add("Mu Robotics", 3)];
+  for (const id of jobs) await call("fill_application", { job_id: id });
+  const answers = await Promise.all(jobs.map((id) => call("submit_application", { job_ids: [id], users_latest_message: "submit it" })));
+  const sent = answers.filter((a) => a.ok && a.body["results"][0]["submitted"] === true);
+  assert.equal(sent.length, 2, answers.map((a) => a.text).join("\n"));
+  const refused = answers.find((a) => !(a.ok && a.body["results"][0]["submitted"] === true));
+  assert.match(refused!.text, /at most 2/);
+  const atMu = (await call("list_applications")).body["applications"].filter((a: { company: string }) => a.company === "Mu Robotics");
+  assert.equal(atMu.length, 2);
+  assert.equal(browser.pressed.filter((id) => jobs.includes(id)).length, 2);
+});
+
+test("hand-recorded applications made at the same moment as a submit still leave at most two at one company", async () => {
+  const id = add("Xi Systems", 1);
+  await call("fill_application", { job_id: id });
+  const answers = await Promise.all([
+    call("submit_application", { job_ids: [id], users_latest_message: "submit it" }),
+    call("record_application", { company: "Xi Systems", title: "Hand recorded one" }),
+    call("record_application", { company: "xi systems inc", title: "Hand recorded two" }),
+  ]);
+  const atXi = (await call("list_applications")).body["applications"].filter((a: { company: string }) => /xi systems/i.test(a.company));
+  assert.equal(atXi.length, 2, answers.map((a) => a.text).join("\n"));
+  assert.equal(answers.filter((a) => /at most 2/.test(a.text)).length, 1, answers.map((a) => a.text).join("\n"));
+});
+
+test("two submits of one form at the same moment press its button once", async () => {
+  const id = add("Nu Labs", 1);
+  await call("fill_application", { job_id: id });
+  const both = await Promise.all([1, 2].map(() => call("submit_application", { job_ids: [id], users_latest_message: "submit" })));
+  assert.equal(both.filter((r) => r.ok && r.body["results"][0]["submitted"] === true).length, 1, both.map((r) => r.text).join("\n"));
+  assert.equal(browser.pressed.filter((p) => p === id).length, 1);
+});
 
 test("a send that goes wrong on one form still reports the others, and is never retried by itself", async () => {
   const kappa = add("Kappa", 1);
@@ -541,6 +604,6 @@ test("draft_outreach: a title can name the blocked company, and a claim about th
 
 test("no private value reached any tool result", () => {
   for (const text of seen) assert.doesNotMatch(text, /SENTINEL/);
-  // And the pictures are only paths on this machine: nothing was saved by the fake.
-  assert.deepEqual(readdirSync(home.formsDir), []);
+  // And the pictures are only paths on this machine: names are claimed as empty files, and the fake saved nothing in them.
+  for (const file of readdirSync(home.formsDir)) assert.equal(statSync(path.join(home.formsDir, file)).size, 0, file);
 });

@@ -6,7 +6,7 @@ import type { MasterResume } from "../../resume/master.ts";
 import { writingStyle } from "../../resume/tailor.ts";
 import { shareableResume } from "../../safety/privacy.ts";
 import { Refusal } from "../refusal.ts";
-import { closest, forPosting, jobBrief, needJob, otherFacts, withPosting } from "./shared.ts";
+import { checkChosenAddress, closest, forPosting, jobBrief, needJob, otherFacts, withPosting } from "./shared.ts";
 import { tool } from "./tool.ts";
 
 /** People at a company, and help writing them a first message that the user sends themselves. */
@@ -61,6 +61,8 @@ export const findPeople = tool({
   async run({ company, role, job_id, company_domain }, ctx) {
     const profile = await ctx.profile();
     if (isBlockedCompany(company, profile.blocked)) throw new Refusal(`${company} is the user's current employer or on their "Do not contact" list, so Tukole does not look up people there.`);
+    // Tukole reads pages at this address, and a host name can carry text too ("<text>.example.com").
+    if (company_domain !== undefined) await checkChosenAddress(ctx, company_domain, "web address");
     const job = job_id !== undefined ? await withPosting(ctx, needJob(ctx, job_id)) : null;
     if (job && isBlockedCompany(job.company, profile.blocked)) throw new Refusal(`${job.company} is the user's current employer or on their "Do not contact" list, so Tukole does not look up people there.`);
     await ctx.progress("searching the web");

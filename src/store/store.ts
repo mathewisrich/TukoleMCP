@@ -302,14 +302,18 @@ export class Store {
     this.db.prepare("update jobs set status = ? where id = ?").run(status, id);
   }
 
-  /** Keeps a posting's text once read, with what was read from it. */
-  setPosting(id: number, description: string, facts: { flags: string[]; payMin: number | null; payMax: number | null; yearsRequired: number | null }): void {
+  /** Keeps a posting's text once read, with what was read from it. Pay the board stated stays, in its own currency. */
+  setPosting(
+    id: number,
+    description: string,
+    facts: { flags: string[]; payMin: number | null; payMax: number | null; payCurrency: string | null; yearsRequired: number | null },
+  ): void {
     this.db
       .prepare(
         `update jobs set description = ?, flags = ?, pay_min = coalesce(pay_min, ?), pay_max = coalesce(pay_max, ?),
-           pay_currency = case when pay_min is null and ? is not null then 'USD' else pay_currency end, years_required = coalesce(years_required, ?) where id = ?`,
+           pay_currency = case when pay_min is null and ? is not null then ? else pay_currency end, years_required = coalesce(years_required, ?) where id = ?`,
       )
-      .run(description, JSON.stringify(facts.flags), facts.payMin, facts.payMax, facts.payMin, facts.yearsRequired, id);
+      .run(description, JSON.stringify(facts.flags), facts.payMin, facts.payMax, facts.payMin, facts.payCurrency, facts.yearsRequired, id);
   }
 
   // ------------------------------------------------------------ applications
