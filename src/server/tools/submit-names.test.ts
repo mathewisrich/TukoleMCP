@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { StoredJob } from "../../store/store.ts";
-import { wordNotPassed } from "./apply.ts";
+import { passedNotNamed, wordNotPassed } from "./apply.ts";
 
 const job = (id: number, title: string, company: string) => ({ id, title, company }) as StoredJob;
 
@@ -29,4 +29,24 @@ test("a company is said whole and an id after job or # is an id, while a title m
   const two = [job(2, "Software Engineer", "Beta Labs"), job(3, "Designer", "Acme")];
   for (const words of ["Submit all the Stripe applications", "Submit both Stripe applications", "Submit both of the Stripe ones"]) assert.equal(wordNotPassed(words, two), "stripe", words);
   assert.equal(wordNotPassed("Submit both", two), null);
+});
+
+test("employer and role are read apart: every passed job must be at a named company and have a named role", () => {
+  const acmeEngineer = job(1, "Backend Engineer", "Acme");
+  const acmeAnalyst = job(2, "Data Analyst", "Acme");
+  const betaEngineer = job(3, "Backend Engineer", "Beta Labs");
+  const betaAnalyst = job(4, "Data Analyst", "Beta Labs");
+  // A 2 by 2 grid: the message names Acme engineers; any other pair leaves one out, in either order.
+  const words = "Submit both Acme engineer applications";
+  for (const pair of [[acmeEngineer, betaEngineer], [betaEngineer, acmeEngineer], [acmeEngineer, acmeAnalyst], [acmeAnalyst, acmeEngineer], [acmeEngineer, betaAnalyst]]) {
+    assert.notEqual(passedNotNamed(words, pair), null, pair.map((j) => `${j.title} at ${j.company}`).join(", "));
+  }
+  assert.equal(passedNotNamed("Submit the applications to Acme", [acmeEngineer, betaAnalyst])?.id, 4);
+  assert.equal(passedNotNamed("Submit both Acme applications", [acmeEngineer, betaAnalyst])?.id, 4);
+  assert.equal(passedNotNamed("Submit both Acme applications", [acmeEngineer, acmeAnalyst]), null);
+  assert.equal(passedNotNamed("Submit both engineer applications", [acmeEngineer, betaEngineer]), null);
+  assert.equal(passedNotNamed("Submit the Beta Labs and Acme applications", [acmeEngineer, betaAnalyst]), null);
+  assert.equal(passedNotNamed("Submit both", [acmeEngineer, betaAnalyst]), null);
+  assert.equal(wordNotPassed("Submit both immediately", [acmeEngineer, betaAnalyst]), null);
+  assert.equal(wordNotPassed("Submit all 3", [acmeEngineer, acmeAnalyst, betaAnalyst]), null);
 });

@@ -58,6 +58,7 @@ const ORDER_WORDS = new Set([
   "submit", "send", "apply", "press", "hit", "click", "in", "off", "through", "number", "no", "first", "second", "third",
   "last", "two", "three", "four", "five", "inc", "llc", "ltd", "corp", "co", "gmbh", "company", "there", "here", "over",
   "thanks", "thank", "you", "thx", "ty", "plz", "everything", "bro", "mate", "man", "dude", "guys", "lol", "then",
+  "haha", "immediately", "quickly",
 ]);
 /**
  * A word said for a title's word: its start ("eng" for "engineer"), the word with an ending ("engineering"), or six
@@ -84,17 +85,47 @@ const NAMING = new Set(["to", "at", "for", "with", "from", "on", "in"]);
  * the Beta Labs job passed, "the senior engineer one" with "Software Engineer" passed, "jobs 1 and 3" with 1 and 2.
  * Only the order itself is read, up to where the message goes on to something else ("..., then show me").
  */
-export function wordNotPassed(words: string, passed: readonly StoredJob[]): string | null {
-  const split = (text: string): string[] => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
-  const passedWords = new Set(passed.flatMap((job) => split(`${job.title} ${job.company}`)));
-  // Only a title's words may be said short ("ML engineer", "frontend"); a company is said whole: Datadog is not Databricks.
-  const titleWords = [...new Set(passed.flatMap((job) => split(job.title)))];
-  const ids = new Set(passed.map((job) => String(job.id)));
+const splitWords = (text: string): string[] => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+
+/** Each order in the message: the words after its verb, up to where the message goes on to something else. */
+function orders(words: string): { order: string; tokens: string[] }[] {
+  const found: { order: string; tokens: string[] }[] = [];
   for (const sentence of words.split(/[.!?;\n]+/)) {
     const verb = /\b(?:submit|send|apply|press|hit|click)\b/i.exec(sentence);
     if (!verb) continue;
     const order = sentence.slice(verb.index + verb[0].length).split(/,|\bthen\b|\bso\b|\bafter\b|\bonce\b|\band (?:show|tell|let|track|update|send me|give)\b/i)[0] ?? "";
-    const tokens = order.toLowerCase().replace(/[’']s\b/g, "").split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+    found.push({ order, tokens: order.toLowerCase().replace(/[’']s\b/g, "").split(/[^\p{L}\p{N}]+/u).filter(Boolean) });
+  }
+  return found;
+}
+
+/**
+ * A passed job the order leaves out, when it names who or what. Employer and role are read apart: when the order names
+ * a passed job's company, every passed job must be at a named company; when it names words of passed titles, every
+ * passed job's title must have one. "Submit both Acme applications" with a Beta Labs job passed leaves that job out;
+ * so does "Submit both Acme engineer applications" with an engineer job at Beta. "Submit both" names nothing.
+ */
+export function passedNotNamed(words: string, passed: readonly StoredJob[]): StoredJob | null {
+  const companyWords = (job: StoredJob): string[] => splitWords(job.company).filter((w) => !ORDER_WORDS.has(w));
+  const roleWords = (job: StoredJob): string[] => splitWords(job.title).filter((w) => !ORDER_WORDS.has(w) && !/^\d+$/.test(w) && w.length >= 2);
+  const named = new Set(orders(words).flatMap(({ tokens }) => tokens));
+  const companies = new Set(passed.flatMap(companyWords).filter((w) => named.has(w)));
+  const saysRole = (job: StoredJob): boolean => roleWords(job).some((t) => [...named].some((w) => !ORDER_WORDS.has(w) && !companies.has(w) && (w === t || sayShort(w, t))));
+  const anyRole = passed.some(saysRole);
+  for (const job of passed) {
+    if (companies.size > 0 && !companyWords(job).some((w) => companies.has(w))) return job;
+    if (anyRole && !saysRole(job)) return job;
+  }
+  return null;
+}
+
+export function wordNotPassed(words: string, passed: readonly StoredJob[]): string | null {
+  const split = splitWords;
+  const passedWords = new Set(passed.flatMap((job) => split(`${job.title} ${job.company}`)));
+  // Only a title's words may be said short ("ML engineer", "frontend"); a company is said whole: Datadog is not Databricks.
+  const titleWords = [...new Set(passed.flatMap((job) => split(job.title)))];
+  const ids = new Set(passed.map((job) => String(job.id)));
+  for (const { order, tokens } of orders(words)) {
     for (const [i, word] of tokens.entries()) {
       // A number after "job", "number", "no" or "#" is an id and must be a passed one. Otherwise it is a number in a passed
       // title or company ("Software Engineer 2"), or how many were passed when the order's noun follows ("these 2 applications").
@@ -102,7 +133,7 @@ export function wordNotPassed(words: string, passed: readonly StoredJob[]): stri
       const known = /^\d+$/.test(word)
         ? asId
           ? ids.has(word)
-          : ids.has(word) || passedWords.has(word) || (Number(word) === passed.length && ORDER_NOUNS.has(tokens[i + 1] ?? ""))
+          : ids.has(word) || passedWords.has(word) || (Number(word) === passed.length && (ORDER_NOUNS.has(tokens[i + 1] ?? "") || /^(?:all|both|these|those|the)$/.test(tokens[i - 1] ?? "")))
         : ORDER_WORDS.has(word) || passedWords.has(word) || titleWords.some((p) => sayShort(word, p));
       if (!known) return word;
       if (ORDER_NOUNS.has(word) && !NAMING.has(tokens[i + 1] ?? "")) break;
@@ -313,6 +344,10 @@ export const submitApplication = tool({
     const stray = wordNotPassed(users_latest_message, jobs);
     if (stray !== null) {
       throw new Refusal(`Not submitted: the user's message asks to send something named "${stray}", which is not in the title, company or id of the ${jobs.length === 1 ? "job" : "jobs"} passed. Pass the job the message names, or ask the user which one they mean.`);
+    }
+    const left = passedNotNamed(users_latest_message, jobs);
+    if (left !== null) {
+      throw new Refusal(`Not submitted: the user's message names some of the jobs passed, and not ${left.title} at ${left.company} (job ${left.id}). Nothing was sent. Pass only the jobs the message names, or ask the user which ones they mean.`);
     }
     const another = namesAnotherForm(users_latest_message, jobs, others);
     if (another) {
