@@ -14,19 +14,26 @@ export const findJobs = tool({
   description:
     "Finds jobs now, live, on companies' own job boards (Greenhouse, Lever, Ashby and others) and free job feeds, with web search when a key is set. Nothing is stored centrally; " +
     "what is found is kept in the user's own folder so its id works in the other tools. Use it for any request to find or list jobs. " +
-    'Write the request in plain words in query ("AI engineer remote posted this week sponsors OPT"); the other fields are optional filters. ' +
+    'Write the request in plain words in query ("registered nurse in Houston", "AI engineer remote posted this week sponsors OPT"); the other fields are optional filters. ' +
     "Each job comes with its id, title, company, place, posting date or a note that the board gave none, pay if stated, and what its posting says about visas in plain words. " +
     "With saved_only: true it lists the jobs the user saved instead. Takes up to about 30 seconds.",
   inputSchema: z.object({
-    query: z.string().max(200).optional().describe('What to look for, in plain words: "AI engineer", "payments backend in Austin", "speech recognition, remote".'),
+    query: z.string().max(200).optional().describe('What to look for, in plain words: "staff accountant in Dallas", "AI engineer", "payments backend in Austin", "speech recognition, remote".'),
     title_has: z.array(z.string().min(1).max(40)).max(20).optional().describe('Only titles with at least one of these words, such as ["AI", "ML", "machine learning"].'),
     title_lacks: z.array(z.string().min(1).max(40)).max(20).optional().describe('Leave out titles with any of these words, such as ["manager", "intern"].'),
     companies: z.array(z.string().min(1).max(80)).max(30).optional().describe("Only these companies."),
     location: z.string().max(80).optional().describe('A city, state or country, such as "Austin" or "Canada".'),
-    remote: z.boolean().optional().describe("true: only remote jobs."),
+    remote: z
+      .boolean()
+      .optional()
+      .describe('true: only remote jobs, kept when open to people in the country of location, or of the place in the user\'s facts file, or open anywhere. "anywhere" in query keeps remote jobs in any country.'),
+    work_place: z
+      .enum(["remote", "hybrid", "on-site"])
+      .optional()
+      .describe('Where the work is done. remote: the same as remote: true. hybrid: only jobs whose place, title or posting says hybrid. on-site: leaves out jobs marked remote, or whose place or title says remote or hybrid. Wins over remote. Words in query ("hybrid", "on-site", "not remote") are read too.'),
     posted_within_days: z.number().int().min(1).max(365).optional().describe("Only jobs posted in the last this many days: 7 is this week."),
     older_than_days: z.number().int().min(1).max(3650).optional().describe("Only jobs posted more than this many days ago."),
-    min_pay: z.number().int().min(1).optional().describe("Yearly pay in US dollars that the top of the stated range must reach. Jobs that state no pay are left out."),
+    min_pay: z.number().int().min(1).optional().describe("Yearly pay in US dollars that the top of the stated range must reach. Jobs that state no pay, or state it in another currency, are left out."),
     sponsors_visa: z.boolean().optional().describe("true: only postings that say they sponsor work visas, or welcome OPT or CPT without saying no to sponsorship."),
     welcomes_opt_cpt: z.boolean().optional().describe("true: only postings that say students on OPT, STEM OPT or CPT are welcome."),
     exclude_citizen_only_and_no_sponsorship: z.boolean().optional().describe("true: leave out postings that say no sponsorship, or ask for US citizenship, a green card or a clearance."),
@@ -64,6 +71,8 @@ export const findJobs = tool({
       return { listed: saved.length, jobs: saved.map((j) => jobBrief(j, now)), ...(saved.length === 0 ? { notes: ["No jobs are saved yet. save_job saves one."] } : {}) };
     }
     await ctx.progress("reading company job boards");
+    // Where the user lives, from their facts file: a remote search keeps the jobs open to people in that country.
+    const home = await ctx.profile().then((p) => p.contact["location"]?.trim() || null, () => null);
     const result = await ctx.findLive(
       {
         ...(args.query !== undefined ? { query: args.query } : {}),
@@ -72,6 +81,8 @@ export const findJobs = tool({
         ...(args.companies ? { companies: args.companies } : {}),
         ...(args.location !== undefined ? { location: args.location } : {}),
         ...(args.remote !== undefined ? { remote: args.remote } : {}),
+        ...(args.work_place !== undefined ? { workPlace: args.work_place } : {}),
+        ...(home ? { home } : {}),
         ...(args.posted_within_days !== undefined ? { postedWithinDays: args.posted_within_days } : {}),
         ...(args.older_than_days !== undefined ? { olderThanDays: args.older_than_days } : {}),
         ...(args.min_pay !== undefined ? { minPay: args.min_pay } : {}),
@@ -91,7 +102,8 @@ export const findJobs = tool({
       ...result.notes,
       ...(undated > 0 ? [`${undated} of these have no posting date: their job board did not give one.`] : []),
       ...(args.sponsors_visa || args.welcomes_opt_cpt ? ["Visa filters list only postings whose own words say so. Many postings say nothing about visas; those are left out, not ruled out."] : []),
-      ...(jobs.length === 0 ? ["Nothing matched. Fewer filters or other words may find more."] : []),
+      // When the companies asked for could not be read, the notes above already say why; no jobs is not "none matched".
+      ...(jobs.length === 0 && !result.askedUnread ? ["No open jobs matched this search right now. Try fewer filters, a broader job title, or a nearby city or remote."] : []),
     ];
     return {
       listed: jobs.length,

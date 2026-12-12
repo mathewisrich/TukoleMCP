@@ -1,7 +1,8 @@
 import { anyOf, passes } from "../filters.ts";
 import { scoreJob, scoreProfile, type ScoreProfile } from "../score.ts";
-import { extractFacts, type JobFlag } from "../text.ts";
-import { ENTRY, genericRemote, NOT_MAKER, NOT_SOFTWARE, placeMatches, type Plan, type Term } from "./query.ts";
+import { currencyName, extractFacts, type JobFlag } from "../text.ts";
+import { namesNowhere, opensTo } from "./countries.ts";
+import { ENTRY, NOT_MAKER, NOT_SOFTWARE, placeMatches, type Plan } from "./query.ts";
 import type { Pay } from "./types.ts";
 
 /**
@@ -17,6 +18,8 @@ export interface Candidate {
   /** Names the company goes by here, in lower case: the board's token, the name the board states, the name on the list. */
   companyNames: string[];
   location: string;
+  /** Every country a remote job is open to, when its source lists more than the location names. */
+  countries?: string[];
   remote: boolean;
   postedAt: Date | null;
   /** Pay as the board states it, when it does. */
@@ -37,7 +40,8 @@ export interface Facts {
 }
 
 export type Verdict =
-  | { kind: "reject"; reason: string }
+  /** payIn: the currency the job states its pay in, when that is why it was left out (pay is compared only within one currency). */
+  | { kind: "reject"; reason: string; payIn?: string }
   | { kind: "pending"; needs: string[]; matched: string[] }
   | { kind: "accept"; matched: string[] };
 
@@ -52,7 +56,7 @@ export function factsOf(c: Candidate): Facts | null {
   const facts = extractFacts(c.description, c.hadHiddenText);
   return {
     flags: facts.flags,
-    pay: c.pay ?? (facts.pay ? { ...facts.pay, currency: "USD" } : null),
+    pay: c.pay ?? facts.pay,
     yearsRequired: facts.yearsRequired,
   };
 }
@@ -60,8 +64,6 @@ export function factsOf(c: Candidate): Facts | null {
 /** The posting is open to someone who needs a visa: it says it sponsors, or welcomes OPT or CPT without also saying no. */
 export const opensToVisas = (flags: readonly JobFlag[]): boolean =>
   flags.includes("sponsors_visa") || (flags.includes("welcomes_opt_cpt") && !flags.includes("no_sponsorship"));
-
-const usdTop = (pay: Pay | null): number | null => (pay && (pay.currency || "USD").toUpperCase() === "USD" ? pay.max || pay.min : null);
 
 /**
  * Judges a job. `factsNow` gives factsOf(c), worked out once and only when a
@@ -161,12 +163,20 @@ export function judge(c: Candidate, plan: Plan, now: Date, factsNow: () => Facts
     else return reject(`not a ${d.label} company`);
   }
 
-  // Place.
-  if (plan.remote && !(c.remote || /\bremote\b/i.test(c.location))) return reject("not remote");
+  // Where the work is done: remote, hybrid or on-site.
+  const remoteJob = c.remote || /\bremote\b/i.test(c.location);
+  const workPlace = workPlaceCheck(c, plan, remoteJob);
+  if (workPlace === NEEDS_POSTING) {
+    if (text === null) needs.push("hybrid");
+    else if (!HYBRID_TEXT.test(text)) return reject("posting does not say hybrid");
+  } else if (workPlace !== null) return reject(workPlace);
+
+  // Place. A remote job counts when it is in the place asked for, or open to people in its country ("Remote (UK)"
+  // is not open to someone in Chicago), or to people where the user lives when no place was asked for.
   if (plan.place) {
     const here = placeMatches(plan.place, c.location);
-    if (plan.remote ? !(here || genericRemote(c.location)) : !here) return reject(`not in ${plan.place.label}`);
-  }
+    if (plan.remote && remoteJob ? !(here || remoteOpen(plan, openWhere(c))) : !here) return reject(`not in ${plan.place.label}`);
+  } else if (plan.openTo && remoteJob && !opensTo(plan.openTo, openWhere(c))) return reject(`not open to people in ${plan.openTo.label}`);
 
   // Dates. A board that gives no date cannot pass a date filter.
   if (plan.postedWithinDays !== null || plan.olderThanDays !== null) {
@@ -176,13 +186,15 @@ export function judge(c: Candidate, plan: Plan, now: Date, factsNow: () => Facts
     if (plan.olderThanDays !== null && age <= plan.olderThanDays) return reject(`posted ${Math.floor(age)} days ago`);
   }
 
-  // Pay: the board's figure, or the posting's.
+  // Pay: the board's figure, or the posting's, compared only in the currency asked for. Nothing is converted.
   if (plan.minPay !== null) {
-    const top = usdTop(factsNow()?.pay ?? c.pay);
-    if (top !== null) {
-      if (top < plan.minPay) return reject("pays less than asked");
+    const pay: Pay | null = factsNow()?.pay ?? c.pay;
+    if (pay) {
+      const currency = (pay.currency || "USD").toUpperCase();
+      if (currency !== plan.payCurrency) return { kind: "reject", reason: `states pay in ${currencyName(currency)}`, payIn: currency };
+      if ((pay.max || pay.min) < plan.minPay) return reject("pays less than asked");
     } else if (text === null) needs.push("pay");
-    else return reject("states no yearly pay in US dollars");
+    else return reject("states no yearly pay");
   }
 
   // Visas: only the posting's own words count.
@@ -208,6 +220,42 @@ export function judge(c: Candidate, plan: Plan, now: Date, factsNow: () => Facts
 }
 
 const squash = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]+/g, "");
+
+/** Where a remote job is open to: its location, or every country its source lists. */
+const openWhere = (c: Candidate): string => (c.countries?.length ? `Remote · ${c.countries.join(", ")}` : c.location);
+
+/** "Hybrid" in a job's place or title. "Hybrid cloud" and "hybrid apps" are kinds of work, not a place. */
+const HYBRID = /\bhybrid\b(?![\s-]+(?:cloud|clouds|apps?|applications?|mobile|vehicles?|cars?|electric|systems?|models?|integration|infrastructure)\b)/i;
+/**
+ * A posting that says the job is hybrid: "a hybrid role", "hybrid work schedule", "(Hybrid)", "Hybrid - Austin",
+ * "three days a week in the office". "Hybrid cloud" is not one.
+ */
+const HYBRID_TEXT =
+  /\bhybrid[\s-]+(?:work(?:ing)?|schedule|role|position|arrangement|setup|set-up|policy|opportunity|workplace|office|in[\s-]office|on[\s-]?site)\b|\b(?:is|are|be|this)\s+(?:a\s+)?hybrid\b(?![\s-]+cloud)|\(\s*hybrid\s*\)|\bhybrid\s*[:|–-]\s|\b(?:[1-4]|one|two|three|four)(?:\s*(?:-|to|or)\s*(?:[2-5]|two|three|four|five))?\s+days?\s+(?:a|per|each)\s+week\s+(?:in|at)\s+(?:the|our|an?)\s+(?:office|studio|hq|headquarters)\b|\b(?:in|at)\s+(?:the|our)\s+office\s+(?:[1-4]|one|two|three|four)(?:\s*(?:-|to|or)\s*(?:[2-5]|two|three|four|five))?\s+days?\b/i;
+/** Only the posting can say whether the job is hybrid. */
+const NEEDS_POSTING = "needs posting";
+
+/**
+ * Whether a job is done where the plan asks: null when it is, the reason when it is not, or NEEDS_POSTING when only
+ * its posting can say it is hybrid. A job is remote when the board marks it so or its place says remote, hybrid when
+ * its place or title says hybrid, and otherwise taken to be on-site: boards seldom say when a job is hybrid.
+ */
+function workPlaceCheck(c: Candidate, plan: Plan, remote: boolean): string | null {
+  const wants = plan.workPlaces;
+  if (wants.length === 0) return null;
+  const hybrid = HYBRID.test(c.location) || HYBRID.test(c.title);
+  if ((remote && wants.includes("remote")) || (hybrid && wants.includes("hybrid"))) return null;
+  if (!wants.includes("hybrid") && !wants.includes("on-site")) return "not remote";
+  if (hybrid) return "a hybrid job";
+  if (remote) return "a remote job";
+  return wants.includes("on-site") ? null : NEEDS_POSTING;
+}
+
+/** A remote job's place opens it to the user: they said anywhere, or it is open to their country, or (when that is not known) it names nowhere. */
+function remoteOpen(plan: Plan, location: string): boolean {
+  if (plan.anywhere) return true;
+  return plan.openTo ? opensTo(plan.openTo, location) : namesNowhere(location);
+}
 
 const ENTRY_ALL = new RegExp(ENTRY.text.source, "gi");
 const TURNED = /\b(?:not|no|never|isn['’]?t|aren['’]?t|won['’]?t|nor)\b/i;
@@ -239,15 +287,19 @@ function postingPasses(text: string, plan: Plan): boolean {
 
 /** The score profile for a plan: the asked-for words count as the top role match, the asked-for place as the top place. */
 export function profileFor(plan: Plan): ScoreProfile {
-  const titleWords = (plan.fields.length > 0 ? plan.fields : plan.roles.length > 0 ? plan.roles : plan.topics).flatMap((t: Term) => t.alts);
-  return scoreProfile(titleWords.slice(0, 60), plan.place?.alts ?? []);
+  const terms = (plan.fields.length > 0 ? plan.fields : plan.roles.length > 0 ? plan.roles : plan.topics).slice(0, 20);
+  // Each term's own title pattern, so a title that says its words in any order ("Analyst, FP&A") counts.
+  const role = terms.length === 0 ? null : new RegExp(terms.map((t) => `(?:${t.title.source})`).join("|"), "i");
+  return { role, place: scoreProfile([], plan.place?.alts ?? []).place };
 }
 
 /** A score out of about 140: the job score out of 100, and points for the words matched and for a direct search hit. */
 export function rank(c: Candidate, plan: Plan, profile: ScoreProfile, now: Date, facts: Facts | null, matched: readonly string[]): { score: number; why: string[] } {
   const base = scoreJob({ title: c.title, location: c.location, remote: c.remote, postedAt: c.postedAt }, profile, now);
   const inTitle = [...plan.fields, ...plan.topics, ...plan.domains].filter((t) => t.title.test(c.title)).length;
-  let extra = Math.min(16, 8 * inTitle) + Math.min(9, 3 * matched.length);
+  // A title that names the job asked for exactly ("Staff Accountant" for a staff accountant) before its variants ("Accountant II").
+  const exact = plan.roles.filter((r) => r.named?.test(c.title)).length;
+  let extra = Math.min(16, 8 * inTitle) + Math.min(9, 3 * matched.length) + Math.min(8, 4 * exact);
   const why = base.parts.filter((p) => p.points > 0).map((p) => `${p.name}: ${p.reason}`);
   if (c.hit) {
     extra += 10;

@@ -1,10 +1,11 @@
-import type { AtsKind } from "../ats.ts";
+import { ATS_NAMES, type AtsKind } from "../ats.ts";
 import { guessTokens } from "../board-urls.ts";
 import { BusyError, ChallengedError } from "../feeds/http.ts";
 import type { SearchResult } from "../../web/search.ts";
 import type { Board, FeedJob, JobText } from "../feeds/types.ts";
 import type { Listing } from "../listings.ts";
 import type { ScoreProfile } from "../score.ts";
+import { currencyName } from "../text.ts";
 import {
   boardKey,
   boardsFromHits,
@@ -21,7 +22,7 @@ import {
   type BoardRef,
   type SeedIndex,
 } from "./boards.ts";
-import { LiveCache } from "./cache.ts";
+import { CACHE_TTL_MS, LiveCache } from "./cache.ts";
 import { Limiter } from "./limiter.ts";
 import { factsOf, judge, profileFor, rank, type Candidate, type Facts, type Verdict } from "./match.ts";
 import { makePlan, type Plan } from "./query.ts";
@@ -38,7 +39,8 @@ import type { LiveDeps, LiveJob, LiveRequest, LiveResult, LiveStats, Origin } fr
  * boards from the list are read widely. Reads run at once, at most four at a
  * time against one job system; when the deadline comes, what is done is
  * returned with a note naming what was not. Workday, quick to turn readers
- * away, gets two at a time and is searched for the request's words.
+ * away, gets two at a time; it and the systems whose boards are too large to
+ * read in time (Eightfold, Avature) are searched for the request's words.
  */
 
 /** At most this many requests at once against one job system, listing feed or search service. */
@@ -67,12 +69,26 @@ const PRIORITY = { asked: 100, hit: 90, listing: 70 } as const;
 
 type BoardState = "queued" | "reading" | "read" | "empty" | "failed" | "skipped";
 
+/**
+ * Why a board was not read. busy: it asked Tukole to slow down. check: it asked for a browser check. no answer: it
+ * sent no list of jobs. paused: its job system stopped answering during this search. timed out: still being read at
+ * the deadline. not reached: still waiting its turn at the deadline.
+ */
+type Trouble = "busy" | "check" | "no answer" | "paused" | "timed out" | "not reached";
+/** What the cache keeps for a board that could not be read a few minutes ago. Older entries say only true. */
+type Failed = "busy" | "check" | "no answer" | true;
+
 interface PlannedBoard {
   ref: BoardRef;
   state: BoardState;
   targeted: boolean;
   /** Seed's last count; a board that had jobs and now fails says the job system may be refusing. */
   hadJobs: boolean;
+  /** A board a company asked for by name might have, guessed from its name; most such guesses do not exist. */
+  guessed: boolean;
+  trouble: Trouble | null;
+  /** The trouble was a few minutes ago, as the cache says, so the board was not asked this time. */
+  lately: boolean;
 }
 
 interface Task {
@@ -95,6 +111,14 @@ interface Item {
 }
 
 const hostOf = (ats: AtsKind): string => `ats:${ats}`;
+/** A listing's company is the board's: the same name, or one begins the other ("Upstart" and "Upstart Network"). */
+function sameCompany(board: Candidate, listing: Candidate): boolean {
+  const theirs = squash(listing.company);
+  if (theirs.length < 2) return false;
+  return [board.company, ...board.companyNames].map(squash).some((ours) => ours === theirs || (Math.min(ours.length, theirs.length) >= 4 && (ours.startsWith(theirs) || theirs.startsWith(ours))));
+}
+/** One job, however many places list it: its company, title and place. */
+const jobKey = (c: Candidate): string => `${squash(c.company)}|${squash(c.title)}|${squash(c.location)}`;
 const withDates = <T extends { postedAt?: Date | string | null }>(row: T): T =>
   row.postedAt && typeof row.postedAt === "string" ? { ...row, postedAt: new Date(row.postedAt) } : row;
 
@@ -121,11 +145,11 @@ class Run {
   textsOverBudget = 0;
   /** Web results on job systems not read live (SKIP_LIVE). */
   leftAloneHits = 0;
-  /** Boards that asked Tukole to slow down or to pass a browser check, and were left alone. */
-  readonly turnedAway = new Set<string>();
+  /** Jobs left out because they state pay only in a currency other than the one asked for, by job, with that currency. */
+  readonly otherCurrency = new Map<string, string>();
+  /** Remote jobs left out because they are only for people in other countries than the one the user lives in. */
+  readonly otherCountries = new Set<string>();
   stopReason: "deadline" | "enough" | "done" | null = null;
-  /** What was still going when the search stopped. */
-  stillReading: string[] = [];
   private wake: () => void = () => undefined;
 
   constructor(plan: Plan, deps: LiveDeps, index: SeedIndex, request: LiveRequest, started: number) {
@@ -160,6 +184,8 @@ class Run {
     });
     const left = this.plan.deadlineMs - MARGIN_MS - (performance.now() - this.started);
     const timer = setTimeout(() => this.halt("deadline"), Math.max(0, left));
+    // How the query's words were read: a negation left out, a word not used.
+    this.notes.push(...this.plan.notes);
     try {
       if (this.sources.has("web")) {
         if (this.deps.webSearch) for (const domains of SEARCH_DOMAINS) this.search(domains);
@@ -191,9 +217,12 @@ class Run {
       if (board.state === "reading") {
         if (reason === "deadline") {
           this.stats.boards.timedOut++;
-          this.stillReading.push(`${board.ref.name ?? nameFromToken(board.ref.ats, board.ref.token)} (${board.ref.ats})`);
+          board.trouble = "timed out";
         } else this.stats.boards.notReached++;
-      } else if (board.state === "queued") this.stats.boards.notReached++;
+      } else if (board.state === "queued") {
+        this.stats.boards.notReached++;
+        if (reason === "deadline") board.trouble = "not reached";
+      }
     }
     for (const task of this.tasks) {
       if (task.state !== "running" || reason !== "deadline") continue;
@@ -320,13 +349,14 @@ class Run {
           this.planBoard(
             { ats, token, name: null, tags: [], jobs: null, priority: PRIORITY.asked - 15, origins: new Set<Origin>(["boards"]), hitIds: new Set(), why: `a likely board for ${want}` },
             true,
+            true,
           );
         }
       }
     }
   }
 
-  private planBoard(ref: BoardRef, targeted: boolean): void {
+  private planBoard(ref: BoardRef, targeted: boolean, guessed = false): void {
     const key = boardKey(ref.ats, ref.token);
     const existing = this.boards.get(key);
     if (existing) {
@@ -340,11 +370,11 @@ class Run {
     } else {
       this.stats.boards.planned++;
       if (SKIP_LIVE.has(ref.ats)) {
-        this.boards.set(key, { ref, state: "skipped", targeted, hadJobs: false });
+        this.boards.set(key, { ref, state: "skipped", targeted, hadJobs: false, guessed, trouble: null, lately: false });
         this.stats.boards.skipped++;
         return;
       }
-      this.boards.set(key, { ref, state: "queued", targeted, hadJobs: (ref.jobs ?? 0) > 0 });
+      this.boards.set(key, { ref, state: "queued", targeted, hadJobs: (ref.jobs ?? 0) > 0, guessed, trouble: null, lately: false });
     }
     this.track("board", targeted, hostOf(ref.ats), ref.priority, (signal) => this.readOne(key, signal), this.boards.get(key));
   }
@@ -355,6 +385,7 @@ class Run {
     const { ref } = planned;
     if (this.paused.has(ref.ats)) {
       planned.state = "skipped";
+      planned.trouble = "paused";
       this.stats.boards.skipped++;
       return;
     }
@@ -364,10 +395,13 @@ class Run {
     const cacheKey = `${ref.ats}:${ref.token.toLowerCase()}:${withText ? "text" : "list"}${words ? `:${words.toLowerCase()}` : ""}`;
     let board = await this.cachedBoard(cacheKey);
     if (this.stopped) return;
-    if (!board && (await this.cache?.get<true>("none", boardKey(ref.ats, ref.token)))) {
-      if (this.stopped) return;
+    const failedLately = board ? null : await this.cache?.get<Failed>("none", boardKey(ref.ats, ref.token));
+    if (this.stopped) return;
+    if (failedLately) {
       this.stats.cacheHits++;
       planned.state = "failed";
+      planned.trouble = failedLately === true ? "no answer" : failedLately;
+      planned.lately = true;
       this.stats.boards.failed++;
       return;
     }
@@ -378,14 +412,16 @@ class Run {
       } catch (err) {
         board = null;
         if (signal.aborted) return;
-        if (err instanceof BusyError || err instanceof ChallengedError) this.turnedAway.add(ref.name ?? nameFromToken(ref.ats, ref.token));
+        if (err instanceof BusyError) planned.trouble = "busy";
+        else if (err instanceof ChallengedError) planned.trouble = "check";
       }
       if (this.stopped) return;
       if (!board) {
         planned.state = "failed";
+        planned.trouble ??= "no answer";
         this.stats.boards.failed++;
         this.failed(ref.ats, planned.hadJobs);
-        void this.cache?.set("none", boardKey(ref.ats, ref.token), true);
+        void this.cache?.set<Failed>("none", boardKey(ref.ats, ref.token), planned.trouble === "busy" || planned.trouble === "check" ? planned.trouble : "no answer");
         return;
       }
       this.failuresInARow.set(ref.ats, 0);
@@ -464,10 +500,13 @@ class Run {
   }
 
   private judge(item: Item): Verdict {
-    return judge(item.c, this.plan, this.now, () => {
+    const verdict = judge(item.c, this.plan, this.now, () => {
       if (item.facts === undefined) item.facts = factsOf(item.c);
       return item.facts;
     });
+    if (verdict.kind === "reject" && verdict.payIn) this.otherCurrency.set(jobKey(item.c), verdict.payIn);
+    if (verdict.kind === "reject" && this.plan.openToFromHome && verdict.reason === `not open to people in ${this.plan.openTo?.label}`) this.otherCountries.add(jobKey(item.c));
+    return verdict;
   }
 
   private askText(item: Item, planned: PlannedBoard, job: FeedJob): void {
@@ -541,6 +580,7 @@ class Run {
           company: listing.company || name,
           companyNames: [listing.company.toLowerCase()].filter(Boolean),
           location: listing.location,
+          ...(listing.countries ? { countries: listing.countries } : {}),
           remote: listing.remote,
           postedAt: listing.postedAt,
           pay: listing.pay,
@@ -549,7 +589,8 @@ class Run {
           tags: [],
           hit: false,
         };
-        const item: Item = { c, url: listing.url, source: { kind: "listing", feed: listing.source || name }, origins: new Set<Origin>(["listings"]), verdict: { kind: "reject", reason: "" }, facts: undefined, boardKey: null };
+        const source: LiveJob["source"] = { kind: "listing", feed: listing.source || name, ...(listing.applyUrl ? { applyUrl: listing.applyUrl } : {}) };
+        const item: Item = { c, url: listing.url, source, origins: new Set<Origin>(["listings"]), verdict: { kind: "reject", reason: "" }, facts: undefined, boardKey: null };
         item.verdict = this.judge(item);
         if (item.verdict.kind !== "reject") this.items.set(`listing:${name}:${i}:${listing.url}`, item);
       }
@@ -571,7 +612,7 @@ class Run {
       if (item.facts === undefined) item.facts = factsOf(item.c);
       const { score, why } = rank(item.c, this.plan, this.profile, this.now, item.facts, item.verdict.matched);
       // The same job from a listing feed and from its company's board, or on two boards: kept once, the company's own first.
-      const key = `${squash(item.c.company)}|${squash(item.c.title)}|${squash(item.c.location)}`;
+      const key = jobKey(item.c);
       const seen = best.get(key);
       const own = (i: Item): number => (i.source.kind === "board" ? 2 : 0) + (i.c.description !== null ? 1 : 0);
       if (seen) {
@@ -580,6 +621,24 @@ class Run {
         for (const origin of seen.item.origins) item.origins.add(origin);
       }
       best.set(key, { item, score, why, matched: item.verdict.matched });
+    }
+    // A listing feed writes a job's place its own way ("Remote · United States" for "United States | Remote"), so
+    // the same company and title on the company's own board is the same job: kept once, with the board's link.
+    // Two feeds listing one job keep the first.
+    const boards = new Map<string, Item[]>();
+    for (const { item } of best.values()) {
+      if (item.source.kind !== "board") continue;
+      const title = squash(item.c.title);
+      boards.set(title, [...(boards.get(title) ?? []), item]);
+    }
+    const listed = new Set<string>();
+    for (const [key, entry] of best) {
+      if (entry.item.source.kind !== "listing") continue;
+      const twin = (boards.get(squash(entry.item.c.title)) ?? []).find((board) => sameCompany(board.c, entry.item.c));
+      const again = `${squash(entry.item.c.company)}|${squash(entry.item.c.title)}`;
+      if (twin) for (const origin of entry.item.origins) twin.origins.add(origin);
+      if (twin || listed.has(again)) best.delete(key);
+      else listed.add(again);
     }
     const ranked = [...best.values()].sort(
       (a, b) => b.score - a.score || (b.item.c.postedAt?.getTime() ?? 0) - (a.item.c.postedAt?.getTime() ?? 0) || a.item.c.title.localeCompare(b.item.c.title),
@@ -626,35 +685,110 @@ class Run {
     return { jobs, pending };
   }
 
-  writeNotes(jobs: LiveJob[], pending: { jobs: number; needs: Map<string, number> }): void {
+  /** The boards planned for a company asked for by name: its own, and the ones guessed for it. */
+  private boardsFor(want: string): PlannedBoard[] {
+    const key = squash(want);
+    return [...this.boards.values()].filter((b) =>
+      [b.ref.name ?? "", b.ref.token, nameFromToken(b.ref.ats, b.ref.token)].some((name) => squash(name) === key || (key.length >= 4 && squash(name).includes(key))),
+    );
+  }
+
+  /** One line on why a company asked for by name could not be read, or null when one of its boards was. */
+  private unreadLine(want: string, boards: readonly PlannedBoard[]): string | null {
+    if (boards.length === 0 || boards.some((b) => b.trouble === null)) return null;
+    // Its own board says most; a guess that is not there says only that the company has no board by that name.
+    const board = boards.find((b) => !b.guessed) ?? boards.find((b) => b.trouble !== "no answer");
+    if (!board) {
+      const systems = [...new Set(boards.map((b) => ATS_NAMES[b.ref.ats]))];
+      const listed = systems.length > 1 ? `${systems.slice(0, -1).join(", ")} or ${systems.at(-1)}` : systems[0];
+      return `Tukole knows no job board for ${want}, and found none by that name on ${listed}.`;
+    }
+    const where = `the ${want} job board on ${ATS_NAMES[board.ref.ats]}`;
+    const seconds = Math.round(this.plan.deadlineMs / 1000);
+    const limit = `this search's ${seconds} second${seconds === 1 ? "" : "s"}`;
+    const leftAlone = `so it is left alone for up to ${Math.round(CACHE_TTL_MS.none / 60_000)} minutes`;
+    if (board.lately) {
+      if (board.trouble === "busy") return `Could not read ${where} just now: it asked Tukole to slow down a few minutes ago, ${leftAlone}.`;
+      if (board.trouble === "check") return `Could not read ${where}: it asked for a browser check a few minutes ago, which Tukole never tries to pass. Its jobs are on the company's own careers site.`;
+      return `Could not read ${where}: it did not answer when Tukole tried it a few minutes ago, ${leftAlone}. A fresh search asks it again.`;
+    }
+    switch (board.trouble) {
+      case "busy":
+        return `Could not read ${where} just now: it asked Tukole to slow down, so Tukole left it alone. Asking again in a few minutes may work.`;
+      case "check":
+        return `Could not read ${where}: it asked for a browser check, which Tukole never tries to pass. Its jobs are on the company's own careers site.`;
+      case "paused":
+        return `Could not read ${where}: ${ATS_NAMES[board.ref.ats]} stopped answering during this search.`;
+      case "timed out":
+        return `Could not read ${where} in time: it was still answering when ${limit} were up.`;
+      case "not reached":
+        return `Could not reach ${where} before ${limit} were up.`;
+      default:
+        return `Could not read ${where}: it did not send its list of jobs.`;
+    }
+  }
+
+  /** Writes the notes. Says whether companies were asked for by name and none of them could be read. */
+  writeNotes(pending: { jobs: number; needs: Map<string, number> }): boolean {
     const s = this.stats;
-    const seconds = (ms: number): string => `${Math.round(ms / 100) / 10} s`;
+    // Companies asked for by name come first: one line each for those whose boards could not be read, which then
+    // are not named again below.
+    const explained = new Set<PlannedBoard>();
+    let unread = 0;
+    for (const want of this.plan.companies) {
+      const boards = this.boardsFor(want);
+      const line = this.unreadLine(want, boards);
+      if (!line) continue;
+      unread++;
+      this.notes.push(line);
+      for (const board of boards) explained.add(board);
+    }
+    const others = [...this.boards.values()].filter((b) => !explained.has(b));
+    const nameOf = (b: PlannedBoard): string => b.ref.name ?? nameFromToken(b.ref.ats, b.ref.token);
     if (this.stopReason === "deadline") {
-      const named = this.stillReading.slice(0, 6).join(", ");
-      const more = this.stillReading.length > 6 ? ` and ${this.stillReading.length - 6} more` : "";
-      this.notes.push(
-        `Stopped at the ${seconds(this.plan.deadlineMs)} limit with ${s.boards.read} of ${s.boards.planned} boards read.` +
-          (s.boards.timedOut > 0 ? ` Timed out while reading: ${named}${more}.` : "") +
-          (s.boards.notReached > 0 ? ` ${s.boards.notReached} boards were not reached.` : "") +
-          (s.postings.timedOut > 0 ? ` ${s.postings.timedOut} postings were still being read.` : "") +
-          (s.listings.timedOut > 0 ? ` ${s.listings.timedOut} listing feeds did not answer in time.` : ""),
-      );
+      const timedOut = others.filter((b) => b.trouble === "timed out").map((b) => `${nameOf(b)} (${b.ref.ats})`);
+      const notReached = others.filter((b) => b.trouble === "not reached").length;
+      if (timedOut.length + notReached + s.postings.timedOut + s.listings.timedOut > 0) {
+        const more = timedOut.length > 6 ? ` and ${timedOut.length - 6} more` : "";
+        this.notes.push(
+          `Stopped at the ${Math.round(this.plan.deadlineMs / 100) / 10} s limit with ${s.boards.read} of ${s.boards.planned} boards read.` +
+            (timedOut.length > 0 ? ` Timed out while reading: ${timedOut.slice(0, 6).join(", ")}${more}.` : "") +
+            (notReached > 0 ? ` ${notReached} boards were not reached.` : "") +
+            (s.postings.timedOut > 0 ? ` ${s.postings.timedOut} postings were still being read.` : "") +
+            (s.listings.timedOut > 0 ? ` ${s.listings.timedOut} listing feeds did not answer in time.` : ""),
+        );
+      }
     } else if (this.stopReason === "enough" && s.boards.notReached > 0) {
-      this.notes.push(`Stopped once enough jobs matched: ${s.boards.read} boards read, ${s.boards.notReached} more on the list left unread. A narrower request, or a longer deadline, reads further.`);
+      this.notes.push(`Stopped once enough jobs matched: ${s.boards.read} boards read, ${s.boards.notReached} more on the list left unread. Asking for more jobs reads further.`);
     }
     if (pending.jobs > 0) {
       const what = [...pending.needs.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4).map(([need]) => need).join(", ");
       this.notes.push(`${pending.jobs} more jobs passed on their titles, but their postings were not read in time to check ${what}; they are left out.`);
     }
+    const kept = new Set([...this.items.values()].filter((i) => i.verdict.kind === "accept").map((i) => jobKey(i.c)));
+    const otherPay = [...this.otherCurrency].filter(([key]) => !kept.has(key));
+    if (otherPay.length > 0) {
+      const names = [...new Set(otherPay.map(([, code]) => currencyName(code)))].sort((a, b) => a.localeCompare(b));
+      const said = names.length > 1 ? `${names.slice(0, -1).join(", ")} or ${names.at(-1)}` : names[0];
+      const jobs = otherPay.length === 1 ? "1 job was" : `${otherPay.length} jobs were`;
+      this.notes.push(`${jobs} left out because ${otherPay.length === 1 ? "it states its" : "they state their"} pay in ${said}, and this search's pay floor is in ${currencyName(this.plan.payCurrency)}. Tukole does not convert between currencies.`);
+    }
+    if (this.plan.openToFromHome && this.plan.openTo) {
+      const others = this.otherCountries.size;
+      this.notes.push(
+        `Remote jobs are kept only when people where you live can take them: ${this.plan.openTo.label}, from your facts file.` +
+          (others > 0 ? ` ${others} other remote job${others === 1 ? " was" : "s were"} only for people in other countries. Ask for remote jobs "anywhere" to see them.` : ""),
+      );
+    }
     if (this.textsOverBudget > 0) this.notes.push(`${this.textsOverBudget} postings were past this search's reading budget and were not checked.`);
     if (this.leftAloneHits > 0) this.notes.push(`${this.leftAloneHits} web results were on job systems Tukole does not read live; they are left out.`);
-    if (this.turnedAway.size > 0) {
-      const named = [...this.turnedAway].slice(0, 6).join(", ");
-      this.notes.push(`Some boards asked Tukole to slow down or to pass a browser check (${named}). Tukole left them alone and does not try to pass such checks.`);
+    const turnedAway = [...new Set(others.filter((b) => b.trouble === "busy" || b.trouble === "check").map(nameOf))];
+    if (turnedAway.length > 0) {
+      this.notes.push(`Some boards asked Tukole to slow down or to pass a browser check (${turnedAway.slice(0, 6).join(", ")}). Tukole left them alone and does not try to pass such checks.`);
     }
     if (s.searches.length > 0 && s.searches.every((x) => x.provider === null)) this.notes.push("The web search did not answer (out of searches, or a key was refused); the list of boards was used alone.");
     if (s.listings.failed > 0) this.notes.push(`${s.listings.failed} listing feeds did not answer.`);
-    if (jobs.length === 0) this.notes.push("Nothing matched. Fewer words or filters, a wider date range, or a longer deadline may find more.");
+    return unread > 0 && unread === this.plan.companies.length;
   }
 }
 
@@ -669,7 +803,7 @@ export async function findJobs(request: LiveRequest, deps: LiveDeps): Promise<Li
   const run = new Run(plan, deps, index, request, started);
   await run.go();
   const { jobs, pending } = run.result();
-  run.writeNotes(jobs, pending);
+  const askedUnread = run.writeNotes(pending);
   run.stats.ms = Math.round(performance.now() - started);
-  return { jobs, understood, stats: run.stats, notes: run.notes };
+  return { jobs, understood, stats: run.stats, notes: run.notes, ...(askedUnread ? { askedUnread: true as const } : {}) };
 }

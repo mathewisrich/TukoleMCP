@@ -263,6 +263,99 @@ test("a board that asks Tukole to slow down is left alone, and the answer says s
   assert.match(result.notes.join(" "), /asked Tukole to slow down or to pass a browser check \(BusyCo Payments\)\. Tukole left them alone/);
 });
 
+test("pay is compared only within one currency, and the jobs left out for stating pay in another are counted", async () => {
+  const { deps } = fakes({
+    ...BOARDS,
+    "greenhouse:acme": {
+      companyName: "Acme AI",
+      jobs: [
+        job("a1", "Payments Engineer", { pay: null, location: "London", description: "Build payments. Salary £190,000 - £220,000." }),
+        job("a2", "Payments Engineer, Cards", { pay: { min: 200_000, max: 240_000, currency: "EUR" }, location: "Berlin" }),
+      ],
+    },
+  });
+  const dollars = await findJobs({ query: "payments engineer $180k+" }, deps);
+  assert.ok(dollars.jobs.length > 0 && dollars.jobs.every((j) => j.company === "PayCo" && j.pay?.currency === "USD"));
+  assert.ok(
+    dollars.notes.includes("2 jobs were left out because they state their pay in euros or pounds, and this search's pay floor is in US dollars. Tukole does not convert between currencies."),
+    dollars.notes.join("\n"),
+  );
+
+  const pounds = await findJobs({ query: "payments engineer £150k+" }, deps);
+  assert.equal(pounds.understood.payCurrency, "GBP");
+  assert.deepEqual(pounds.jobs.map((j) => [j.title, j.pay]), [["Payments Engineer", { min: 190_000, max: 220_000, currency: "GBP" }]]);
+  assert.match(pounds.notes.join(" "), /left out because they state their pay in euros or US dollars, and this search's pay floor is in pounds/);
+
+  // With no pay floor, nothing is left out for its currency.
+  const any = await findJobs({ query: "payments engineer" }, deps);
+  assert.ok(any.jobs.some((j) => j.pay?.currency === "EUR"));
+  assert.ok(!any.notes.some((n) => /currenc/.test(n)));
+});
+
+/** The notes that are about a company, and whether any note talks of a deadline or says nothing matched. */
+const notesOn = (notes: readonly string[], company: string) => ({
+  about: notes.filter((n) => n.includes(company)),
+  stray: notes.filter((n) => /nothing matched|deadline|stopped at/i.test(n)),
+});
+
+test("an asked-for company whose board was not read is named in one line that says why, with no deadline the caller cannot set", async () => {
+  const named = seed({ workday: [line("busyco/wd1/careers", "BusyCo", 40)] });
+  const { deps } = fakes({ ...BOARDS, "workday:busyco/wd1/careers": "busy", "greenhouse:slowco": "hang" });
+  const at = { ...deps, boardsDir: named.boardsDir, companiesFile: named.companiesFile };
+
+  const busy = await findJobs({ query: "software engineer", companies: ["BusyCo"] }, at);
+  assert.equal(busy.jobs.length, 0);
+  // No jobs here says nothing about what BusyCo has open, and the result says so for find_jobs.
+  assert.equal(busy.askedUnread, true);
+  assert.deepEqual(notesOn(busy.notes, "BusyCo"), {
+    about: ["Could not read the BusyCo job board on Workday just now: it asked Tukole to slow down, so Tukole left it alone. Asking again in a few minutes may work."],
+    stray: [],
+  });
+
+  const slow = await findJobs({ query: "payments engineer", companies: ["SlowCo"], deadlineMs: 2_000 }, at);
+  assert.deepEqual(notesOn(slow.notes, "SlowCo"), {
+    about: ["Could not read the SlowCo job board on Greenhouse in time: it was still answering when this search's 2 seconds were up."],
+    stray: [],
+  });
+
+  const nobody = await findJobs({ query: "software engineer", companies: ["Nobodyco"] }, at);
+  assert.deepEqual(notesOn(nobody.notes, "Nobodyco"), { about: ["Tukole knows no job board for Nobodyco, and found none by that name on Greenhouse, Ashby or Lever."], stray: [] });
+
+  // A company whose board was read, even with nothing that matched, is not unread; nor is a search for no company.
+  const read = await findJobs({ query: "astronaut", companies: ["Acme", "BusyCo"] }, at);
+  assert.deepEqual([read.jobs.length, read.askedUnread], [0, undefined]);
+  assert.equal((await findJobs({ query: "astronaut" }, at)).askedUnread, undefined);
+});
+
+test("an asked-for board that failed a few minutes ago is not asked again, and the answer says so", async () => {
+  const cacheDir = tempDir("tukole-live-cache-");
+  const { deps } = fakes({ ...BOARDS, "greenhouse:acme": "fail" }, { cacheDir });
+  const first = await findJobs({ query: "engineer", companies: ["Acme"] }, deps);
+  assert.deepEqual(notesOn(first.notes, "Acme").about, ["Could not read the Acme job board on Greenhouse: it did not send its list of jobs."]);
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  const second = await findJobs({ query: "engineer", companies: ["Acme"] }, deps);
+  assert.deepEqual(notesOn(second.notes, "Acme"), {
+    about: ["Could not read the Acme job board on Greenhouse: it did not answer when Tukole tried it a few minutes ago, so it is left alone for up to 20 minutes. A fresh search asks it again."],
+    stray: [],
+  });
+});
+
+test("a board that asked Tukole to slow down a few minutes ago is still said to have asked, not to have failed", async () => {
+  const cacheDir = tempDir("tukole-live-cache-");
+  const named = seed({ workday: [line("busyco/wd1/careers", "BusyCo", 40)] });
+  const { deps, reads } = fakes({ ...BOARDS, "workday:busyco/wd1/careers": "busy" }, { cacheDir });
+  const at = { ...deps, boardsDir: named.boardsDir, companiesFile: named.companiesFile };
+  await findJobs({ query: "software engineer", companies: ["BusyCo"] }, at);
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  reads.length = 0;
+  const again = await findJobs({ query: "software engineer", companies: ["BusyCo"] }, at);
+  assert.deepEqual(reads, []);
+  assert.deepEqual(notesOn(again.notes, "BusyCo"), {
+    about: ["Could not read the BusyCo job board on Workday just now: it asked Tukole to slow down a few minutes ago, so it is left alone for up to 20 minutes."],
+    stray: [],
+  });
+});
+
 test("a job on a listing feed and on the company's board is kept once, from the board", async () => {
   const listing: Listing = {
     source: "Remote OK",
@@ -284,6 +377,59 @@ test("a job on a listing feed and on the company's board is kept once, from the 
   assert.equal(same[0]!.source.kind, "board");
   assert.deepEqual(same[0]!.foundBy, ["boards", "listings"]);
   assert.deepEqual(result.jobs.find((j) => j.company === "Elsewhere")?.source, { kind: "listing", feed: "Remote OK" });
+});
+
+test("a job a listing feed gives with another place or company spelling is still the company's own job, kept once with its board link", async () => {
+  // Himalayas names the countries a remote job is open to; the board names its own place, and the company its full name.
+  const listing: Listing = {
+    source: "Himalayas",
+    title: "Backend Engineer, Payments",
+    company: "PayCo Inc.",
+    url: "https://himalayas.example.test/payco/1",
+    location: "Remote · United States",
+    remote: true,
+    postedAt: daysAgo(1),
+    description: "Payments APIs.",
+    hadHiddenText: false,
+    pay: null,
+  };
+  const again: Listing = { ...listing, source: "Remote OK", company: "PayCo", url: "https://remoteok.example.test/9", location: "US Only" };
+  const twice: Listing = { ...listing, title: "Payments Platform Engineer", company: "Elsewhere", url: "https://himalayas.example.test/elsewhere/1" };
+  const { deps } = fakes(BOARDS, { listings: [["Himalayas", async () => [listing, twice, { ...twice, url: "https://himalayas.example.test/elsewhere/2" }]], ["Remote OK", async () => [again]]] });
+  const result = await findJobs({ query: "payments engineer" }, deps);
+  const same = result.jobs.filter((j) => j.title === "Backend Engineer, Payments");
+  assert.equal(same.length, 1);
+  assert.equal(same[0]!.source.kind, "board");
+  assert.equal(same[0]!.url, "https://jobs.example.test/p1");
+  assert.deepEqual(same[0]!.foundBy, ["boards", "listings"]);
+  // The same job listed twice by one feed is shown once.
+  assert.equal(result.jobs.filter((j) => j.company === "Elsewhere").length, 1);
+});
+
+test("a remote search keeps jobs open to the country in the user's facts file, and says how many it left out", async () => {
+  const board = (location: string, id: string): FeedJob => job(id, "Payments Engineer", { location });
+  const { deps } = fakes({ ...BOARDS, "ashby:payco": { companyName: null, jobs: [board("Remote - US", "u1"), board("Remote (UK)", "k1"), board("Remote, India", "i1"), board("Remote", "w1")] } });
+  const result = await findJobs({ query: "payments engineer", remote: true, home: "Chicago, IL" }, deps);
+  assert.deepEqual(result.jobs.filter((j) => j.company === "PayCo").map((j) => j.location).sort(), ["Remote", "Remote - US"]);
+  assert.equal(result.understood.remoteOpenTo, "United States");
+  assert.ok(result.notes.some((n) => n.includes("people where you live can take them: United States, from your facts file") && n.includes("2 other remote jobs were only for people in other countries")), result.notes.join("\n"));
+  const anywhere = await findJobs({ query: "payments engineer anywhere", remote: true, home: "Chicago, IL" }, deps);
+  assert.equal(anywhere.jobs.filter((j) => j.company === "PayCo").length, 4);
+});
+
+test("a search that says not remote leaves remote jobs out, on-site and hybrid are filters, and the notes say what was not used", async () => {
+  // Distinct titles: the same title, company and place is one job, kept once.
+  const at = (id: string, location: string, over: Partial<FeedJob> = {}): FeedJob => job(id, `Payments Engineer ${id}`, { location, remote: /remote/i.test(location), ...over });
+  const jobs = [at("r1", "Remote - US"), at("o1", "Austin, TX"), at("h1", "Austin, TX (Hybrid)"), at("h2", "Austin, TX", { description: "A hybrid role: three days a week in the office." })];
+  const { deps } = fakes({ ...BOARDS, "ashby:payco": { companyName: null, jobs } });
+  const ids = (result: Awaited<ReturnType<typeof findJobs>>): string[] => result.jobs.filter((j) => j.company === "PayCo").map((j) => j.source.kind === "board" ? j.source.externalId : "").sort();
+  const notRemote = await findJobs({ query: "payments engineer not remote part time" }, deps);
+  assert.deepEqual(ids(notRemote), ["h1", "h2", "o1"]);
+  assert.equal(notRemote.understood.workPlace, "hybrid or on-site");
+  assert.ok(notRemote.notes.some((n) => n.startsWith('I did not use "part time"')), notRemote.notes.join("\n"));
+  assert.deepEqual(ids(await findJobs({ query: "payments engineer", workPlace: "on-site" }, deps)), ["h2", "o1"]);
+  assert.deepEqual(ids(await findJobs({ query: "hybrid payments engineer" }, deps)), ["h1", "h2"]);
+  assert.deepEqual(ids(await findJobs({ query: "payments engineer", remote: true }, deps)), ["r1"]);
 });
 
 test("postings listed without their text are read one by one, and their own words decide", async () => {

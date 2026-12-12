@@ -8,7 +8,7 @@ import { applyUrl } from "./apply-url.ts";
 import type { AtsKind } from "./ats.ts";
 import { boardsIn } from "./board-urls.ts";
 import { jobText, NEEDS_TEXT_REQUEST, readBoard } from "./feeds.ts";
-import { jobPostingData, postingOwner, postingText, request, str } from "./feeds/http.ts";
+import { jobPostingData, MAX_PAGE_BYTES, plain, postingOwner, postingText, request, str } from "./feeds/http.ts";
 import { hitIds, nameFromToken } from "./live/boards.ts";
 import { liveDeps } from "./live/deps.ts";
 import { findJobs } from "./live/search.ts";
@@ -70,7 +70,7 @@ export function offlineFinder(data: OfflineJobs, now: () => Date): FindLive {
         (!request.location || j.location.toLowerCase().includes(request.location.toLowerCase())) &&
         (request.postedWithinDays === undefined || (ageDays !== null && ageDays <= request.postedWithinDays)) &&
         (request.olderThanDays === undefined || (ageDays !== null && ageDays > request.olderThanDays)) &&
-        (!request.minPay || (j.pay?.max ?? 0) >= request.minPay) &&
+        (!request.minPay || (j.pay?.currency === "USD" && j.pay.max >= request.minPay)) &&
         (!request.sponsorsVisa || j.flags.includes("sponsors_visa") || (j.flags.includes("welcomes_opt_cpt") && !j.flags.includes("no_sponsorship"))) &&
         (!request.welcomesOptCpt || j.flags.includes("welcomes_opt_cpt")) &&
         (!request.excludeCitizenOnlyAndNoSponsorship || !j.flags.some((f) => ["citizenship", "clearance", "citizen_or_pr", "no_sponsorship"].includes(f))) &&
@@ -83,8 +83,9 @@ export function offlineFinder(data: OfflineJobs, now: () => Date): FindLive {
       jobs: limited,
       understood: {
         words: request.query ?? "", roles: [], fields: [], domains: [], topics: [], topicsAny: false, level: null, companies: request.companies ?? [], companyHints: [],
-        titleHas: request.titleHas ?? [], titleLacks: request.titleLacks ?? [], location: request.location ?? null, remote: request.remote ?? false,
+        titleHas: request.titleHas ?? [], titleLacks: request.titleLacks ?? [], location: request.location ?? null, remote: request.remote ?? false, remoteOpenTo: null,
         postedWithinDays: request.postedWithinDays ?? null, olderThanDays: request.olderThanDays ?? null, minPay: request.minPay ?? null,
+        payCurrency: request.minPay ? "USD" : null,
         sponsorsVisa: request.sponsorsVisa ?? false, welcomesOptCpt: request.welcomesOptCpt ?? false,
         excludeCitizenOnlyAndNoSponsorship: request.excludeCitizenOnlyAndNoSponsorship ?? false, postingHas: request.postingHas ?? [],
         postingLacks: request.postingLacks ?? [], limit: request.limit ?? 20, deadlineMs: 0,
@@ -113,7 +114,7 @@ export function fromLive(j: LiveJob): NewJob {
     location: j.location,
     remote: j.remote,
     url: j.url,
-    applyUrl: applyUrl(ats, j.url),
+    applyUrl: j.source.kind === "listing" && j.source.applyUrl ? j.source.applyUrl : applyUrl(ats, j.url),
     postedAt: j.postedAt,
     payMin: j.pay?.min ?? null,
     payMax: j.pay?.max ?? null,
@@ -141,17 +142,38 @@ export type ReadLink = (url: string, signal: AbortSignal) => Promise<NewJob & { 
 
 async function page(url: string, signal: AbortSignal, allowLocal: boolean): Promise<string> {
   // The address and every redirect from it are checked before they are asked for.
-  const fetched = await request(url, signal, { accept: "text/html,application/xhtml+xml", checkAddresses: { allowLocal } });
+  // A page larger than MAX_PAGE_BYTES, once unpacked, is refused.
+  const fetched = await request(url, signal, { accept: "text/html,application/xhtml+xml", checkAddresses: { allowLocal }, maxBytes: MAX_PAGE_BYTES });
   if (fetched.challenged) throw new NotReadable("the site asked for a browser check, which Tukole does not try to pass");
   if (fetched.status >= 400) throw new NotReadable(`the page answered ${fetched.status}`);
   return fetched.text;
 }
 
+/** A page from its <body> to its last </body>, or the whole page when it has no body or the body is never closed. */
+function bodyOf(html: string): string {
+  const start = html.search(/<body\b/i);
+  if (start < 0) return html;
+  let end = -1;
+  for (const close of html.matchAll(/<\/body\s*>/gi)) if (close.index > start) end = close.index + close[0].length;
+  return end < 0 ? html : html.slice(start, end);
+}
+
+/** The text of the first <name> element on a page, or "" when it has none or it is never closed. */
+function firstText(html: string, name: string): string {
+  const open = new RegExp(`<${name}(?=[\\s/>])`, "i").exec(html);
+  const inside = open ? html.indexOf(">", open.index) + 1 : 0;
+  if (inside <= 0) return "";
+  const close = new RegExp(`</${name}\\s*>`, "gi");
+  close.lastIndex = inside;
+  const end = close.exec(html);
+  return end ? plain(html.slice(inside, end.index)) : "";
+}
+
 function textOfPage(html: string): Posting {
   const posting = postingText(html);
   if (posting) return { text: posting.description, hadHiddenText: posting.hadHiddenText };
-  const body = /<body[\s\S]*<\/body>/i.exec(html)?.[0] ?? html;
-  const { text, hadHiddenText } = htmlToText(body.replace(/<(script|style|nav|header|footer|noscript)[\s\S]*?<\/\1>/gi, " "));
+  // Scripts and styles are dropped by htmlToText; the site's menus, header and footer are left out too.
+  const { text, hadHiddenText } = htmlToText(bodyOf(html), { drop: ["nav", "header", "footer"] });
   return { text, hadHiddenText };
 }
 
@@ -191,6 +213,7 @@ export function realLinkReader(allowLocal: boolean): ReadLink {
       if (board && job) {
         const description = job.description ?? (await jobText(ats, token, { externalId: job.externalId, url: job.url }, signal).catch(() => null))?.description ?? "";
         const facts = extractFacts(description, job.hadHiddenText);
+        const pay = job.pay ?? facts.pay;
         return {
           title: job.title,
           company: board.companyName ?? nameFromToken(ats, token),
@@ -199,9 +222,9 @@ export function realLinkReader(allowLocal: boolean): ReadLink {
           url: job.url,
           applyUrl: applyUrl(ats, job.url),
           postedAt: job.postedAt?.toISOString() ?? null,
-          payMin: job.pay?.min ?? facts.pay?.min ?? null,
-          payMax: job.pay?.max ?? facts.pay?.max ?? null,
-          payCurrency: job.pay?.currency ?? (facts.pay ? "USD" : null),
+          payMin: pay?.min ?? null,
+          payMax: pay?.max ?? null,
+          payCurrency: pay?.currency ?? null,
           yearsRequired: facts.yearsRequired,
           flags: facts.flags,
           source: { kind: "board", ats, token, externalId: job.externalId },
@@ -214,7 +237,7 @@ export function realLinkReader(allowLocal: boolean): ReadLink {
     const html = await page(url, signal, allowLocal);
     const data = jobPostingData(html);
     const { text, hadHiddenText } = textOfPage(html);
-    const title = str(data?.["title"]) || (/<h1[^>]*>([\s\S]*?)<\/h1>/i.exec(html)?.[1] ?? "").replace(/<[^>]+>/g, "").trim() || (/<title>([\s\S]*?)<\/title>/i.exec(html)?.[1] ?? "").trim();
+    const title = str(data?.["title"]) || firstText(html, "h1") || firstText(html, "title");
     if (!data && text.length < 200) throw new NotReadable("that page does not read as a job posting");
     const host = new URL(url).hostname.replace(/^www\./, "");
     const place = data?.["jobLocation"];
@@ -231,7 +254,7 @@ export function realLinkReader(allowLocal: boolean): ReadLink {
       postedAt: str(data?.["datePosted"]) || null,
       payMin: facts.pay?.min ?? null,
       payMax: facts.pay?.max ?? null,
-      payCurrency: facts.pay ? "USD" : null,
+      payCurrency: facts.pay?.currency ?? null,
       yearsRequired: facts.yearsRequired,
       flags: facts.flags,
       source: { kind: "link" },

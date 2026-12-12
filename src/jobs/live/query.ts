@@ -2,8 +2,12 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { DATA } from "../../data.ts";
 import { cleanPhrases } from "../filters.ts";
-import type { LiveRequest, Understood } from "./types.ts";
+import { CURRENCY_MARK, currencyOf } from "../text.ts";
+import { countryOf, IN_US, US_CITIES, US_NAMES, type Country } from "./countries.ts";
+import type { LiveRequest, Understood, WorkPlace } from "./types.ts";
 import { escapeRegExp } from "../../strings.ts";
+
+export { IN_US } from "./countries.ts";
 
 /**
  * Reads a live search request: the plain-word filters in its query ("remote",
@@ -13,7 +17,9 @@ import { escapeRegExp } from "../../strings.ts";
  *
  * Everything here is fixed patterns over the user's own words; nothing is
  * sent to a model. Every word becomes an escaped pattern, so no input can turn
- * into a slow or harmful one.
+ * into a slow or harmful one. Jobs a request may name ("financial analyst",
+ * "registered nurse") and fields of work are data (data/titles.json), as are
+ * industries and topics (data/domains.json).
  */
 
 export const DEFAULT_LIMIT = 20;
@@ -42,6 +48,22 @@ export function anyWord(alts: readonly string[]): RegExp | null {
   return parts.length === 0 ? null : new RegExp(parts.join("|"), "i");
 }
 
+const words = (list: readonly string[]): string[] => [...new Set(list.map((a) => a.trim().toLowerCase()).filter(Boolean))];
+
+/**
+ * A title pattern: any of the phrases, or every word of a group in any order (["analyst", "fp&a"] in "Senior
+ * Analyst, FP&A"), and none of the words ruled out. One pattern, anchored at the start, so a title is read once.
+ * Null when there is nothing to look for.
+ */
+export function titlePattern(any: readonly string[], all: readonly (readonly string[])[] = [], not: readonly string[] = []): RegExp | null {
+  const phrases = words(any).map(phrase);
+  const groups = all.map(words).filter((g) => g.length > 0).map((g) => g.map((w) => `(?=[\\s\\S]*?${phrase(w)})`).join(""));
+  const ways = [...(phrases.length > 0 ? [`[\\s\\S]*?(?:${phrases.join("|")})`] : []), ...groups];
+  if (ways.length === 0) return null;
+  const out = words(not).map(phrase);
+  return new RegExp(`^${out.length > 0 ? `(?![\\s\\S]*?(?:${out.join("|")}))` : ""}(?:${ways.join("|")})`, "i");
+}
+
 // ------------------------------------------------------------ vocabulary
 
 export type Level = "entry" | "senior" | "staff" | "principal" | "lead" | "intern";
@@ -56,6 +78,10 @@ export interface Entry {
   /** Words to look for in the names of boards, to find companies about this. */
   names?: readonly string[];
   level?: Level;
+  /** Groups of words a title may say instead of one of alts, all of them in any order (data/titles.json). */
+  all?: readonly (readonly string[])[];
+  /** Words that rule a title out, unless the request says them too. */
+  not?: readonly string[];
 }
 
 /** An engineer's title says "engineer", not only "engineering": "Head of Engineering", "Analyst, Engineering Operations" are not. */
@@ -94,6 +120,33 @@ export function readDomains(file: string): { keys: string[]; entry: Entry }[] {
   return [...entriesIn(file, data.domains, "domain"), ...entriesIn(file, data.topics, "topic")];
 }
 
+/** Jobs people ask for by name ("financial analyst", "registered nurse"), and fields of work ("finance", "sales"). */
+export const TITLES_FILE = path.join(path.dirname(DATA.companiesFile), "titles.json");
+
+/**
+ * The job titles (roles) and fields of work in a file shaped like data/titles.json. Each title's list holds
+ * phrases, any of which will do, and lists of words that must all be there. Words every entry rules out
+ * (notForAny: recruiters' titles) are added to each entry whose own titles do not say them.
+ */
+export function readTitles(file: string): { keys: string[]; entry: Entry }[] {
+  const data = JSON.parse(readFileSync(file, "utf8")) as { notForAny?: unknown; titles?: unknown; fields?: unknown };
+  const forAny = strings(data.notForAny).map((w) => w.toLowerCase());
+  const read = (list: unknown, kind: "role" | "field", name: string): { keys: string[]; entry: Entry }[] =>
+    (Array.isArray(list) ? (list as Record<string, unknown>[]) : []).map((raw, i) => {
+      const label = typeof raw["label"] === "string" ? raw["label"].trim() : "";
+      const keys = strings(raw["words"]).map((w) => w.toLowerCase());
+      const titles = Array.isArray(raw["titles"]) ? (raw["titles"] as unknown[]) : [];
+      const alts = titles.filter((t): t is string => typeof t === "string" && t.trim() !== "");
+      const all = titles.filter(Array.isArray).map((group) => strings(group)).filter((group) => group.length > 0);
+      if (!label || keys.length === 0 || alts.length + all.length === 0) throw new Error(`${file}: ${name} ${i + 1} needs a label, words and titles`);
+      const own = anyWord([...alts, ...all.flat()]);
+      const not = [...strings(raw["notTitles"]), ...(forAny.some((w) => own?.test(w)) ? [] : forAny)];
+      const names = Array.isArray(raw["boardNames"]) ? strings(raw["boardNames"]) : undefined;
+      return { keys, entry: { kind, label, alts, all, not, tags: strings(raw["tags"]), ...(names ? { names } : {}) } };
+    });
+  return [...read(data.titles, "role", "title"), ...read(data.fields, "field", "field")];
+}
+
 let vocab: ReadonlyMap<string, Entry> | null = null;
 
 /** Words and phrases, each with what it means for a search. Data: a new word is one line, here or in data/domains.json. */
@@ -117,7 +170,13 @@ function vocabulary(): ReadonlyMap<string, Entry> {
   add(["architect", "architects"], { kind: "role", label: "architect", alts: ["architect"] });
   // Levels.
   add(["new grad", "new grads", "new graduate", "new graduates", "recent grad", "recent grads", "recent graduate", "recent graduates", "graduate", "grad",
-    "entry level", "entry-level", "entry", "junior", "jr", "early career", "early-career", "university grad", "campus", "fresh graduate"],
+    "entry level", "entry-level", "entry", "junior", "jr", "early career", "early-career", "university grad", "campus", "fresh graduate",
+    "fresher", "freshers", "graduate scheme", "graduate schemes", "grad scheme", "graduate program", "graduate programme",
+    // No experience or degree asked for, or the first year: the entry level.
+    "no experience", "no experience needed", "no experience required", "no experience necessary", "no prior experience", "no previous experience",
+    "without experience", "no degree", "no degree needed", "no degree required", "no college degree", "without a degree", "without degree",
+    "0-1 years", "0-1 year", "0-1 years experience", "0-1 years of experience", "0-2 years", "0-2 years experience", "0-2 years of experience",
+    "0 to 1 years", "0 to 2 years", "less than 1 year", "less than a year"],
   { kind: "level", label: "new grad / entry level", alts: [], level: "entry" });
   add(["senior", "sr"], { kind: "level", label: "senior", alts: ["senior", "sr", "sr."], level: "senior" });
   add(["staff"], { kind: "level", label: "staff", alts: ["staff"], level: "staff" });
@@ -151,6 +210,9 @@ function vocabulary(): ReadonlyMap<string, Entry> {
   add(["quant", "quantitative"], { kind: "field", label: "quant", alts: ["quant", "quantitative"] });
   // Domains (what the company does) and topics with known neighbours, from data/domains.json.
   for (const { keys, entry } of readDomains(DOMAINS_FILE)) add(keys, entry);
+  // Jobs asked for by name and fields of work, from data/titles.json: "staff accountant" is one job, not a level
+  // ("staff") and a word.
+  for (const { keys, entry } of readTitles(TITLES_FILE)) add(keys, entry);
   // Skills written more than one way. Any other word is a topic of its own.
   add(["go", "golang"], { kind: "topic", label: "Go", alts: ["golang", "go"] });
   add(["c++", "cpp"], { kind: "topic", label: "C++", alts: ["c++"] });
@@ -172,6 +234,8 @@ const STOP = new Set([
   "day", "week", "weeks", "month", "months", "for", "is", "are", "be", "it", "its", "this", "these", "those", "or", "where", "take", "takes", "accept",
   "accepts", "accepting", "welcome", "welcomes", "welcoming", "friendly", "support", "supports", "offer", "offers", "offering", "people", "someone",
   "candidates", "applicants", "something", "anything", "also", "only", "just", "more", "than", "over", "under", "about", "into", "via", "&", "+", "-", "/",
+  // Never a topic: a negation is read before this, and these words alone say nothing a posting can be checked for.
+  "no", "not", "non", "nor", "never", "without", "except", "excluding", "but", "needed", "required", "necessary", "least",
 ]);
 
 /** Words in a title that mark work outside software, left out when the query asks for an engineer and does not name them. */
@@ -199,6 +263,7 @@ const ENTRY_TEXT = [
   "new grad", "new grads", "new graduate", "new graduates", "recent graduate", "recent graduates", "recent grad", "recent grads", "entry-level", "entry level",
   "early career", "early-career", "early in your career", "university graduate", "university graduates", "graduating", "class of 2025", "class of 2026",
   "class of 2027", "0-2 years", "0 - 2 years", "0–2 years", "0 to 2 years", "1-2 years", "1–2 years", "0-1 years", "0+ years", "no prior experience",
+  "no experience required", "no experience needed", "no experience necessary", "no previous experience",
 ];
 
 /** Titles of people who run, hire for or sell the work. */
@@ -226,18 +291,6 @@ export interface Place {
   /** The place's names, for the job score (score.ts). */
   alts: string[];
 }
-
-const US_STATES =
-  "AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY|DC";
-const US_NAMES =
-  "alabama|alaska|arizona|arkansas|california|colorado|connecticut|delaware|florida|georgia|hawaii|idaho|illinois|indiana|iowa|kansas|kentucky|louisiana|maine|maryland|massachusetts|michigan|minnesota|mississippi|missouri|montana|nebraska|nevada|new hampshire|new jersey|new mexico|new york|north carolina|north dakota|ohio|oklahoma|oregon|pennsylvania|rhode island|south carolina|south dakota|tennessee|texas|utah|vermont|virginia|washington|west virginia|wisconsin|wyoming";
-const US_CITIES =
-  "san francisco|bay area|los angeles|seattle|austin|boston|chicago|denver|atlanta|miami|dallas|houston|nyc|brooklyn|palo alto|mountain view|menlo park|san jose|san diego|philadelphia|pittsburgh|portland|salt lake city|raleigh|minneapolis|nashville|phoenix|detroit|columbus";
-/** A place in the United States: the country, a state, a state's code after a comma, or a large city. */
-export const IN_US = new RegExp(
-  `(?<![a-z0-9])(?:united states|usa|u\\.s\\.a?\\.?|us|america|north america|${US_NAMES}|${US_CITIES})(?![a-z0-9])|,\\s*(?:${US_STATES})(?![a-z])|^(?:${US_STATES})$`,
-  "i",
-);
 
 const PLACES: readonly { label: string; keys: readonly string[]; alts: readonly string[] }[] = [
   { label: "New York", keys: ["new york city", "new york", "nyc", "manhattan", "brooklyn"], alts: ["new york", "nyc", "ny", "brooklyn", "manhattan", "new york city"] },
@@ -274,8 +327,16 @@ const US_KEYS = ["united states", "the united states", "usa", "the us", "the u.s
 export function placeFor(text: string): Place {
   const lower = text.trim().toLowerCase().replace(/\s+/g, " ");
   if (US_KEYS.includes(lower) || /^(?:us|usa)$/i.test(lower)) return { label: "United States", pattern: null, alts: ["united states", "usa", "us"] };
-  const known = PLACES.find((p) => p.keys.includes(lower) || p.alts.includes(lower) || p.label.toLowerCase() === lower);
+  const knownAs = (name: string) => PLACES.find((p) => p.keys.includes(name) || p.alts.includes(name) || p.label.toLowerCase() === name);
+  const known = knownAs(lower);
   if (known) return { label: known.label, pattern: anyWord(known.alts), alts: [...known.alts] };
+  // "Chicago, IL" or "Lagos, Nigeria": the place before the comma. Job boards write "Chicago" or "Chicago, Illinois".
+  const first = lower.split(",")[0]!.trim();
+  if (first !== lower && first.length >= 3) {
+    const inside = knownAs(first);
+    if (inside) return { label: inside.label, pattern: anyWord(inside.alts), alts: [...inside.alts] };
+    return { label: text.trim(), pattern: anyWord([first]), alts: [first] };
+  }
   return { label: text.trim(), pattern: anyWord([lower]), alts: [lower] };
 }
 
@@ -297,15 +358,22 @@ export function placeMatches(place: Place, location: string): boolean {
 
 export interface QueryFilters {
   words: string;
-  remote?: true;
+  /** Where the work may be done: ["remote"], or ["hybrid", "on-site"] for "not remote". Absent when any place will do. */
+  workPlaces?: WorkPlace[];
   postedWithinDays?: number;
   olderThanDays?: number;
   minPay?: number;
+  /** The currency of minPay, when it is not US dollars ("£80k+" is GBP). */
+  payCurrency?: string;
   sponsorsVisa?: true;
   /** The query names a US work status (OPT, CPT, F-1, H-1B, O-1). */
   usStatus?: true;
   excludeCitizenOnlyAndNoSponsorship?: true;
   location?: string;
+  /** "Anywhere", "worldwide": remote jobs open to any country will do. */
+  anywhere?: true;
+  /** Words that were read but not used, in plain words, for the search's notes. */
+  notes?: string[];
 }
 
 const NEWER: readonly (readonly [RegExp, (m: RegExpExecArray) => number])[] = [
@@ -326,12 +394,30 @@ const OLDER: readonly (readonly [RegExp, (m: RegExpExecArray) => number])[] = [
   [/\bolder\s+than\s+(?:a|one)\s+month\b/i, () => 30],
   [/\b(?:posted\s+)?(?:more\s+than|over)\s+(\d{1,3})\s+days?\s+ago\b/i, (m) => Number(m[1])],
 ];
+const FLOOR_WORDS = String.raw`(?:over|above|at\s+least|min(?:imum)?(?:\s+of)?|paying|pays|starting\s+at|more\s+than)`;
+const OR_MORE = String.raw`(?:\+|or\s+more|and\s+up|plus)`;
+/** A currency written after an amount: "80k GBP", "70.000 €". */
+const MARK_AFTER = `(?:\\s?(?:${CURRENCY_MARK}))?`;
+/**
+ * A pay floor: "$180k+", "over £80k", "€70,000", "at least 90k EUR", "150k+", "at least 60000", "60,000+". The
+ * currency is the one written beside the amount; with none, or only "$", it is US dollars.
+ */
 const PAY_FLOOR: readonly RegExp[] = [
-  /(?:\b(?:over|above|at\s+least|min(?:imum)?(?:\s+of)?|from|paying|pays|starting\s+at|more\s+than)\s*)?\$\s?(\d{2,3}(?:\.\d)?)\s?k\b\s*(?:\+|or\s+more|and\s+up|plus)?/i,
-  /(?:\b(?:over|above|at\s+least|min(?:imum)?(?:\s+of)?|from|paying|pays|starting\s+at|more\s+than)\s*)?\$\s?(\d{2,3}),000\b\s*(?:\+|or\s+more|and\s+up|plus)?/i,
-  /\b(?:over|above|at\s+least|min(?:imum)?(?:\s+of)?|paying|pays|starting\s+at|more\s+than)\s+(\d{2,3})\s?k\b\s*\+?/i,
-  /\b(\d{2,3})\s?k\s*(?:\+|or\s+more|and\s+up|plus)/i,
+  new RegExp(`(?:\\b(?:${FLOOR_WORDS}|from)\\s*)?(?:(?:${CURRENCY_MARK})\\s?){1,2}(\\d{2,3}(?:\\.\\d)?)\\s?k\\b${MARK_AFTER}\\s*${OR_MORE}?`, "i"),
+  new RegExp(`(?:\\b(?:${FLOOR_WORDS}|from)\\s*)?(?:(?:${CURRENCY_MARK})\\s?){1,2}(\\d{2,3})[,.]000\\b${MARK_AFTER}\\s*${OR_MORE}?`, "i"),
+  new RegExp(`\\b${FLOOR_WORDS}\\s+(\\d{2,3})\\s?k\\b${MARK_AFTER}\\s*\\+?`, "i"),
+  new RegExp(`\\b(\\d{2,3})\\s?k\\b${MARK_AFTER}\\s*${OR_MORE}`, "i"),
+  // A whole amount with no currency mark counts with a floor word before it or a plus after it.
+  new RegExp(`\\b${FLOOR_WORDS}\\s+(\\d{2,3})[,.]?000\\b${MARK_AFTER}\\s*\\+?`, "i"),
+  new RegExp(`\\b(\\d{2,3})[,.]?000\\b${MARK_AFTER}\\s*${OR_MORE}`, "i"),
 ];
+/** "Six figures": a hundred thousand a year. */
+const SIX_FIGURES = /\b(?:six|6)[\s-]+figures?\b(?:\s+(?:salary|salaries|pay|income))?/i;
+/** Pay by the hour ("$25/hr", "20 an hour"). Pay floors are yearly, so it is not used. */
+const HOURLY = new RegExp(String.raw`(?:\b${FLOOR_WORDS}\s+)?(?:\$\s?)?\b\d{1,3}(?:\.\d{1,2})?\s*(?:\/\s*|an?\s+|per\s+)(?:hr|hour)s?\b(?:\s*${OR_MORE})?`, "i");
+/** "Part time": most boards do not say a job's hours, so it is not used. */
+const PART_TIME = /\bpart[\s-]?time\b/i;
+const MARK_IN = new RegExp(CURRENCY_MARK, "gi");
 /**
  * Words asking for jobs open to someone who needs a visa. "Visa" alone is not one of them: it is also a company
  * ("payments engineer at Visa"), so it counts only next to a word about sponsorship.
@@ -342,17 +428,52 @@ const VISA_WORDS =
 const NO_CITIZEN =
   /\b(?:no|not|without)\s+(?:us\s+|u\.s\.\s+)?citizen(?:ship)?(?:[\s-]+(?:only|required|requirements?))?\b|\bnon[\s-]?citizens?\b|\bexclud(?:e|ing)\s+(?:the\s+)?citizen(?:ship)?[\s-]only\b|\bno[\s-]+(?:visa[\s-]+)?sponsorship(?:[\s-]+(?:jobs|ones|roles|postings))?\b|\bno\s+clearance\b/i;
 const US_STATUS = /\b(?:stem[\s-]?)?opt\b|\bcpt\b|\bh-?1-?bs?\b|\bf-?1\b|\bo-?1a?\b/i;
-const REMOTE = /\b(?:fully\s+)?remote(?:ly)?(?:[\s-]+(?:first|friendly|only|ok))?\b|\bwork\s+from\s+home\b|\bwfh\b/i;
+/** "Anywhere", "worldwide", "any country". "Anywhere in the US" is a place, read before this. */
+const ANYWHERE = /\b(?:from\s+)?(?:anywhere(?:\s+in\s+the\s+world)?|world[\s-]?wide|globally|any\s+country|all\s+countries)\b/i;
+const US_PLACE = /\b(?:in\s+)?(?:the\s+)?(?:united\s+states|usa|u\.s\.(?:a\.)?|us[\s-]only)(?![a-z])|\bin\s+the\s+us\b|\banywhere\s+in\s+the\s+us\b/i;
 const all = (pattern: RegExp): RegExp => new RegExp(pattern.source, "gi");
 
-/** Takes the plain-word filters out of a query. What is left is the words to search for. */
+/** The places of work, in the order they are listed. */
+export const WORK_PLACES: readonly WorkPlace[] = ["remote", "hybrid", "on-site"];
+/** Words for each place of work. "Hybrid cloud" and "hybrid apps" are kinds of work, and "in office administration" is a job. */
+const WORK_PLACE_WORDS: Readonly<Record<WorkPlace, string>> = {
+  remote: String.raw`(?:fully\s+)?remote(?:ly)?(?:[\s-]+(?:first|friendly|only|ok))?|work(?:ing)?\s+from\s+home|wfh`,
+  hybrid: String.raw`hybrid(?![\s-]+(?:cloud|clouds|apps?|applications?|mobile|vehicles?|cars?|electric|systems?|models?|integration|infrastructure)\b)(?:[\s-]+(?:only|ok|friendly|schedule))?`,
+  "on-site": String.raw`(?:on[\s-]?site|in[\s-]person|in[\s-]+(?:the[\s-]+)?office(?![\s-]+(?:manager|managers|admin|administrator|administrators|administration|assistant|assistants|clerk|clerks|coordinator|coordinators|support)\b)|office[\s-]based)(?:[\s-]+only)?`,
+};
+const ANY_WORK_PLACE = WORK_PLACES.map((p) => `(?:${WORK_PLACE_WORDS[p]})`).join("|");
+const WORK_PLACE_RE = new Map(WORK_PLACES.map((p) => [p, new RegExp(String.raw`\b(?:${WORK_PLACE_WORDS[p]})\b`, "i")] as const));
+/** The places of work some words name. */
+const workPlacesIn = (text: string): WorkPlace[] => WORK_PLACES.filter((p) => WORK_PLACE_RE.get(p)!.test(text));
+/** Words that turn what follows around: "not remote", "no sales", "non-remote", "anything but sales". */
+const NEGATION = String.raw`(?:not|no|non|without|except|excluding|never|anything\s+(?:but|except)|other\s+than|but\s+not)`;
+/** A negation, then places of work: "not remote", "no remote or hybrid", "non-remote". */
+const NOT_WORK_PLACE = new RegExp(String.raw`\b${NEGATION}[\s-]+(?:(?:a|an|the|be|being)\s+)?(?:${ANY_WORK_PLACE})(?:\s+(?:or|nor)\s+(?:${ANY_WORK_PLACE}))*\b`, "gi");
+/** A place of work said plainly. The "or" in "remote or hybrid" goes with it. */
+const WORK_PLACE = new RegExp(String.raw`\b(?:${ANY_WORK_PLACE})\b(?:\s+or(?=\s+(?:${ANY_WORK_PLACE})\b))?`, "gi");
+/** Some words end with a negation: what comes next is turned around. */
+const NEGATED_BEFORE = new RegExp(String.raw`\b${NEGATION}[\s-]*$`, "i");
+/** A note for words that were read but not used. */
+const notUsed = (said: string, why = "Tukole has no way to leave that out"): string => `I did not use "${said.trim().replace(/\s+/g, " ")}": ${why}.`;
+
+/**
+ * Takes the plain-word filters out of a query. What is left is the words to search for. A filter with a negation
+ * before it ("not remote", "not in Texas") never becomes the filter: it leaves something out, or is not used and
+ * the notes say so.
+ */
 export function readQuery(text: string): QueryFilters {
   let rest = ` ${text} `;
   const out: QueryFilters = { words: "" };
+  const notes: string[] = [];
+  /** Takes the first match out of the words. One with a negation just before it goes too, with the negation, and is not used. */
   const take = (pattern: RegExp): RegExpExecArray | null => {
     const m = pattern.exec(rest);
-    if (m) rest = `${rest.slice(0, m.index)} ${rest.slice(m.index + m[0].length)}`;
-    return m;
+    if (!m) return null;
+    const not = NEGATED_BEFORE.exec(rest.slice(0, m.index));
+    rest = `${rest.slice(0, not ? not.index : m.index)} ${rest.slice(m.index + m[0].length)}`;
+    if (!not) return m;
+    notes.push(notUsed(`${not[0]}${m[0]}`));
+    return null;
   };
   for (const [pattern, days] of OLDER) {
     const m = take(pattern);
@@ -372,10 +493,19 @@ export function readQuery(text: string): QueryFilters {
     const m = take(pattern);
     if (m) {
       const value = Math.round(Number(m[1]) * 1000);
-      if (value >= 30_000 && value <= 2_000_000) out.minPay = value;
+      // "CAD $120k" names Canadian dollars: a currency other than US dollars beside the amount is the one meant.
+      const currency = [...m[0].matchAll(MARK_IN)].map((k) => currencyOf(k[0])).find((c) => c !== null && c !== "USD");
+      if (value >= 30_000 && value <= 2_000_000) {
+        out.minPay = value;
+        if (currency) out.payCurrency = currency;
+      }
       break;
     }
   }
+  if (out.minPay === undefined && take(SIX_FIGURES)) out.minPay = 100_000;
+  const hourly = take(HOURLY);
+  if (hourly) notes.push(notUsed(hourly[0], "Tukole compares yearly pay only"));
+  if (take(PART_TIME)) notes.push(notUsed("part time", 'most job boards do not say a job\'s hours. posting_has ["part-time"] keeps only postings that say it'));
   if (NO_CITIZEN.test(rest)) {
     out.excludeCitizenOnlyAndNoSponsorship = true;
     rest = rest.replace(all(NO_CITIZEN), " ");
@@ -385,29 +515,127 @@ export function readQuery(text: string): QueryFilters {
     out.sponsorsVisa = true;
     rest = rest.replace(all(VISA_WORDS), " ");
   }
-  if (REMOTE.test(rest)) {
-    out.remote = true;
-    rest = rest.replace(all(REMOTE), " ");
+  // Where the work is done. A negation leaves a place out ("not remote" keeps hybrid and on-site jobs).
+  const said = new Set<WorkPlace>();
+  const notSaid = new Set<WorkPlace>();
+  const negated: string[] = [];
+  rest = rest.replace(NOT_WORK_PLACE, (m) => {
+    for (const p of workPlacesIn(m)) notSaid.add(p);
+    negated.push(m);
+    return " ";
+  });
+  rest = rest.replace(WORK_PLACE, (m) => {
+    for (const p of workPlacesIn(m)) said.add(p);
+    return " ";
+  });
+  if (said.size + notSaid.size > 0) {
+    let places = WORK_PLACES.filter((p) => (said.size === 0 || said.has(p)) && !notSaid.has(p));
+    if (places.length === 0) {
+      // "Remote, not remote": the words cancel out, so the places said plainly stand.
+      notes.push(notUsed(negated.join(", "), "it leaves out every place of work the search asks for"));
+      places = WORK_PLACES.filter((p) => said.has(p));
+    }
+    if (places.length > 0 && places.length < WORK_PLACES.length) out.workPlaces = places;
   }
   // A place: "in the US", or a known city, state or country. The longest name wins ("new york city" over "new york").
-  const us = /\b(?:in\s+)?(?:the\s+)?(?:united\s+states|usa|u\.s\.(?:a\.)?|us[\s-]only)(?![a-z])|\bin\s+the\s+us\b|\banywhere\s+in\s+the\s+us\b/i.exec(rest);
-  if (us) {
-    out.location = "United States";
-    rest = `${rest.slice(0, us.index)} ${rest.slice(us.index + us[0].length)}`;
-  } else {
-    const keys = PLACES.flatMap((p) => p.keys.map((key) => [key, p.label] as const)).sort((a, b) => b[0].length - a[0].length);
+  if (take(US_PLACE)) out.location = "United States";
+  else {
+    // A city of more than one word inside a place ("Palo Alto", "Mountain View") stands for that place, as placeFor reads it.
+    const keys = PLACES.flatMap((p) => [...p.keys, ...p.alts.filter((alt) => alt.includes(" "))].map((key) => [key, p.label] as const)).sort((a, b) => b[0].length - a[0].length);
     for (const [key, label] of keys) {
       // A two-letter code ("sf", "dc", "uk") counts only after "in", so "sf" in a list of words is not taken for a place.
-      const m = new RegExp(`${key.length <= 2 ? "\\bin\\s+" : "(?:\\bin\\s+)?"}${phrase(key)}`, "i").exec(rest);
-      if (m) {
+      if (take(new RegExp(`${key.length <= 2 ? "\\bin\\s+" : "(?:\\bin\\s+)?"}${phrase(key)}`, "i"))) {
         out.location = label;
-        rest = `${rest.slice(0, m.index)} ${rest.slice(m.index + m[0].length)}`;
         break;
       }
     }
   }
+  if (ANYWHERE.test(rest)) {
+    out.anywhere = true;
+    rest = rest.replace(all(ANYWHERE), " ");
+  }
   out.words = rest.replace(/[,;:!?()"]+/g, " ").replace(/\s+/g, " ").trim();
+  if (notes.length > 0) out.notes = notes;
   return out;
+}
+
+// ------------------------------------------------------- names in a query
+
+/** Says whether some words are the name of a company on the lists, and gives its name. */
+export type CompanyName = (words: string) => { name: string; listed: boolean } | null;
+
+/** A company's name of more than one word, found in a query. */
+interface NameFound {
+  start: number;
+  end: number;
+  /** As the query wrote it. */
+  written: string;
+  name: string;
+  listed: boolean;
+}
+
+/** Small words that stand lower-case inside a company's name ("Code for America", "State of Nebraska"). */
+const NAME_JOINERS = new Set(["for", "of", "the", "and", "&", "de", "del", "la", "y"]);
+/** The longest name looked for, in words. */
+const MAX_NAME_WORDS = 5;
+/** Words that put a place after them: "in Palo Alto". */
+const PLACE_BEFORE = /\b(?:in|near|around)\s*$/i;
+
+let placeNames: ReadonlySet<string> | null = null;
+/** Whether some words are the name of a place the search knows: a city, a state, a country. */
+function isPlaceName(words: string): boolean {
+  placeNames ??= new Set(
+    [...PLACES.flatMap((p) => [p.label, ...p.keys, ...p.alts]), ...US_CITIES.split("|"), ...US_NAMES.split("|"), ...US_KEYS].map((n) => n.toLowerCase()),
+  );
+  return placeNames.has(words.toLowerCase().replace(/\s+/g, " ").trim());
+}
+
+/**
+ * Whether a name only a board goes by is meant as a company where the query says it. A city's name, a name after
+ * "in" or "near", one that is itself words for the job ("Machine Learning"), holds a role or a level ("Senior
+ * Software"), a word that means nothing for a search, or a filter ("Remote Jobs") is the query's own words instead.
+ */
+function boardNameMeant(written: string, before: string): boolean {
+  if (PLACE_BEFORE.test(before) || vocabulary().has(written.toLowerCase())) return false;
+  const words = written.toLowerCase().split(/\s+/);
+  if (words.some((w) => !NAME_JOINERS.has(w) && (STOP.has(w) || ["role", "level"].includes(vocabulary().get(w)?.kind ?? "")))) return false;
+  return readQuery(written).words === written.replace(/\s+/g, " ").trim();
+}
+
+/**
+ * Company names of two words or more in a query ("Palo Alto Networks", "Mercado Libre", "The New York Times"), the
+ * longest first. A name on the list of candidate companies counts however it is written ("jobs at mercado libre"); a
+ * name only a board goes by counts only with capitals, as a name is written. They are read before the plain-word
+ * filters, so the place inside a name ("New York", "London") is not taken for where the job is. A place's own name
+ * ("Palo Alto"), or a name after "in" or "near", is never one.
+ */
+function longNames(query: string, companyName: CompanyName): NameFound[] {
+  const words = [...query.matchAll(/[\p{L}\p{N}][\p{L}\p{N}&.'’+-]*/gu)];
+  const capital = (word: string): boolean => /^[\p{Lu}\p{N}]/u.test(word);
+  const found: NameFound[] = [];
+  for (let i = 0; i < words.length; i++) {
+    for (let n = Math.min(MAX_NAME_WORDS, words.length - i); n >= 2; n--) {
+      const run = words.slice(i, i + n);
+      const last = run[n - 1]!;
+      // One name: words side by side. Written as a name: the first and last with capitals, any between with
+      // capitals or a joining word.
+      const together = run.every((w, k) => k === 0 || /^[ \t]+$/.test(query.slice(run[k - 1]!.index + run[k - 1]![0].length, w.index)));
+      if (!together) continue;
+      const asName = capital(run[0]![0]) && capital(last[0]) && run.every((w) => capital(w[0]) || NAME_JOINERS.has(w[0].toLowerCase()));
+      const start = run[0]!.index;
+      const end = last.index + last[0].length;
+      const written = query.slice(start, end);
+      const before = query.slice(0, start);
+      if (isPlaceName(written)) continue;
+      const company = companyName(written);
+      if (!company) continue;
+      if (company.listed ? !asName && PLACE_BEFORE.test(before) : !asName || !boardNameMeant(written, before)) continue;
+      found.push({ start, end, written, ...company });
+      i += n - 1;
+      break;
+    }
+  }
+  return found;
 }
 
 // ---------------------------------------------------------------- the plan
@@ -420,6 +648,8 @@ export interface Term {
   text: RegExp;
   tags: readonly string[];
   alts: readonly string[];
+  /** The label as one phrase ("staff accountant"): a title that says it exactly ranks a little higher. */
+  named: RegExp | null;
 }
 
 export interface Plan {
@@ -445,10 +675,24 @@ export interface Plan {
   postingHas: string[];
   postingLacks: string[];
   place: Place | null;
+  /** Where the work may be done. Empty when any place will do. */
+  workPlaces: WorkPlace[];
+  /** Remote jobs are asked for, alone or with another place of work. */
   remote: boolean;
+  /**
+   * A remote job must be open to people in this country: it names the country or a region it is part of, or names
+   * nowhere. From the place asked for or, when none was, the place the user lives. Null when any will do.
+   */
+  openTo: Country | null;
+  /** openTo is where the user lives (their facts file), not a place they asked for. */
+  openToFromHome: boolean;
+  /** "Remote, anywhere": remote jobs in any country will do, wherever the user lives. */
+  anywhere: boolean;
   postedWithinDays: number | null;
   olderThanDays: number | null;
   minPay: number | null;
+  /** The currency of minPay, as a code ("USD", "GBP"). Pay stated in any other currency is not compared with it. */
+  payCurrency: string;
   sponsorsVisa: boolean;
   welcomesOptCpt: boolean;
   excludeBlocked: boolean;
@@ -468,6 +712,8 @@ export interface Plan {
   tags: string[];
   limit: number;
   deadlineMs: number;
+  /** How words in the query were used, or that they were not, in plain words for the search's notes. */
+  notes: string[];
 }
 
 export const ENTRY = { seniorish: SENIORISH_RE, title: ENTRY_TITLE_RE, strong: ENTRY_STRONG_RE, firstRung: FIRST_RUNG, text: ENTRY_TEXT_RE, intern: INTERN_RE };
@@ -476,7 +722,19 @@ export const NOT_MAKER = NOT_MAKER_RE;
 
 function term(label: string, alts: readonly string[], tags: readonly string[] = []): Term {
   const pattern = anyWord(alts) ?? anyWord([label])!;
-  return { label, title: pattern, text: pattern, tags, alts };
+  return { label, title: pattern, text: pattern, tags, alts, named: anyWord([label]) };
+}
+
+/**
+ * The term for a vocabulary entry. An entry from data/titles.json may say its title with groups of words and rule
+ * words out; a word it rules out comes back in when the request says it ("nurse recruiter"). A posting's text is
+ * read for the words alone, never ruled out by them.
+ */
+function termFor(entry: Entry, said: string, tags: readonly string[] = [], ruleOut = true): Term {
+  if ((entry.all ?? []).length === 0 && (entry.not ?? []).length === 0) return term(entry.label, entry.alts, tags);
+  const not = ruleOut ? (entry.not ?? []).filter((w) => !anyWord([w])?.test(said)) : [];
+  const text = titlePattern(entry.alts, entry.all) ?? anyWord([entry.label])!;
+  return { label: entry.label, title: titlePattern(entry.alts, entry.all, not) ?? text, text, tags, alts: entry.alts, named: anyWord([entry.label]) };
 }
 
 /** A word on its own: whole word, with or without a plural "s". */
@@ -489,24 +747,42 @@ function wordTerm(word: string): Term {
 const clampInt = (value: number | undefined, min: number, max: number): number | null =>
   value === undefined || !Number.isFinite(value) ? null : Math.min(max, Math.max(min, Math.round(value)));
 
+/** Negations, as words of a query: "not senior", "no sales", "anything but sales". */
+const NEGATION_WORDS: readonly (readonly string[])[] = [
+  ["anything", "but"], ["anything", "except"], ["other", "than"], ["but", "not"], ["not"], ["no"], ["non"], ["without"], ["except"], ["excluding"], ["never"],
+];
+/** How many words the negation at i has, or 0. */
+function negationAt(tokens: readonly string[], i: number): number {
+  for (const words of NEGATION_WORDS) if (words.every((w, k) => tokens[i + k]?.toLowerCase() === w)) return words.length;
+  return 0;
+}
+/** Words that carry a negation on to the next word: "no nights or weekends". */
+const JOINS = new Set(["or", "nor", "and"]);
+/** Before a left-out word: a title that turns the word around itself ("Monday-Friday | No Nights") does not say it. */
+const NOT_TURNED = String.raw`(?<!\b(?:no|not|non)[\s-]+)`;
+
 /**
- * Turns a request into a plan. `companyName` says whether a capitalised word
- * in the query is the name of a company on the list of boards, and returns
- * its name; such a word asks for that company rather than a topic.
+ * Turns a request into a plan. `companyName` says whether a capitalised word, or a run of them ("Palo Alto
+ * Networks"), in the query is the name of a company on the lists, and returns its name; such words ask for that
+ * company rather than a topic.
  */
-export function makePlan(
-  request: LiveRequest,
-  companyName: (word: string) => { name: string; listed: boolean } | null = () => null,
-): { plan: Plan; understood: Understood } {
-  const filters = readQuery(request.query ?? "");
-  const hasOr = /\bor\b/i.test(filters.words);
+export function makePlan(request: LiveRequest, companyName: CompanyName = () => null): { plan: Plan; understood: Understood } {
+  const query = request.query ?? "";
+  const names = longNames(query, companyName);
+  // The names are taken out before the filters are read: "London" in "Transport for London" is not a place asked for.
+  const filters = readQuery(names.reduceRight((rest, n) => `${rest.slice(0, n.start)} ${rest.slice(n.end)}`, query));
   const tokens = filters.words
     .split(/\s+/)
     .map((t) => t.replace(/^[^\w+#.]+|[^\w+#]+$/g, ""))
-    .filter(Boolean);
+    .filter(Boolean)
+    // "Non-sales" is a negation when the reader knows the word after it. "Non-profit" stays a word.
+    .flatMap((t) => {
+      const m = /^non-(.+)$/i.exec(t);
+      return m && vocabulary().has(m[1]!.toLowerCase()) ? ["non", m[1]!] : [t];
+    });
 
-  const roles = new Map<string, Term>();
-  const fields = new Map<string, Term>();
+  const roleEntries = new Map<string, Entry>();
+  const fieldEntries = new Map<string, Entry>();
   const domains = new Map<string, Term>();
   const topics = new Map<string, Term>();
   const companies: string[] = [...(request.companies ?? []).map((c) => c.trim()).filter(Boolean)];
@@ -519,18 +795,81 @@ export function makePlan(
   const nameHints: string[] = [];
   const searchWords: string[] = [];
   const companyWords: string[] = [];
+  const titleHas = (request.titleHas ?? []).map((w) => w.trim()).filter(Boolean);
+  const notes: string[] = [...(filters.notes ?? [])];
+  // Words a negation turns around ("not senior", "no sales", "no nights"): titles that say them are left out. They
+  // are never asked for. leftOut holds them as written; lacking holds the words a title must not say.
+  const leftOut: string[] = [];
+  const lacking: string[] = [];
+  const negated = new Set<number>();
+  /** The vocabulary entry the words at i begin with, the longest first. */
+  const entryAt = (i: number): { entry: Entry; n: number } | null => {
+    for (let n = Math.min(4, tokens.length - i); n >= 1; n--) {
+      const entry = vocabulary().get(tokens.slice(i, i + n).join(" ").toLowerCase());
+      if (entry) return { entry, n };
+    }
+    return null;
+  };
+  /** Reads the words a negation of n words at i turns around. Returns where the words after them start. */
+  const negate = (i: number, n: number): number => {
+    const lead = tokens.slice(i, i + n).join(" ");
+    let j = i + n;
+    for (;;) {
+      // Small words between: "not a manager", "not in sales".
+      for (let k = 0; k < 3 && j < tokens.length && STOP.has(tokens[j]!.toLowerCase()) && !JOINS.has(tokens[j]!.toLowerCase()) && negationAt(tokens, j) === 0; k++) j++;
+      if (j >= tokens.length || negationAt(tokens, j) > 0) break;
+      const known = entryAt(j);
+      if (known) {
+        const written = tokens.slice(j, j + known.n).join(" ");
+        // A word that says nothing a title can be checked for ("not contract", "non-technical") is not used.
+        if (known.entry.kind === "generic") notes.push(notUsed(`${lead} ${written}`));
+        else {
+          leftOut.push(written);
+          lacking.push(...(known.entry.alts.length > 0 ? known.entry.alts : [written.toLowerCase()]));
+        }
+        j += known.n;
+      } else {
+        // Words the reader does not know ("no nights", "not night shift"): up to three, left out of titles as written.
+        const run: string[] = [];
+        while (run.length < 3 && j < tokens.length && !STOP.has(tokens[j]!.toLowerCase()) && negationAt(tokens, j) === 0 && !entryAt(j) && !/^\d+$/.test(tokens[j]!)) {
+          run.push(tokens[j]!);
+          j++;
+        }
+        if (run.length === 0) break;
+        const written = run.join(" ");
+        const lower = written.toLowerCase();
+        leftOut.push(written);
+        lacking.push(...(run.length === 1 ? wordTerm(lower).alts : [lower, `${lower}s`]));
+        notes.push(`Read "${lead} ${written}" as: leave out job titles that say "${written}". A posting may still say it.`);
+      }
+      // "No nights or weekends": the negation goes on to the next words.
+      if (j + 1 < tokens.length && JOINS.has(tokens[j]!.toLowerCase()) && negationAt(tokens, j + 1) === 0) {
+        j++;
+        continue;
+      }
+      break;
+    }
+    for (let k = i; k < j; k++) negated.add(k);
+    return j;
+  };
+  for (const found of names) {
+    (found.listed ? companies : companyHints).push(found.name);
+    searchWords.push(found.written);
+    companyWords.push(found.written);
+  }
 
   for (let i = 0; i < tokens.length; ) {
-    let taken = 0;
-    for (let n = Math.min(4, tokens.length - i); n >= 1; n--) {
+    const known = entryAt(i);
+    if (known) {
+      const { entry, n } = known;
       const key = tokens.slice(i, i + n).join(" ").toLowerCase();
-      const entry = vocabulary().get(key);
-      if (!entry) continue;
-      taken = n;
       searchWords.push(tokens.slice(i, i + n).join(" "));
       nameHints.push(...(entry.names ?? []));
-      if (entry.kind === "role") roles.set(entry.label, term(entry.label, entry.alts));
-      else if (entry.kind === "field") fields.set(entry.label, term(entry.label, entry.alts, entry.tags));
+      if (entry.kind === "role") {
+        // A role's tags, like a topic's, only say which companies to read first.
+        roleEntries.set(entry.label, entry);
+        tagHints.push(...(entry.tags ?? []));
+      } else if (entry.kind === "field") fieldEntries.set(entry.label, entry);
       else if (entry.kind === "domain") {
         domains.set(entry.label, term(entry.label, entry.alts, entry.tags));
         nameWords.push(key);
@@ -544,10 +883,13 @@ export function makePlan(
         levelLabel = entry.label;
         levelAlts = entry.alts;
       }
-      break;
+      i += n;
+      continue;
     }
-    if (taken > 0) {
-      i += taken;
+    // A negation: the words after it are left out, never asked for.
+    const not = negationAt(tokens, i);
+    if (not > 0) {
+      i = negate(i, not);
       continue;
     }
     const raw = tokens[i]!;
@@ -569,32 +911,62 @@ export function makePlan(
     topics.set(word, wordTerm(word));
   }
 
+  // What the request says in its own words: a word a title entry rules out comes back in when it is said here. Words
+  // a negation turned around are not said ("engineer, not manager").
+  const said = [...tokens.filter((_, k) => !negated.has(k)), ...titleHas].join(" ");
+  const hasOr = tokens.some((t, k) => t.toLowerCase() === "or" && !negated.has(k));
+  // A field's ruled-out words keep "finance jobs" to finance titles; when a role is named ("finance engineer"), the
+  // role says what the job is and the field only narrows it.
+  const roles = new Map([...roleEntries].map(([label, entry]) => [label, termFor(entry, said)]));
+  const fields = new Map([...fieldEntries].map(([label, entry]) => [label, termFor(entry, said, entry.tags, roleEntries.size === 0)]));
+
   // OPT, CPT, F-1 and H-1B are US work statuses: a request that names one wants US jobs, or remote jobs open to the US.
   const placeImplied = !(request.location?.trim() || filters.location) && Boolean(filters.usStatus || (request.welcomesOptCpt && !request.location));
   const location = request.location?.trim() || filters.location || (placeImplied ? "United States" : null);
-  const remote = request.remote ?? filters.remote ?? false;
+  // Where the work is done: work_place, then remote, then the query's words. remote: false is no remote filter.
+  const workPlaces: WorkPlace[] = request.workPlace && WORK_PLACES.includes(request.workPlace)
+    ? [request.workPlace]
+    : request.remote === true
+      ? ["remote"]
+      : (filters.workPlaces ?? []).filter((p) => !(request.remote === false && p === "remote"));
+  const remote = workPlaces.includes("remote");
+  if (workPlaces.includes("hybrid") && !workPlaces.includes("on-site")) {
+    notes.push("Hybrid jobs are kept only when their place, title or posting says hybrid. Many boards do not say it, so fewer jobs may come back.");
+  }
+  if (workPlaces.length === 1 && workPlaces[0] === "on-site") {
+    notes.push("On-site: jobs marked remote, or whose place or title says remote or hybrid, are left out. Many boards do not say when a job is hybrid, so check the posting.");
+  }
   const postedWithinDays = clampInt(request.postedWithinDays ?? filters.postedWithinDays, 1, 3650);
   const olderThanDays = clampInt(request.olderThanDays ?? filters.olderThanDays, 1, 3650);
   const minPay = clampInt(request.minPay ?? filters.minPay, 1, 10_000_000);
+  // min_pay given as a number is in US dollars; a floor written in the query is in the currency written beside it.
+  const payCurrency = request.minPay === undefined ? (filters.payCurrency ?? "USD") : "USD";
   const sponsorsVisa = request.sponsorsVisa ?? filters.sponsorsVisa ?? false;
   const welcomesOptCpt = request.welcomesOptCpt ?? false;
   const excludeBlocked = request.excludeCitizenOnlyAndNoSponsorship ?? filters.excludeCitizenOnlyAndNoSponsorship ?? false;
-  const titleHas = (request.titleHas ?? []).map((w) => w.trim()).filter(Boolean);
   const titleLacks = (request.titleLacks ?? []).map((w) => w.trim()).filter(Boolean);
+  const lacks = [...words(titleLacks).map(phrase), ...words(lacking).map((w) => `${NOT_TURNED}${phrase(w)}`)];
   const limit = clampInt(request.limit, 1, MAX_LIMIT) ?? DEFAULT_LIMIT;
   const deadlineMs = clampInt(request.deadlineMs, MIN_DEADLINE_MS, MAX_DEADLINE_MS) ?? DEFAULT_DEADLINE_MS;
   const tags = [...new Set([...[...domains.values(), ...fields.values()].flatMap((t) => t.tags), ...tagHints])];
   const postingHas = cleanPhrases(request.postingHas ?? []);
   const postingLacks = cleanPhrases(request.postingLacks ?? []);
   const engineer = roles.has("engineer");
-  const softwareOnly = engineer && !NON_SOFTWARE_RE.test(`${filters.words} ${titleHas.join(" ")}`);
+  const softwareOnly = engineer && !NON_SOFTWARE_RE.test(said);
   const makerRoles = ["engineer", "scientist", "researcher", "designer", "analyst", "architect"];
   const makersOnly = [...roles.keys()].some((r) => makerRoles.includes(r)) && !roles.has("manager") && !roles.has("product manager") &&
-    !NOT_MAKER_RE.test(`${filters.words} ${titleHas.join(" ")}`);
+    !NOT_MAKER_RE.test(said);
+  // A remote job must be open to people in the country of the place asked for or, when none was, of the place the
+  // user lives. "Anywhere" lifts it.
+  const anywhere = remote && Boolean(filters.anywhere);
+  const askedCountry = location ? countryOf(location) : null;
+  const homeCountry = !location && request.home?.trim() ? countryOf(request.home) : null;
+  const openTo = remote && !anywhere ? (askedCountry ?? homeCountry) : null;
   const searchText = [
     ...searchWords,
     ...titleHas.filter((w) => !searchWords.some((s) => s.toLowerCase() === w.toLowerCase())),
-    ...(remote ? ["remote"] : []),
+    // The place of work, when one word says it: "remote" (or remote with hybrid), "hybrid".
+    ...(remote && !workPlaces.includes("on-site") ? ["remote"] : workPlaces.length === 1 && workPlaces[0] === "hybrid" ? ["hybrid"] : []),
     ...(location ? [location] : []),
     ...(sponsorsVisa || welcomesOptCpt ? ["visa sponsorship"] : []),
   ].join(" ");
@@ -610,16 +982,21 @@ export function makePlan(
     softwareOnly,
     makersOnly,
     titleHas: anyWord(titleHas),
-    titleLacks: anyWord(titleLacks),
+    titleLacks: lacks.length > 0 ? new RegExp(lacks.join("|"), "i") : null,
     companies: [...new Set(companies)],
     companyHints: [...new Set(companyHints)],
     postingHas,
     postingLacks,
     place: location ? placeFor(location) : null,
+    workPlaces,
     remote,
+    openTo,
+    openToFromHome: openTo !== null && askedCountry === null,
+    anywhere,
     postedWithinDays,
     olderThanDays,
     minPay,
+    payCurrency,
     sponsorsVisa,
     welcomesOptCpt,
     excludeBlocked,
@@ -632,6 +1009,7 @@ export function makePlan(
     tags,
     limit,
     deadlineMs,
+    notes,
   };
   const understood: Understood = {
     words: filters.words,
@@ -644,12 +1022,15 @@ export function makePlan(
     companies: plan.companies,
     companyHints: plan.companyHints,
     titleHas,
-    titleLacks,
+    titleLacks: [...new Set([...titleLacks, ...leftOut])],
     location: plan.place?.label ?? null,
-    remote,
+    remote: workPlaces.length === 1 && remote,
+    ...(workPlaces.length > 0 ? { workPlace: workPlaces.join(" or ") } : {}),
+    remoteOpenTo: openTo?.label ?? null,
     postedWithinDays,
     olderThanDays,
     minPay,
+    payCurrency: minPay === null ? null : payCurrency,
     sponsorsVisa,
     welcomesOptCpt,
     excludeCitizenOnlyAndNoSponsorship: excludeBlocked,

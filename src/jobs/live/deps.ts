@@ -1,5 +1,8 @@
 import { WebSearch, type SearchKeys, type WebSearchFn } from "../../web/search.ts";
+import type { AtsKind } from "../ats.ts";
 import { jobText, readBoard } from "../feeds.ts";
+import { readAvature } from "../feeds/avature.ts";
+import { readEightfold } from "../feeds/eightfold.ts";
 import { date, getJson, mentionsRemote, str, type Json } from "../feeds/http.ts";
 import type { Board, FeedJob } from "../feeds/types.ts";
 import { readWorkday } from "../feeds/workday.ts";
@@ -110,17 +113,22 @@ export async function ashbyWithPlace(token: string, signal: AbortSignal): Promis
   return { companyName: null, jobs };
 }
 
+/** The readers of the job systems a search asks for its words, a few pages deep (SEARCHED in boards.ts). */
+const SEARCH_READERS: Readonly<Partial<Record<AtsKind, (token: string, signal: AbortSignal, search: { words: string }) => Promise<Board | null>>>> = {
+  workday: readWorkday,
+  eightfold: readEightfold,
+  avature: readAvature,
+};
+
 /** Live search's way to the world, through the board readers in feeds.ts. */
 export function liveDeps(options: LiveDepsOptions): LiveDeps {
   return {
-    readBoard: (ats, token, signal, read) =>
-      ats === "greenhouse" && read?.withText
-        ? greenhouseWithText(token, signal)
-        : ats === "ashby"
-          ? ashbyWithPlace(token, signal)
-          : ats === "workday"
-            ? readWorkday(token, signal, { words: read?.words ?? "" })
-            : readBoard(ats, token, signal),
+    readBoard: (ats, token, signal, read) => {
+      const searched = SEARCH_READERS[ats];
+      if (searched) return searched(token, signal, { words: read?.words ?? "" });
+      if (ats === "greenhouse" && read?.withText) return greenhouseWithText(token, signal);
+      return ats === "ashby" ? ashbyWithPlace(token, signal) : readBoard(ats, token, signal);
+    },
     jobText: (ats, token, job, signal) => jobText(ats, token, job, signal),
     webSearch: webSearchFrom(options.keys, options.env),
     listings: options.listings ?? FEEDS,

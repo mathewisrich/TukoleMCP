@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { DATA } from "../../data.ts";
+import { SEARCHED } from "./boards.ts";
 import { ashbyWithPlace, greenhouseWithText, liveDeps, webSearchFrom } from "./deps.ts";
 
 /* The readers live search adds, against small recorded answers. fetch is replaced, so nothing leaves the machine. */
@@ -55,6 +56,19 @@ test("a board that is not there is null, not an error", async () => {
   serve("{}", 404);
   assert.equal(await greenhouseWithText("nobody", AbortSignal.timeout(5_000)), null);
   assert.equal(await ashbyWithPlace("nobody", AbortSignal.timeout(5_000)), null);
+});
+
+test("the job systems searched rather than read in full are asked for the request's words", async () => {
+  assert.deepEqual([...SEARCHED].sort(), ["avature", "eightfold", "workday"]);
+  serve("{}", 404);
+  const deps = liveDeps({ boardsDir: DATA.boardsDir, companiesFile: DATA.companiesFile, keys: null });
+  const signal = AbortSignal.timeout(5_000);
+  await deps.readBoard("eightfold", "nvidia/nvidia.com", signal, { words: "security engineer" });
+  await deps.readBoard("avature", "bloomberg/careers", signal, { words: "security engineer" });
+  assert.deepEqual(asked.map((a) => a.url), [
+    "https://nvidia.eightfold.ai/api/pcsx/search?domain=nvidia.com&start=0&query=security%20engineer",
+    "https://bloomberg.avature.net/careers/SearchJobs/?search=security%20engineer&jobOffset=0",
+  ]);
 });
 
 test("web search only with a key: from the caller, or from the environment", () => {

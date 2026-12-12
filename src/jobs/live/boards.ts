@@ -17,11 +17,11 @@ import type { Origin } from "./types.ts";
 export const SKIP_LIVE: ReadonlySet<AtsKind> = new Set<AtsKind>(["manual"]);
 
 /**
- * Job systems searched for a request's words rather than read in full, because they turn quick readers away
- * (feeds/workday.ts). Reading them politely is slow, so a search does not wait for them unless the request points
- * at their boards.
+ * Job systems searched for a request's words, a few pages deep, rather than read in full: Workday turns quick
+ * readers away (feeds/workday.ts), and Eightfold and Avature boards can hold thousands of jobs, ten or twelve a page.
+ * Reading them politely is slow, so a search does not wait for them unless the request points at their boards.
  */
-export const SEARCHED: ReadonlySet<AtsKind> = new Set<AtsKind>(["workday"]);
+export const SEARCHED: ReadonlySet<AtsKind> = new Set<AtsKind>(["workday", "eightfold", "avature"]);
 
 /**
  * Where job pages live, for a web search limited to job boards. Two groups, so
@@ -166,16 +166,20 @@ export async function loadSeed(boardsDir: string, companiesFile: string): Promis
   return index;
 }
 
+/** A name without a leading "The", squashed: "The New York Times" and "New York Times" are one name. */
+const bareName = (name: string): string => squash(name.replace(/^the\s+/i, ""));
+
 /**
- * The name of a company on the lists, when a word is one. `listed` is true for a candidate company
- * (data/companies.json), which someone chose; a name only a board states may be a skill or a word.
+ * The name of a company on the lists, when a word or a run of words ("Palo Alto Networks") is one. `listed` is true
+ * for a candidate company (data/companies.json), which someone chose; a name only a board states may be a skill or a word.
  */
-export function companyNamed(index: SeedIndex, word: string): { name: string; listed: boolean } | null {
-  const key = squash(word);
-  if (key.length < 3) return null;
-  const company = index.companies.find((c) => squash(c.name) === key || (c.domain !== null && squash(c.domain.split(".")[0] ?? "") === key));
+export function companyNamed(index: SeedIndex, words: string): { name: string; listed: boolean } | null {
+  const key = squash(words);
+  const bare = bareName(words);
+  if (bare.length < 3) return null;
+  const company = index.companies.find((c) => squash(c.name) === key || bareName(c.name) === bare || (c.domain !== null && squash(c.domain.split(".")[0] ?? "") === key));
   if (company) return { name: company.name, listed: true };
-  const named = index.byName.get(key)?.find((b) => hasJobs(b));
+  const named = [key, bare, `the${bare}`].flatMap((k) => index.byName.get(k) ?? []).find((b) => hasJobs(b));
   return named?.name ? { name: named.name, listed: false } : null;
 }
 
@@ -294,6 +298,11 @@ export function pickSeedBoards(index: SeedIndex, plan: Plan, max: number): Board
     for (const board of found.slice(0, 8)) add(board.ats, board.token, 50, `its name says "${board.name ?? board.token}"`);
   }
 
+  // A job most often found outside tech companies (a nurse, a teacher, a store manager) names the kinds of employer
+  // that have it, and no company tags: the boards with those names (5.) are waited for in place of the list to watch,
+  // which is mostly tech companies.
+  const employersFirst = plan.tags.length === 0 && plan.nameHints.length > 0;
+
   // 4. The candidate companies, as the user's list to watch: known boards with jobs first. The biggest are waited
   // for when the request names no field; when it does, its companies (2.) are, and the rest of the list is read as
   // time allows. So is a board that is searched rather than read, which is slow to read politely.
@@ -302,7 +311,7 @@ export function pickSeedBoards(index: SeedIndex, plan: Plan, max: number): Board
       .flatMap((c) => c.boards.map(([ats, token]) => ({ c, ats, token, seed: index.boards.get(boardKey(ats, token)) })))
       .filter((x) => hasJobs(x.seed))
       .sort((a, b) => (b.seed?.jobs ?? 0) - (a.seed?.jobs ?? 0));
-    let waited = plan.tags.length === 0 ? WATCH_WAITED : 0;
+    let waited = plan.tags.length === 0 && !employersFirst ? WATCH_WAITED : 0;
     for (const x of rest) {
       const wait = waited > 0 && !SEARCHED.has(x.ats);
       if (wait) waited--;
@@ -319,7 +328,7 @@ export function pickSeedBoards(index: SeedIndex, plan: Plan, max: number): Board
       .sort((a, b) => (b.jobs ?? 0) - (a.jobs ?? 0));
     for (const board of found.slice(0, HINT_BOARDS_PER_WORD)) {
       if (picked.size - before >= HINT_BOARDS) break;
-      add(board.ats, board.token, HINT_PRIORITY, `its name says "${hint}"`);
+      add(board.ats, board.token, employersFirst && !SEARCHED.has(board.ats) ? TARGETED : HINT_PRIORITY, `its name says "${hint}"`);
     }
   }
   return [...picked.values()].sort((a, b) => b.priority - a.priority);

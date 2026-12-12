@@ -12,6 +12,9 @@ import type { JobFlag } from "../text.ts";
 /** Where a job was found. */
 export type Origin = "web" | "boards" | "listings";
 
+/** Where the work is done. */
+export type WorkPlace = "remote" | "hybrid" | "on-site";
+
 /** What the user asked for. Every field is optional; `query` may carry the rest in plain words. */
 export interface LiveRequest {
   /** Role and topic words, such as "AI engineer" or "speech recognition". Plain-word filters in it ("remote", "posted this week", "$180k+") are read too. */
@@ -24,7 +27,15 @@ export interface LiveRequest {
   companies?: string[];
   /** A city, state or country. */
   location?: string;
+  /** true: only remote jobs, as workPlace "remote". false: no remote filter, even when the query says remote. */
   remote?: boolean;
+  /** Where the work is done. Wins over remote and over the query's words. */
+  workPlace?: WorkPlace;
+  /**
+   * Where the user lives, from their facts file ("Chicago, IL"). With remote and no location, remote jobs are kept
+   * when open to people in its country, or anywhere; "anywhere" in the query lifts that. Never sent to a web search.
+   */
+  home?: string;
   postedWithinDays?: number;
   olderThanDays?: number;
   /** Yearly pay in US dollars that the top of the stated range must reach. Jobs that state no pay are left out. */
@@ -72,7 +83,8 @@ export interface LiveJob {
    * as the "hidden_text" flag.
    */
   description?: string;
-  source: { kind: "board"; ats: AtsKind; token: string; externalId: string } | { kind: "listing"; feed: string };
+  /** For a listing, applyUrl is the feed's own link to apply by, when it asks that one be used unchanged. */
+  source: { kind: "board"; ats: AtsKind; token: string; externalId: string } | { kind: "listing"; feed: string; applyUrl?: string };
   foundBy: Origin[];
   score: number;
   /** Why it ranks where it does, in plain words. */
@@ -96,10 +108,17 @@ export interface Understood {
   titleHas: string[];
   titleLacks: string[];
   location: string | null;
+  /** Only remote jobs. */
   remote: boolean;
+  /** Where the work may be done ("remote", "hybrid or on-site"). Left out when any place will do. */
+  workPlace?: string;
+  /** Remote jobs were kept when open to people in this country, or anywhere. Null when any remote job would do. */
+  remoteOpenTo: string | null;
   postedWithinDays: number | null;
   olderThanDays: number | null;
   minPay: number | null;
+  /** The currency minPay is in ("USD", "GBP"); null when no pay was asked for. */
+  payCurrency: string | null;
   sponsorsVisa: boolean;
   welcomesOptCpt: boolean;
   excludeCitizenOnlyAndNoSponsorship: boolean;
@@ -132,6 +151,11 @@ export interface LiveResult {
   understood: Understood;
   stats: LiveStats;
   notes: string[];
+  /**
+   * True when companies were asked for by name and none of their job boards could be read. No jobs then says nothing
+   * about what they have open; the notes say why each could not be read.
+   */
+  askedUnread?: true;
 }
 
 export type ListingFeed = readonly [name: string, read: (words: string, signal: AbortSignal) => Promise<Listing[]>];
@@ -141,7 +165,7 @@ export interface LiveDeps {
   /**
    * Reads a board. `withText` asks for the postings' text in the same answer when the job system can give it
    * (Greenhouse can, with one larger request), so fewer requests are needed per board. `words` asks a job system
-   * that is searched rather than read in full (Workday) for the jobs that match them.
+   * that is searched rather than read in full (Workday, Eightfold, Avature) for the jobs that match them.
    */
   readBoard(ats: AtsKind, token: string, signal: AbortSignal, options?: { withText?: boolean; words?: string }): Promise<Board | null>;
   jobText(ats: AtsKind, token: string, job: { externalId: string; url: string }, signal: AbortSignal): Promise<JobText | null>;

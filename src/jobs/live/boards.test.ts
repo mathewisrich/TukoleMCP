@@ -93,6 +93,9 @@ test("the list to watch is waited for only when no field is asked for, and never
   mkdirSync(dir);
   writeFileSync(path.join(dir, "greenhouse.jsonl"), [line("payco", "PayCo", 30), line("gameco", "GameCo", 30), line("shop-hub", "Shop Hub", 60)].join("\n"));
   writeFileSync(path.join(dir, "workday.jsonl"), line("bigstore/wd5/careers", null, 900));
+  // Boards too large to read in a search's time (NVIDIA's on Eightfold, Bloomberg's on Avature) are searched instead.
+  writeFileSync(path.join(dir, "eightfold.jsonl"), line("chipco/chipco.com", null, 2600));
+  writeFileSync(path.join(dir, "avature.jsonl"), line("newsco/careers", "NewsCo", 300));
   const companies = path.join(root, "companies.json");
   writeFileSync(
     companies,
@@ -101,6 +104,8 @@ test("the list to watch is waited for only when no field is asked for, and never
         { name: "PayCo", tags: ["payments"], boards: [["greenhouse", "payco"]] },
         { name: "GameCo", tags: ["gaming"], boards: [["greenhouse", "gameco"]] },
         { name: "BigStore", tags: ["retail"], boards: [["workday", "bigstore/wd5/careers"]] },
+        { name: "ChipCo", tags: ["hardware"], boards: [["eightfold", "chipco/chipco.com"]] },
+        { name: "NewsCo", tags: ["media"], boards: [["avature", "newsco/careers"]] },
       ],
     }),
   );
@@ -112,7 +117,7 @@ test("the list to watch is waited for only when no field is asked for, and never
   // A board whose name only hints at the field ("Shop Hub") is read as time allows, however many jobs it has.
   assert.ok(pickSeedBoards(seed, makePlan({ query: "retail engineer" }).plan, 50).some((b) => b.token === "shop-hub"));
   // The rest of the list is still read, as time allows.
-  assert.deepEqual(pickSeedBoards(seed, makePlan({ query: "payments engineer" }).plan, 50).map((b) => b.token).sort(), ["bigstore/wd5/careers", "gameco", "payco"]);
+  assert.deepEqual(pickSeedBoards(seed, makePlan({ query: "payments engineer" }).plan, 50).map((b) => b.token).sort(), ["bigstore/wd5/careers", "chipco/chipco.com", "gameco", "newsco/careers", "payco"]);
 });
 
 test("a search waits for the biggest eighty boards on the list to watch, and reads the rest as time allows", async () => {
@@ -197,4 +202,23 @@ test("the shipped company list: known job systems, no board twice, tags the sear
       return board?.status === "ok" && (board.jobs ?? 0) > 0;
     })).length;
   assert.deepEqual(fields.filter((tag) => stocked(tag) < 8), []);
+});
+
+test("a job most often found outside tech waits for the boards of the employers that have it, not the list to watch", async () => {
+  const root = mkdtempSync(path.join(tmpdir(), "tukole-live-employers-"));
+  made.push(root);
+  const dir = path.join(root, "boards");
+  mkdirSync(dir);
+  writeFileSync(path.join(dir, "greenhouse.jsonl"), [line("payco", "PayCo", 300), line("city-hospital", "City Hospital", 40), line("lakeside-school", "Lakeside School", 20)].join("\n"));
+  writeFileSync(path.join(dir, "icims.jsonl"), line("careers-valleyhealth", "Valley Health", 200));
+  writeFileSync(path.join(dir, "workday.jsonl"), line("bighealth/wd1/careers", "Big Health", 600));
+  const companies = path.join(root, "companies.json");
+  writeFileSync(companies, JSON.stringify({ candidates: [{ name: "PayCo", tags: [], boards: [["greenhouse", "payco"]] }] }));
+  const seed = await loadSeed(dir, companies);
+  const waited = (query: string): string[] => pickSeedBoards(seed, makePlan({ query }).plan, 50).filter((b) => b.priority >= TARGETED).map((b) => b.token).sort();
+  assert.deepEqual(waited("registered nurse"), ["careers-valleyhealth", "city-hospital"], "a Workday board is still searched only as time allows");
+  assert.deepEqual(waited("teacher"), ["lakeside-school"]);
+  // The list to watch is still read, as time allows; and a tech job waits for it as before.
+  assert.ok(pickSeedBoards(seed, makePlan({ query: "registered nurse" }).plan, 50).some((b) => b.token === "payco"));
+  assert.deepEqual(waited("software engineer"), ["payco"]);
 });

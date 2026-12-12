@@ -245,10 +245,18 @@
         "queue",
         "queues",
         "job queue",
-        "kafka",
-        "rabbitmq",
-        "sqs",
         "skip locked"
+      ],
+      "Kafka": [
+        "kafka",
+        "apache kafka"
+      ],
+      "RabbitMQ": [
+        "rabbitmq"
+      ],
+      "SQS": [
+        "sqs",
+        "amazon sqs"
       ],
       "Idempotency": [
         "idempotent",
