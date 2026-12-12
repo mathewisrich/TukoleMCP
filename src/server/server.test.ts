@@ -394,6 +394,8 @@ test("submit sends a form shown as it is now, records it, and never sends it twi
   const sent = await call("submit_application", { job_ids: [1], users_latest_message: "Yes, submit it." });
   assert.ok(sent.ok, sent.text);
   assert.equal(sent.body["results"][0]["submitted"], true);
+  assert.equal(sent.body["results"][0]["button_pressed"], true);
+  assert.equal(sent.body["results"][0]["stage"], "applied");
   assert.deepEqual(browser.pressed, [1]);
   const list = await call("list_applications");
   assert.equal(list.body["total"], 1);
@@ -401,6 +403,10 @@ test("submit sends a form shown as it is now, records it, and never sends it twi
   const again = await call("submit_application", { job_ids: [1], users_latest_message: "submit" });
   assert.equal(again.body["results"][0]["submitted"], false);
   assert.match(again.body["results"][0]["note"], /already applied/);
+  // A skipped job says it was not pressed, and the reply as a whole never claims it was.
+  assert.equal(again.body["results"][0]["button_pressed"], false);
+  assert.equal(again.body["results"][0]["in_the_tracker"], true);
+  assert.doesNotMatch(again.body["how"], /pressed each form/);
   assert.deepEqual(browser.pressed, [1]);
 });
 

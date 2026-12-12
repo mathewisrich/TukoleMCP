@@ -542,6 +542,37 @@ async function problemsOn(root: FormRoot): Promise<string[]> {
   ].slice(0, 20);
 }
 
+/**
+ * What came of a press, by what went over the wire first and the page's words second.
+ * - Nothing written and the page where it was: nothing went.
+ * - The application answered 4xx, or 503 (the server says it did not handle it): turned down.
+ * - Answered 500, 502, 504 and the like, or not at all: the site may have saved it before failing (RFC 9110 9.2.2), so
+ *   it is not confirmed (lost), never turned down; it counts toward the company's two and is not pressed again.
+ * - Answered under 400 with the page moved or the form gone: it went. A new alert or status box that denies the send
+ *   still counts; a line of page text (a footer's "try again later") does not.
+ * - Answered under 400 with the form still there, or no single request to read: the words decide.
+ */
+export function afterPress(seen: {
+  wrote: boolean;
+  /** The application's request: undefined when none could be told apart, null when it got no answer. */
+  answer: number | null | undefined;
+  moved: boolean;
+  formGone: boolean;
+  /** New boxes marked invalid, error texts and alerts the page shows. */
+  marked: string[];
+  /** Every line the page newly says. */
+  newLines: string[];
+}): { problems: string[]; lost: number | null } {
+  const { wrote, answer, moved, formGone, marked, newLines } = seen;
+  const words = [...new Set([...marked, ...newLines.filter(denies)])];
+  if (!wrote && !moved) return { problems: words.length > 0 ? words : ["nothing was sent to the site when the button was pressed"], lost: null };
+  if (answer === null) return { problems: [], lost: 0 };
+  if (answer !== undefined && answer >= 500 && answer !== 503) return { problems: [], lost: answer };
+  if (answer !== undefined && answer >= 400) return { problems: words.length > 0 ? words : [`the site turned the application down (it answered ${answer})`], lost: null };
+  if (answer !== undefined && (moved || formGone)) return { problems: marked.filter(denies), lost: null };
+  return { problems: words, lost: null };
+}
+
 /** A request that wrote to a server after the press, and how it was answered. */
 interface Write {
   status: number | null;
@@ -1217,17 +1248,7 @@ export class FormBrowser {
     const moved = page.url() !== formUrl;
     const formGone = !moved && !(await button.first().isVisible().catch(() => false));
     const marked = (await problemsOn(root)).filter((p) => !problemsBefore.has(p));
-    const words = [...new Set([...marked, ...newLines.filter(denies)])];
-    // With the form gone after an answer under 400, a line of the page's text is no refusal (a footer's "try again
-    // later"); only an alert or status box that denies the send is.
-    const problems =
-      writes.length === 0 && !moved
-        ? (words.length > 0 ? words : ["nothing was sent to the site when the button was pressed"])
-        : main?.status != null && main.status >= 400
-          ? (words.length > 0 ? words : [`the site turned the application down (it answered ${main.status})`])
-          : main?.status != null && (moved || formGone)
-            ? marked.filter(denies)
-            : words;
+    const { problems, lost } = afterPress({ wrote: writes.length > 0, answer: main === undefined ? undefined : main.status, moved, formGone, marked, newLines });
     const later = mustClear(await personChecks(page).catch(() => []));
     return {
       submitted: false,
@@ -1238,9 +1259,11 @@ export class FormBrowser {
       note:
         problems.length > 0
           ? "the form did not go in; it is asking for the things listed"
-          : later.length > 0
-            ? "the site is asking to confirm a person is there; the user finishes it in a visible window"
-            : "the page did not confirm the application; it may or may not have gone in, so it is recorded as not confirmed",
+          : lost !== null
+            ? `${lost === 0 ? "the site gave no answer" : `the site answered ${lost}, a server error,`} after the application reached it, so it may have saved it. It is recorded as sent, not confirmed, and the button is not pressed again; the user checks with the site or their email before applying again`
+            : later.length > 0
+              ? "the site is asking to confirm a person is there; the user finishes it in a visible window"
+              : "the page did not confirm the application; it may or may not have gone in, so it is recorded as not confirmed",
     };
   }
 }

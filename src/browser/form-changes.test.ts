@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { denies, formChanges } from "./form-browser.ts";
+import { afterPress, denies, formChanges } from "./form-browser.ts";
 
 test("what a page changed after the review is named by question, never by answer", () => {
   const shown = new Map<string, string | null>([["Email", "test@example.com"], ["Phone", "555-555-0100"], ["Gender", "Female"]]);
@@ -43,4 +43,28 @@ test("only words that deny the send itself count as a refusal after the press", 
     "Your data is never sent to third parties.",
     "Something went wrong? Contact support.",
   ]) assert.equal(denies(said), false, said);
+});
+
+test("after the press the wire decides first: a refusal, a lost answer and a send are told apart", () => {
+  const base = { wrote: true, moved: false, formGone: false, marked: [] as string[], newLines: [] as string[] };
+  // Nothing went over the wire and the page stayed: nothing was sent.
+  assert.equal(afterPress({ ...base, wrote: false, answer: undefined }).problems.length, 1);
+  // A 4xx or a 503 is the site turning it down.
+  for (const answer of [400, 403, 422, 429, 503]) {
+    const r = afterPress({ ...base, answer });
+    assert.equal(r.lost, null, String(answer));
+    assert.ok(r.problems.length > 0, String(answer));
+  }
+  // A 500, 502 or 504, or no answer at all, may come after the site saved it: not confirmed, never turned down.
+  for (const answer of [500, 502, 504, null]) {
+    const r = afterPress({ ...base, answer, newLines: ["Your application could not be submitted."] });
+    assert.deepEqual(r.problems, [], String(answer));
+    assert.equal(r.lost, answer ?? 0);
+  }
+  // Under 400 with the form gone: a footer line is no refusal, an alert that denies the send is.
+  assert.deepEqual(afterPress({ ...base, answer: 200, moved: true, newLines: ["Having trouble? Try again later or contact support."] }).problems, []);
+  assert.deepEqual(afterPress({ ...base, answer: 200, moved: true, marked: ["Something went wrong, please try again later"] }).problems, ["Something went wrong, please try again later"]);
+  // Under 400 with the form still there: the words decide.
+  assert.deepEqual(afterPress({ ...base, answer: 200, newLines: ["Your session has expired."] }).problems, ["Your session has expired."]);
+  assert.deepEqual(afterPress({ ...base, answer: 200, newLines: ["We have your details."] }).problems, []);
 });

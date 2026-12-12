@@ -338,8 +338,8 @@ export const submitApplication = tool({
     const go: StoredJob[] = [];
     for (const job of jobs) {
       const limit = companyLimit([...recorded, ...planned], { id: job.id, company: job.company, title: job.title });
-      if (limit.already) results.push({ job_id: job.id, job: `${job.title} at ${job.company}`, submitted: false, note: "already applied; not sent again" });
-      else if (limit.refusal) results.push({ job_id: job.id, job: `${job.title} at ${job.company}`, submitted: false, note: limit.refusal });
+      if (limit.already) results.push({ job_id: job.id, job: `${job.title} at ${job.company}`, submitted: false, button_pressed: false, note: "already applied; not sent again", in_the_tracker: true });
+      else if (limit.refusal) results.push({ job_id: job.id, job: `${job.title} at ${job.company}`, submitted: false, button_pressed: false, note: limit.refusal, in_the_tracker: false });
       else {
         planned.push({ jobId: job.id, company: job.company, title: job.title });
         go.push(job);
@@ -384,14 +384,15 @@ export const submitApplication = tool({
         ...(r.problems.length > 0 ? { the_form_says: r.problems.map((p) => (profile ? shareableAbout(p, profile) : shareableText(p))) } : {}),
         ...(!r.submitted && r.pageSays && r.pageSays.length > 0 ? { the_page_says: r.pageSays.map((p) => (profile ? shareableAbout(p, profile) : shareableText(p))) } : {}),
         ...(r.waitingChecks.length > 0 ? { checks_the_user_must_clear: r.waitingChecks } : {}),
-        ...(r.needsCode ? { needs_code: true, stage: "waiting for the emailed code" } : {}),
+        ...(r.needsCode ? { needs_code: true } : {}),
         in_the_tracker: tracked,
+        ...(tracked ? { stage: r.submitted ? "applied" : waitingCode ? "waiting for the emailed code" : "sent, not confirmed" } : {}),
       });
     }
     return {
       users_words: words.why,
       results,
-      how: "Tukole pressed each form's own submit button once. It never ticks, solves or skips a captcha.",
+      how: "Each form's own submit button is pressed at most once; button_pressed in each result says whether it was, and stage says what the tracker holds. Tukole never ticks, solves or skips a captcha.",
     };
   },
 });
