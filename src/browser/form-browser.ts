@@ -1,7 +1,7 @@
 // page.evaluate() below runs inside the page, so this file needs the browser's types.
 /// <reference lib="dom" />
 import { rm } from "node:fs/promises";
-import type { Browser, BrowserContext, Page } from "playwright-core";
+import type { Browser, BrowserContext, Page, Request as WireRequest } from "playwright-core";
 import { checkAddress } from "../safety/addresses.ts";
 import { showsPrivate, touchesProtectedTopic } from "../safety/privacy.ts";
 import { looksSubmitted } from "./confirmation.ts";
@@ -459,6 +459,8 @@ export interface OpenForm {
   seen: string[];
   /** Each question and its answer as the form stood when the user was last shown it; compared just before the press. */
   shownAs: FormAnswers | null;
+  /** The user's email as the fill had it: the request that carries it after the press is the application. */
+  email?: string | null;
 }
 
 /**
@@ -468,8 +470,14 @@ export interface OpenForm {
  */
 export const DENIED = new RegExp(
   [
-    String.raw`\b(?:could ?n['’]?t|cannot|can['’]t|unable to) (?:be )?(?:submit|submitted|send|sent|process|processed|complete|completed|save|saved)\b`,
-    String.raw`(?:\bnot|\bnever|n['’]t) (?:been |yet )?(?:submitted|sent|received|processed|saved)\b`,
+    String.raw`\b(?:could ?n['’]?t|could not|cannot|can['’]t|unable to) (?:be )?(?:submit|submitted|send|sent|process|processed|complete|completed|save|saved|accept|accepted)\b(?! another)`,
+    String.raw`\bno longer (?:accepting|open|available)\b`,
+    String.raw`\b(?:session|request) (?:has )?timed out\b`,
+    String.raw`\b(?:application|submission|form|request|it|this)(?:['’]s| (?:was|were|is|has|had|did|could|has been|was being))? ?(?:not|never|n['’]t) (?:(?:been|yet|be) )*(?:submitted|sent|received|processed|saved|accepted)\b`,
+    String.raw`\bnot able to (?:submit|send|process|save|complete)\b|\bunsuccessful\b|\bdid ?(?:n['’]?t|not) (?:go through|work)\b|\bgone wrong\b`,
+    String.raw`\btimed out\b|\btoo many attempts\b|\bservice unavailable\b|\bnetwork error\b|\bfailed to fetch\b|\brequest blocked\b|^forbidden\.?$`,
+    String.raw`\b(?:job|posting|position|role|opening) (?:is|has) (?:closed|expired)\b|\binvalid (?:csrf|token|session)\b|\bverification failed\b`,
+    String.raw`\bfix the (?:highlighted|following|errors)\b|\bplease resubmit\b|\b(?:application|form|submission) is incomplete\b|\bneeds? your attention\b`,
     String.raw`\b(?:submission|application|request|upload|sending) (?:has )?failed\b`,
     String.raw`\bfailed to (?:submit|send|process|save|upload)\b`,
     String.raw`\btry again\b`,
@@ -479,14 +487,29 @@ export const DENIED = new RegExp(
     String.raw`\btoo many requests\b`,
     String.raw`\bnothing was sent\b`,
     String.raw`\boops\b|\b(?:hit|ran into) a snag\b|\bgive it another (?:go|try)\b`,
-    String.raw`(?<!\bno )\berrors?\b(?! ?(?:free|boundary))`,
+    String.raw`\b(?:an? |unexpected |server |internal )?error (?:occurred|has occurred|happened|while|submitting|processing|sending|saving)\b|^errors?\b|\berror:`,
   ].join("|"),
   "i",
 );
+/**
+ * A line denies the send when one of its sentences does. A question ("Something went wrong? Contact us.") or a
+ * condition ("If the link has expired, ask us") does not.
+ */
+export function denies(text: string): boolean {
+  return text
+    .split(/(?<=[.!?])\s+/)
+    .map((sentence) => sentence.trim())
+    .some((sentence) => !sentence.endsWith("?") && !/^if\b/i.test(sentence) && DENIED.test(sentence));
+}
+
 /** Words that say a box was answered wrongly: "This field is required", "Please enter a valid email". */
 const FIELD_WRONG = /\b(?:is required|are required|required field|invalid|not valid|please (?:enter|select|provide|correct|fix|fill|upload|attach|complete))\b/i;
 /** A class that marks an error as a whole word ("error", "has-error", "field-error"), not "ErrorBoundary" or "no-error". */
-const ERROR_CLASS = /^(?:has-|is-|field-|form-|input-)?(?:error|errors|invalid)(?:-message|-text|-msg)?$|^(?:alert|text)-danger$/i;
+function errorClass(token: string): boolean {
+  const parts = token.split(/[-_]+|(?<=[a-z])(?=[A-Z])/).map((p) => p.toLowerCase()).filter(Boolean);
+  if (parts.some((p) => p === "no" || p === "boundary" || p === "free")) return false;
+  return parts.some((p) => /^(?:errors?|errorlist|invalid|danger)$/.test(p));
+}
 
 /**
  * What a form shows as wrong, as it shows now: a box marked invalid; text with an error's class whose words say a box
@@ -513,10 +536,17 @@ async function problemsOn(root: FormRoot): Promise<string[]> {
   return [
     ...new Set(
       found
-        .filter(([text, invalid, classes]) => invalid || DENIED.test(text) || (classes.some((c) => ERROR_CLASS.test(c)) && FIELD_WRONG.test(text)))
+        .filter(([text, invalid, classes]) => invalid || denies(text) || (classes.some(errorClass) && FIELD_WRONG.test(text)))
         .map(([text]) => text),
     ),
   ].slice(0, 20);
+}
+
+/** A request that wrote to a server after the press, and how it was answered. */
+interface Write {
+  status: number | null;
+  /** It carried the user's email: the application itself. */
+  carries: boolean;
 }
 
 /** A form's questions and their present answers, by question. Compared, never shown: a private answer is in it. */
@@ -782,7 +812,7 @@ export class FormBrowser {
           : (followed.length > 0 ? `followed ${followed.map((w) => `"${w}"`).join(", then ")} and still found no application form` : "no application form and no Apply button were found on the page") +
             (sendButton ? `; the page's "${sendButton}" button sends a form, so it was not pressed` : "");
       const checks = await personChecks(page).catch(() => []);
-      this.forms.set(job.id, { jobId: job.id, page, root: page.mainFrame(), state: this.stateCounter, pressedAt: null, checks, found: false, report: [], seen, shownAs: null });
+      this.forms.set(job.id, { jobId: job.id, page, root: page.mainFrame(), state: this.stateCounter, pressedAt: null, checks, found: false, report: [], seen, shownAs: null, email: answers.get("email")?.value ?? null });
       return { found: false, url: page.url(), report: [], checks, followed, note, state: this.stateCounter, ...held() };
     }
     const { root, fields } = found;
@@ -811,7 +841,7 @@ export class FormBrowser {
     const checks = await personChecks(page).catch(() => []);
     seen.push(report.map((f) => f.label).join("\n"));
     const shownAs = await answersOn(root).catch(() => null);
-    this.forms.set(job.id, { jobId: job.id, page, root, state: this.stateCounter, pressedAt: null, checks, found: true, report, seen, shownAs });
+    this.forms.set(job.id, { jobId: job.id, page, root, state: this.stateCounter, pressedAt: null, checks, found: true, report, seen, shownAs, email: answers.get("email")?.value ?? null });
     const filled = report.filter((f) => f.action === "filled").length;
     const leftForSite = report.filter((f) => f.heldForSite === true).map((f) => f.label);
     return {
@@ -1105,6 +1135,40 @@ export class FormBrowser {
     } catch {
       return { submitted: false, pressed: false, waitingChecks: [], problems: [], note: "not sent: the form's submit button could not be pressed (it is disabled or something covers it), so nothing went. The user looks at the form in a visible window (fill it again with visible: true)" };
     }
+    // From the press on, every request that writes (POST, PUT, PATCH) is watched with its answer: what went over the
+    // wire decides whether the application went, before any words on the page do.
+    const writes: Write[] = [];
+    const email = open.email ?? null;
+    const watch = (request: WireRequest): void => {
+      if (!["POST", "PUT", "PATCH"].includes(request.method())) return;
+      const body = request.postData() ?? "";
+      const entry: Write = { status: null, carries: email !== null && email !== "" && (body.includes(email) || body.includes(encodeURIComponent(email))) };
+      writes.push(entry);
+      request
+        .response()
+        .then((response) => {
+          entry.status = response?.status() ?? null;
+        })
+        .catch(() => undefined);
+    };
+    page.on("request", watch);
+    try {
+      return await this.pressAndRead(open, button, writes, { formUrl, saidBefore, wasAt, codeBox, problemsBefore });
+    } finally {
+      page.off("request", watch);
+    }
+  }
+
+  /** Presses the button once and reads what came of it: over the wire first, then the page's words. */
+  private async pressAndRead(
+    open: OpenForm,
+    button: ReturnType<FormRoot["locator"]>,
+    writes: Write[],
+    seen: { formUrl: string; saidBefore: Map<unknown, Set<string>>; wasAt: Map<unknown, string>; codeBox: string; problemsBefore: Set<string> },
+  ): Promise<SubmitResult & { pressed: boolean; waitingChecks: string[] }> {
+    const { page, root } = open;
+    const { formUrl, saidBefore, wasAt, codeBox, problemsBefore } = seen;
+    const application = (): Write | undefined => (writes.find((w) => w.carries) ?? (writes.length === 1 ? writes[0] : undefined));
     open.pressedAt = open.state;
     try {
       await button.first().click({ timeout: 8000 });
@@ -1123,7 +1187,8 @@ export class FormBrowser {
           .join("\n")
           .slice(0, 4000);
         const at = frame === page.mainFrame() ? page.url() : frame.url();
-        if (looksSubmitted(wasAt.get(frame) ?? "", at, text)) {
+        const sent = application();
+        if (looksSubmitted(wasAt.get(frame) ?? "", at, text) && !(sent?.status != null && sent.status >= 400)) {
           return { submitted: true, pressed: true, waitingChecks: [], problems: [], note: "the job system showed its confirmation" };
         }
       }
@@ -1145,7 +1210,24 @@ export class FormBrowser {
         if (!before.has(line) && line.length > 3 && line.length <= 240 && !newLines.includes(line)) newLines.push(line);
       }
     }
-    const problems = [...new Set([...(await problemsOn(root)).filter((p) => !problemsBefore.has(p)), ...newLines.filter((line) => DENIED.test(line))])];
+    // Over the wire first. Nothing written and the page where it was: nothing went. The application's request answered
+    // 400 or more: it was turned down. Answered under 400 with the form gone: it went, confirmed or not. Only when it
+    // was answered under 400 and the form is still there do the page's words decide.
+    const main = application();
+    const moved = page.url() !== formUrl;
+    const formGone = !moved && !(await button.first().isVisible().catch(() => false));
+    const marked = (await problemsOn(root)).filter((p) => !problemsBefore.has(p));
+    const words = [...new Set([...marked, ...newLines.filter(denies)])];
+    // With the form gone after an answer under 400, a line of the page's text is no refusal (a footer's "try again
+    // later"); only an alert or status box that denies the send is.
+    const problems =
+      writes.length === 0 && !moved
+        ? (words.length > 0 ? words : ["nothing was sent to the site when the button was pressed"])
+        : main?.status != null && main.status >= 400
+          ? (words.length > 0 ? words : [`the site turned the application down (it answered ${main.status})`])
+          : main?.status != null && (moved || formGone)
+            ? marked.filter(denies)
+            : words;
     const later = mustClear(await personChecks(page).catch(() => []));
     return {
       submitted: false,

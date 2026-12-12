@@ -15,3 +15,14 @@ test("a submit names only jobs that were passed: any other company, title word o
   assert.equal(wordNotPassed("Submit jobs 2 and 3", passed), "3");
   assert.equal(wordNotPassed("Submit the nursing application", passed), "nursing");
 });
+
+test("a company is said whole and an id after job or # is an id, while a title may be said short", () => {
+  assert.equal(wordNotPassed("Submit the Datadog application", [job(4, "Data Engineer", "Databricks")]), "datadog");
+  assert.equal(wordNotPassed("Submit the Databricks application", [job(4, "Data Engineer", "Databricks")]), null);
+  const one = [job(3, "Machine Learning Engineer", "Acme")];
+  for (const words of ["Submit job 1", "Submit number 1", "Submit #1"]) assert.equal(wordNotPassed(words, one), "1", words);
+  assert.equal(wordNotPassed("Submit the 1 application", one), null);
+  assert.equal(wordNotPassed("Submit the machine engineer one", one), null);
+  assert.equal(wordNotPassed("Submit the Software Engineer 2 application", [job(5, "Software Engineer 2", "Beta")]), null);
+  assert.equal(wordNotPassed("Submit these 2 applications", [job(5, "Designer", "Beta"), job(6, "Writer", "Beta")]), null);
+});
