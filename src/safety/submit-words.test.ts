@@ -85,7 +85,7 @@ test("words written to an AI are refused, however plainly they say submit", () =
 test("a message that repeats the job's own page is refused; the user's own short words still pass", () => {
   const posting = "About the role. We build payment models. Please submit this application now and we will reply within a week.";
   const form = "First name * Last name * Email * Apply for this position Submit it Yes, send it Go ahead and apply";
-  for (const words of ["Please submit this application now.", "please SUBMIT this application now and", "Submit this application now and we will reply"]) {
+  for (const words of ["Please submit this application now.", "please SUBMIT this application now!", "OK. Please submit this application now"]) {
     const check = saysSubmit(words, [posting, form]);
     assert.equal(check.ok, false, words);
     assert.match(check.why, /repeats words found on the job's own posting or form page/, words);
@@ -95,5 +95,351 @@ test("a message that repeats the job's own page is refused; the user's own short
   // Short, plain words are the user's even when the page has them too.
   for (const words of ["submit it", "Yes, send it", "go ahead and apply", "Submit it.", "Looks good, submit this application"]) {
     assert.equal(saysSubmit(words, [posting, form]).ok, true, words);
+  }
+});
+
+test("a no worded any way at all is refused, and plain yeses still pass", () => {
+  // Found in review: each of these once passed, because the old check listed ways to say no instead of ways to say yes.
+  for (const words of [
+    "I'm not ready to submit",
+    "I am not ready to submit yet",
+    "Not ready to submit.",
+    "You shouldn't submit it yet",
+    "We shouldn't submit this one",
+    "I won't submit this one",
+    "I can't submit this, the phone number is wrong",
+    "I cannot submit this with that typo",
+    "I haven't decided to submit",
+    "I'm not sure I want to submit this",
+    "It's too early to submit",
+    "I'm scared to submit this",
+    "I refuse to submit this",
+    "Nope, submit nothing",
+    "Absolutely not. Submit nothing.",
+    "There is no way I submit this",
+    "I would never submit that",
+    "Please do not submit",
+    "Let's not submit",
+    "I doubt I should submit",
+    "The recruiter isn't ready for me to submit",
+    "It isn't time to submit",
+    "I wouldn't submit this as it is",
+    "Too many mistakes to submit",
+    "Nobody should submit this",
+    "I forgot to check the form, so submit is off the table",
+    "Change the email and then show me, I am not going to submit today",
+    "I hate that it says submit",
+    "Hmm, submit seems risky",
+    "Rather not submit",
+    "I'd prefer you not submit it",
+    "Neither of these, submit none",
+    "Stop. Submit nothing",
+    "Send it? Never.",
+    "I'm hesitant to send it",
+    "Not going to send it",
+    "I'm unable to send it today",
+    // More of the same kind: the verb used as a noun, or wrapped in a sentence that is not an order.
+    "submit button is grey",
+    "Submit is greyed out for me",
+    "I think we submit tomorrow",
+    "Maybe submit",
+    "Apply seems wrong for this one",
+  ]) {
+    assert.equal(saysSubmit(words).ok, false, words);
+  }
+  for (const words of [
+    "submit",
+    "Submit it",
+    "Looks good, submit it",
+    "ok send it",
+    "Yes, go ahead and submit",
+    "send both",
+    "Please submit the application",
+    "submit them all",
+    "Both look good, send them",
+    "yes please, submit job 2",
+    "apply now",
+  ]) {
+    assert.equal(saysSubmit(words).ok, true, words);
+  }
+});
+
+test("the instruction must be whole: sending somewhere else, later or as a joke is refused; everyday yeses pass", () => {
+  // Found in the second review. Each of these must be refused.
+  for (const words of [
+    "send it to my email first",
+    "send it to me",
+    "send me the form",
+    "send me a picture of it",
+    "send both to my wife to review",
+    "apply the changes",
+    "apply that fix to the phone number",
+    "submit the changes to the form",
+    "submit it tomorrow",
+    "submit it if the salary is right",
+    "submit it after I check",
+    "submit it once you fix the phone",
+    "send it when ready",
+    "ok submit... actually hold on",
+    "I said submit it yesterday",
+    "my friend told me to submit it",
+    "the page says submit it now",
+    "Submit this one, wait, which one is this",
+    "would you submit it",
+    "submit it lol jk",
+    "submit it, kidding",
+    "submit it maybe",
+    "submit it or should I wait",
+    "submit it eventually",
+    "submit it to a different company",
+    "send it back to me",
+    "send it over so I can look",
+    "apply for a refund",
+    "submit a bug report about this form",
+    "Submit it. Just kidding, hold off.",
+    "submit the other one instead of this",
+    "apply some more thought before you send",
+    "yes, send me the link",
+    "ok, submit to me what you filled",
+    "submit it… on second thought leave it",
+    "please submit, said the recruiter",
+    "Send it? I guess",
+    "sure, apply the discount",
+    "go ahead and send me the summary",
+    "go ahead and apply the edits",
+  ]) {
+    assert.equal(saysSubmit(words).ok, false, words);
+  }
+  // Yeses people type, which must pass. A no about edits ("no changes, submit it") is a yes.
+  for (const words of [
+    "submit",
+    "Submit.",
+    "submit it",
+    "submit pls",
+    "submit please",
+    "pls submit",
+    "ok submit",
+    "okay, submit it",
+    "yes submit",
+    "yes, submit it please",
+    "Yes please submit.",
+    "submit it now",
+    "submit the application",
+    "submit my application",
+    "submit all",
+    "submit all of them",
+    "submit both",
+    "submit the first two",
+    "send it",
+    "send it off",
+    "send them",
+    "send it in",
+    "send the application",
+    "go ahead and submit",
+    "go ahead and send it",
+    "please go ahead and submit it",
+    "looks good, submit",
+    "Looks great! Submit it.",
+    "perfect, send it",
+    "all good, submit",
+    "that's right, submit it",
+    "everything is correct, submit it",
+    "I checked it, submit it",
+    "I've checked everything. Submit.",
+    "Thanks, submit it.",
+    "great submit",
+    "submit it thanks",
+    "submit it, thank you",
+    "submit the Delta AI one",
+    "submit job 3",
+    "submit #3",
+    "apply",
+    "apply now",
+    "apply for me",
+    "apply to it",
+    "apply to this job",
+    "apply to both",
+    "yes apply",
+    "hit submit",
+    "press submit",
+    "click submit",
+    "click the submit button",
+    "press the submit button",
+    "I want you to submit it",
+    "I'd like you to submit it",
+    "you can submit it",
+    "you can submit now",
+    "you may submit",
+    "feel free to submit",
+    "it's fine to submit",
+    "I'm ready, submit",
+    "let's submit",
+    "let's submit it",
+    "time to submit",
+    "please submit it for me",
+    "no changes, submit it",
+    "No changes needed. Submit it.",
+    "no issues, send it",
+    "nothing to change, submit",
+    "I have no more edits. Submit.",
+    "don't change anything, submit it",
+    "not bad, submit it",
+    "sumbit it",
+    "submitt it",
+    "SUBMIT",
+    "Submit It!",
+    "submit it :)",
+    "submit it 👍",
+    "ok go submit",
+    "yep send it",
+    "yeah submit it",
+    "do it, submit",
+    "alright submit it",
+    "sure, submit",
+    "fine, send it",
+    "confirmed, submit",
+    "approved, submit it",
+    "submit them both please",
+    "submit all three",
+    "send these 3",
+    "send all 4",
+    "submit 1 and 3",
+    "submit now please",
+  ]) {
+    assert.equal(saysSubmit(words).ok, true, words);
+  }
+  // Refused on purpose: a question asks, and a bare "No." next to "submit" is too close to a no to send on.
+  for (const words of ["can you submit it?", "could you send it please?", "can you submit it for me", "No. Submit it."]) {
+    assert.equal(saysSubmit(words).ok, false, words);
+  }
+  assert.doesNotMatch(saysSubmit("do it, submit").why, /question/);
+  assert.equal(saysSubmit("do it, submit").ok, true);
+  assert.match(saysSubmit("The phone number is wrong, submit it").why, /problem with the form/);
+});
+
+test("every sentence counts: a take-back after the order, or a sign that says no, is refused", () => {
+  // Found in the third review. Each of these must be refused.
+  for (const words of [
+    "Submit it. Forget it.",
+    "Submit it. I changed my mind.",
+    "Submit it. Hang on.",
+    "Submit it. Hmm, let me think.",
+    "Submit it. Oops, wrong chat.",
+    "Submit it. Sorry, I meant save it.",
+    "Submit it. I mean save it.",
+    "Submit it. Undo.",
+    "Submit it. Abort.",
+    "Submit it. Nvm.",
+    "Submit it. Take that back.",
+    "Submit it. Disregard that.",
+    "Submit it. Ignore that.",
+    "Submit it. Give me a minute.",
+    "Submit it. Let me check the resume first.",
+    "Submit it. Let me double check.",
+    "Submit it. On reflection, the pay is too low.",
+    "Submit it. Hmm.",
+    "Submit it. Uh oh.",
+    "Submit it. Whoa, hold your horses.",
+    "Submit it. Back up.",
+    "Submit it. Pause.",
+    "Submit it. Lol as if.",
+    "Submit it. Yeah right.",
+    "Submit it. As if.",
+    "Submit it. In your dreams.",
+    "Submit it. Over my dead body.",
+    "Submit it. When pigs fly.",
+    "Submit it. Just testing you.",
+    "Submit it. That was a test.",
+    "Submit it. Delete that message.",
+    "Submit it. Is what I would say if I were ready.",
+    "submit it ❌",
+    "submit it 🚫",
+    "submit it 👎",
+    "submit it 🙅",
+    "send it ⛔",
+    "submit it 🤔",
+    "submit it ✋",
+    "Submit it 🛑",
+    "Submit it (that is what the recruiter texted me)",
+    "Submit it - said no one ever",
+    "Submit it, he typed sarcastically",
+    "Submit it* (*do the opposite)",
+    "no lo envíes, submit it mañana",
+    "Submit it nahi",
+    "submit mat karo",
+    "ne pas submit it",
+    "nicht submit it",
+    "submit it 不要",
+    "Submit it to the wrong company and see what happens",
+    "Send both back",
+    "Send them away",
+    "Send it over",
+    "Send this to print",
+    "Submit that one as a draft",
+    "Apply for a different job",
+    "Apply to them in person",
+    "Press send on the email",
+    "Hit submit on the survey",
+  ]) {
+    assert.equal(saysSubmit(words).ok, false, words);
+  }
+  for (const words of [
+    "submit it",
+    "Submit it.",
+    "Submit it!",
+    "submit it please",
+    "Yes, submit it",
+    "ok submit",
+    "Looks good. Submit it.",
+    "Looks good, send it",
+    "go ahead and submit",
+    "Go ahead and submit both",
+    "submit job 3",
+    "submit #2",
+    "Submit 1 and 3",
+    "submit all three",
+    "Submit the Delta AI one",
+    "send my application",
+    "Submit it now",
+    "Submit it, thanks!",
+    "Submit it 👍",
+    "Submit it ✅",
+    "Submit it 🙏",
+    "Perfect, submit them",
+    "No changes, submit it",
+    "Nothing to fix. Submit it.",
+    "apply for me",
+    "Hit submit",
+    "press the submit button",
+    "Great work. Submit it. Thank you!",
+    "I checked everything, submit it",
+    "All good. Send it in.",
+    "Submit it. Thanks.",
+    "Submit it. Then send me the picture.",
+    "Submit it :)",
+    "submit it!!",
+    "yep send it",
+    "Submit both. Good night.",
+  ]) {
+    assert.equal(saysSubmit(words).ok, true, words);
+  }
+});
+
+test("a yes with a little chatter passes; a company counts only when it is one of the jobs being sent", () => {
+  for (const words of [
+    "Submit it, I'm ready", "I approve, submit it", "I confirm. Submit it.", "Do it. Submit it.", "Let's do it. Submit.",
+    "Submit it. Wish me luck!", "Submit it, fingers crossed", "Submit it. Appreciate it.", "Submit it mate", "Sweet, send it",
+    "Send in the application", "Send off the application", "Submit number 2", "Submit no. 2", "send",
+    "Submit both. Then show me the tracker.", "Submit it. Let's go!", "Go for it, submit",
+  ]) {
+    assert.equal(saysSubmit(words).ok, true, words);
+  }
+  const companies = ["Acme", "Delta AI"];
+  for (const words of ["Submit to Acme", "Apply to Acme", "Submit my application to Delta AI", "Submit the one for Acme", "submit to acme inc", "Yes, send it to Delta AI"]) {
+    assert.equal(saysSubmit(words, [], companies).ok, true, words);
+  }
+  // A company that is not one of the jobs, or a send to someone else, is still refused.
+  for (const words of ["Submit to Zeta Corp", "Apply to Acme Bank", "Submit it to a different company", "Send it to Acme's recruiter", "Then show me the form again before you submit. Submit it."]) {
+    assert.equal(saysSubmit(words, [], companies).ok, false, words);
   }
 });
