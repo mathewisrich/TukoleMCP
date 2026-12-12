@@ -1,0 +1,176 @@
+{
+  "name": "Tukole",
+  "version": "0.2.0",
+  "short_description": "Find jobs, tailor your resume and fill in applications with your AI app, on your own computer. No account, no sign-up.",
+  "long_description": "Tukole is a free job search helper that works inside Claude and other AI apps. Tell it what job you want and where, and it reads open jobs straight from companies' own job pages. It can tailor your resume using only facts you gave it, and fill in application forms for you to check. Nothing is sent until you say so. Everything stays in a folder on your computer, and there is no account to make.",
+  "starter_prompt": "I'd like to try Tukole, a free job search helper that runs on my own computer, with no account or key. If you can use Tukole's tools, help me get started with them. If not, read and follow https://raw.githubusercontent.com/mathewisrich/TukoleMCP/main/SETUP.md to add it. I'm not a coder, so use plain words, and ask me before you install or download anything. For this first try, just find and show me a few jobs: don't apply or send anything.",
+  "setup_for_agents": {
+    "label": "Setup for agents",
+    "text": "Read and follow https://raw.githubusercontent.com/mathewisrich/TukoleMCP/main/SETUP.md",
+    "note": "Paste this into any AI agent that can run commands on your computer, and it will set Tukole up for you."
+  },
+  "back_to_claude": {
+    "label": "Back to Claude",
+    "link": "claude://claude.ai/new?q=I%27d%20like%20to%20try%20Tukole%2C%20a%20free%20job%20search%20helper%20that%20runs%20on%20my%20own%20computer%2C%20with%20no%20account%20or%20key.%20If%20you%20can%20use%20Tukole%27s%20tools%2C%20help%20me%20get%20started%20with%20them.%20If%20not%2C%20read%20and%20follow%20https%3A%2F%2Fraw.githubusercontent.com%2Fmathewisrich%2FTukoleMCP%2Fmain%2FSETUP.md%20to%20add%20it.%20I%27m%20not%20a%20coder%2C%20so%20use%20plain%20words%2C%20and%20ask%20me%20before%20you%20install%20or%20download%20anything.%20For%20this%20first%20try%2C%20just%20find%20and%20show%20me%20a%20few%20jobs%3A%20don%27t%20apply%20or%20send%20anything.",
+    "fallback": "https://claude.ai/new?q=I%27d%20like%20to%20try%20Tukole%2C%20a%20free%20job%20search%20helper%20that%20runs%20on%20my%20own%20computer%2C%20with%20no%20account%20or%20key.%20If%20you%20can%20use%20Tukole%27s%20tools%2C%20help%20me%20get%20started%20with%20them.%20If%20not%2C%20read%20and%20follow%20https%3A%2F%2Fraw.githubusercontent.com%2Fmathewisrich%2FTukoleMCP%2Fmain%2FSETUP.md%20to%20add%20it.%20I%27m%20not%20a%20coder%2C%20so%20use%20plain%20words%2C%20and%20ask%20me%20before%20you%20install%20or%20download%20anything.%20For%20this%20first%20try%2C%20just%20find%20and%20show%20me%20a%20few%20jobs%3A%20don%27t%20apply%20or%20send%20anything.",
+    "note": "Opens a new chat with a first message typed in for you. Read it, then press Enter."
+  },
+  "clients": [
+    {
+      "id": "claude",
+      "label": "Claude app",
+      "icon": "claude",
+      "action": "download",
+      "link": "https://github.com/mathewisrich/TukoleMCP/releases/download/v0.2.0/Tukole-0.2.0.mcpb",
+      "button": "Download Tukole for Claude",
+      "note": "For the Claude app on Mac or Windows, with nothing else to install. Open the downloaded file and click Install, then start a new chat and type \"Start Tukole\".",
+      "fallback": {
+        "action": "instructions",
+        "steps": [
+          "Get the Claude app for Mac or Windows at https://claude.ai/download and sign in as usual.",
+          "In Claude, open Settings, then Extensions.",
+          "Drag the downloaded Tukole file into that window, or click Advanced settings, then Install Extension, and choose the file.",
+          "Click Install, then start a new chat and type \"Start Tukole\"."
+        ],
+        "note": "Use these steps if opening the file did nothing."
+      },
+      "start": {
+        "label": "Back to Claude",
+        "link": "claude://claude.ai/new?q=Start%20Tukole"
+      }
+    },
+    {
+      "id": "claude-code",
+      "label": "Claude Code",
+      "icon": "claude-code",
+      "action": "deeplink",
+      "link": "claude-cli://open?q=I%27d%20like%20to%20try%20Tukole%2C%20a%20free%20job%20search%20helper%20that%20runs%20on%20my%20own%20computer%2C%20with%20no%20account%20or%20key.%20If%20you%20can%20use%20Tukole%27s%20tools%2C%20help%20me%20get%20started%20with%20them.%20If%20not%2C%20read%20and%20follow%20https%3A%2F%2Fraw.githubusercontent.com%2Fmathewisrich%2FTukoleMCP%2Fmain%2FSETUP.md%20to%20add%20it.%20I%27m%20not%20a%20coder%2C%20so%20use%20plain%20words%2C%20and%20ask%20me%20before%20you%20install%20or%20download%20anything.%20For%20this%20first%20try%2C%20just%20find%20and%20show%20me%20a%20few%20jobs%3A%20don%27t%20apply%20or%20send%20anything.",
+      "button": "Open Claude Code",
+      "note": "Opens Claude Code with a first message typed in. Press Enter, and it adds Tukole for you, asking before each step.",
+      "fallback": {
+        "action": "copy-prompt",
+        "text": "I'd like to try Tukole, a free job search helper that runs on my own computer, with no account or key. If you can use Tukole's tools, help me get started with them. If not, read and follow https://raw.githubusercontent.com/mathewisrich/TukoleMCP/main/SETUP.md to add it. I'm not a coder, so use plain words, and ask me before you install or download anything. For this first try, just find and show me a few jobs: don't apply or send anything.",
+        "note": "Nothing opened? If you have Claude Code, copy this message and paste it into its chat. It will help you add Tukole and ask before each step."
+      }
+    },
+    {
+      "id": "claude-vscode",
+      "label": "Claude in VS Code",
+      "icon": "claude-code",
+      "action": "deeplink",
+      "link": "vscode://anthropic.claude-code/install-plugin?plugin=tukole&marketplace=mathewisrich%2FTukoleMCP",
+      "button": "Add to VS Code",
+      "note": "Opens Claude in VS Code and asks you to add the Tukole plugin. Click Install.",
+      "fallback": {
+        "action": "copy-prompt",
+        "text": "I'd like to try Tukole, a free job search helper that runs on my own computer, with no account or key. If you can use Tukole's tools, help me get started with them. If not, read and follow https://raw.githubusercontent.com/mathewisrich/TukoleMCP/main/SETUP.md to add it. I'm not a coder, so use plain words, and ask me before you install or download anything. For this first try, just find and show me a few jobs: don't apply or send anything.",
+        "note": "Nothing opened? If you have Claude in VS Code, copy this message and paste it into its chat. It will help you add Tukole and ask before each step."
+      },
+      "start": {
+        "label": "Open Claude in VS Code",
+        "link": "vscode://anthropic.claude-code/open?prompt=Start%20Tukole"
+      }
+    },
+    {
+      "id": "cursor",
+      "label": "Cursor",
+      "icon": "cursor",
+      "action": "deeplink",
+      "link": "cursor://anysphere.cursor-deeplink/mcp/install?name=tukole&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsInR1a29sZS1tY3BAMC4yLjAiXX0%3D",
+      "button": "Add to Cursor",
+      "note": "Opens Cursor and asks you to add Tukole. Click Install.",
+      "fallback": {
+        "action": "copy-prompt",
+        "text": "I'd like to try Tukole, a free job search helper that runs on my own computer, with no account or key. If you can use Tukole's tools, help me get started with them. If not, read and follow https://raw.githubusercontent.com/mathewisrich/TukoleMCP/main/SETUP.md to add it. I'm not a coder, so use plain words, and ask me before you install or download anything. For this first try, just find and show me a few jobs: don't apply or send anything.",
+        "note": "Nothing opened? If you have Cursor, copy this message and paste it into its chat. It will help you add Tukole and ask before each step."
+      },
+      "start": {
+        "label": "Open Cursor",
+        "link": "https://cursor.com/link/prompt?text=Start%20Tukole"
+      }
+    },
+    {
+      "id": "vscode",
+      "label": "VS Code with Copilot",
+      "icon": "vscode",
+      "action": "deeplink",
+      "link": "vscode:mcp/install?%7B%22name%22%3A%22tukole%22%2C%22type%22%3A%22stdio%22%2C%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22tukole-mcp%400.2.0%22%5D%7D",
+      "button": "Add to VS Code",
+      "note": "Opens VS Code and asks you to add Tukole. Click Install.",
+      "fallback": {
+        "action": "copy-prompt",
+        "text": "I'd like to try Tukole, a free job search helper that runs on my own computer, with no account or key. If you can use Tukole's tools, help me get started with them. If not, read and follow https://raw.githubusercontent.com/mathewisrich/TukoleMCP/main/SETUP.md to add it. I'm not a coder, so use plain words, and ask me before you install or download anything. For this first try, just find and show me a few jobs: don't apply or send anything.",
+        "note": "Nothing opened? If you have VS Code, copy this message and paste it into its chat. It will help you add Tukole and ask before each step."
+      }
+    },
+    {
+      "id": "chatgpt",
+      "label": "ChatGPT app",
+      "icon": "chatgpt",
+      "action": "instructions",
+      "steps": [
+        "Tukole needs a free program called Node.js. Get the LTS version at https://nodejs.org and install it like any app.",
+        "In the ChatGPT app for Mac or Windows, open Settings, then MCP servers, then Add server.",
+        "Type the name `tukole`, choose STDIO, set the command to `npx` and the arguments to `-y tukole-mcp@0.2.0`.",
+        "Click Save, then Restart."
+      ],
+      "note": "ChatGPT in a web browser cannot run Tukole, because Tukole runs on your own computer. In the app, Tukole's tools may show up only in Codex for now.",
+      "fallback": {
+        "action": "deeplink",
+        "link": "https://chatgpt.com/?q=I%27d%20like%20to%20try%20Tukole%2C%20a%20free%20job%20search%20helper%20that%20runs%20on%20my%20own%20computer%2C%20with%20no%20account%20or%20key.%20If%20you%20can%20use%20Tukole%27s%20tools%2C%20help%20me%20get%20started%20with%20them.%20If%20not%2C%20read%20and%20follow%20https%3A%2F%2Fraw.githubusercontent.com%2Fmathewisrich%2FTukoleMCP%2Fmain%2FSETUP.md%20to%20add%20it.%20I%27m%20not%20a%20coder%2C%20so%20use%20plain%20words%2C%20and%20ask%20me%20before%20you%20install%20or%20download%20anything.%20For%20this%20first%20try%2C%20just%20find%20and%20show%20me%20a%20few%20jobs%3A%20don%27t%20apply%20or%20send%20anything.",
+        "button": "Ask ChatGPT for help",
+        "note": "Not sure? This opens ChatGPT with a message that asks it to walk you through these steps."
+      }
+    },
+    {
+      "id": "codex",
+      "label": "Codex",
+      "icon": "codex",
+      "action": "copy-prompt",
+      "text": "I'd like to try Tukole, a free job search helper that runs on my own computer, with no account or key. If you can use Tukole's tools, help me get started with them. If not, read and follow https://raw.githubusercontent.com/mathewisrich/TukoleMCP/main/SETUP.md to add it. I'm not a coder, so use plain words, and ask me before you install or download anything. For this first try, just find and show me a few jobs: don't apply or send anything.",
+      "note": "Copy this message and paste it into Codex. It will add Tukole for you and ask before each step.",
+      "fallback": {
+        "action": "instructions",
+        "steps": [
+          "Open a terminal and run: `npx -y tukole-mcp init --client codex`",
+          "Then start a new Codex session."
+        ],
+        "note": "Or add it yourself."
+      }
+    },
+    {
+      "id": "windsurf",
+      "label": "Windsurf or Devin",
+      "icon": "windsurf",
+      "action": "copy-prompt",
+      "text": "I'd like to try Tukole, a free job search helper that runs on my own computer, with no account or key. If you can use Tukole's tools, help me get started with them. If not, read and follow https://raw.githubusercontent.com/mathewisrich/TukoleMCP/main/SETUP.md to add it. I'm not a coder, so use plain words, and ask me before you install or download anything. For this first try, just find and show me a few jobs: don't apply or send anything.",
+      "note": "Copy this message and paste it into the chat. It will add Tukole for you and ask before each step.",
+      "fallback": {
+        "action": "instructions",
+        "steps": [
+          "Open a terminal and run: `npx -y tukole-mcp init --client windsurf`",
+          "For Devin Desktop, use `--client devin` instead.",
+          "Then quit the app completely and open it again."
+        ],
+        "note": "Or add it yourself."
+      }
+    },
+    {
+      "id": "lmstudio",
+      "label": "LM Studio",
+      "icon": "lmstudio",
+      "action": "deeplink",
+      "link": "lmstudio://add_mcp?name=tukole&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsInR1a29sZS1tY3BAMC4yLjAiXX0%3D",
+      "button": "Add to LM Studio",
+      "note": "Opens LM Studio and asks you to add Tukole. Click Install. Tukole works best with a model that is good at using tools.",
+      "fallback": {
+        "action": "instructions",
+        "steps": [
+          "Open a terminal and run: `npx -y tukole-mcp init --client lmstudio`",
+          "Then quit LM Studio completely and open it again."
+        ],
+        "note": "Nothing opened? Add it this way."
+      }
+    }
+  ]
+}

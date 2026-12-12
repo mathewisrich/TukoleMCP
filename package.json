@@ -1,6 +1,6 @@
 {
   "name": "tukole-mcp",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "A job search MCP server that runs on your own computer: live jobs from companies' own boards, resumes checked against your facts, and application forms filled in its own browser, sent only when you say so.",
   "mcpName": "io.github.mathewisrich/tukole-mcp",
   "keywords": [
@@ -58,17 +58,23 @@
     "docs:check": "node scripts/tool-docs.ts --check",
     "version:sync": "node scripts/sync-version.ts",
     "version:check": "node scripts/sync-version.ts --check",
+    "kit": "node scripts/connect-kit.ts",
+    "kit:check": "node scripts/connect-kit.ts --check",
     "verify:pack": "node scripts/verify-pack.ts",
+    "bundle": "node scripts/bundle-mcpb.ts",
+    "verify:mcpb": "node scripts/verify-mcpb.ts",
+    "icon": "node scripts/render-mcpb-icon.ts",
     "inspect": "npx -y @modelcontextprotocol/inspector node src/main.ts",
     "prepack": "npm run build"
   },
   "dependencies": {
     "@modelcontextprotocol/server": "^2.5.0",
     "pdfjs-dist": "^6.5.438",
-    "playwright-core": "1.65.0",
+    "playwright-core": "1.65.2",
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@anthropic-ai/mcpb": "2.1.2",
     "@modelcontextprotocol/client": "^2.5.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@types/node": "^22.20.8",

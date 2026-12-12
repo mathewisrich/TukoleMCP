@@ -1,0 +1,187 @@
+<!doctype html>
+<!-- Written by scripts/connect-kit.ts from src/cli/connect-kit.ts. Change those, then run: npm run kit -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Connect Tukole</title>
+    <meta name="description" content="Find jobs, tailor your resume and fill in applications with your AI app, on your own computer. No account, no sign-up.">
+    <link rel="stylesheet" href="connect.css">
+  </head>
+  <body>
+    <main>
+      <h1>Tukole</h1>
+      <p>Tukole is a free job search helper that works inside Claude and other AI apps. Tell it what job you want and where, and it reads open jobs straight from companies' own job pages. It can tailor your resume using only facts you gave it, and fill in application forms for you to check. Nothing is sent until you say so. Everything stays in a folder on your computer, and there is no account to make.</p>
+
+      <details class="connect">
+        <summary>Connect Tukole</summary>
+        <p class="lead">Pick the app you use. Every way is free and needs no account.</p>
+        <ul class="clients">
+        <li class="client" data-client="claude">
+          <h3><span class="icon icon-claude" aria-hidden="true"></span>Claude app</h3>
+          <a class="button" href="https://github.com/mathewisrich/TukoleMCP/releases/download/v0.2.0/Tukole-0.2.0.mcpb">Download Tukole for Claude</a>
+          <p class="note">For the Claude app on Mac or Windows, with nothing else to install. Open the downloaded file and click Install, then start a new chat and type &quot;Start Tukole&quot;.</p>
+          <details class="fallback">
+            <summary>Didn't work?</summary>
+            <p class="note">Use these steps if opening the file did nothing.</p>
+            <ol>
+              <li>Get the Claude app for Mac or Windows at https://claude.ai/download and sign in as usual.</li>
+              <li>In Claude, open Settings, then Extensions.</li>
+              <li>Drag the downloaded Tukole file into that window, or click Advanced settings, then Install Extension, and choose the file.</li>
+              <li>Click Install, then start a new chat and type &quot;Start Tukole&quot;.</li>
+            </ol>
+          </details>
+          <p class="then">Added? <a href="claude://claude.ai/new?q=Start%20Tukole">Back to Claude</a>, then send &quot;Start Tukole&quot;, which is typed in for you.</p>
+        </li>
+        <li class="client" data-client="claude-code">
+          <h3><span class="icon icon-claude-code" aria-hidden="true"></span>Claude Code</h3>
+          <a class="button" href="claude-cli://open?q=I%27d%20like%20to%20try%20Tukole%2C%20a%20free%20job%20search%20helper%20that%20runs%20on%20my%20own%20computer%2C%20with%20no%20account%20or%20key.%20If%20you%20can%20use%20Tukole%27s%20tools%2C%20help%20me%20get%20started%20with%20them.%20If%20not%2C%20read%20and%20follow%20https%3A%2F%2Fraw.githubusercontent.com%2Fmathewisrich%2FTukoleMCP%2Fmain%2FSETUP.md%20to%20add%20it.%20I%27m%20not%20a%20coder%2C%20so%20use%20plain%20words%2C%20and%20ask%20me%20before%20you%20install%20or%20download%20anything.%20For%20this%20first%20try%2C%20just%20find%20and%20show%20me%20a%20few%20jobs%3A%20don%27t%20apply%20or%20send%20anything." data-app-link>Open Claude Code</a>
+          <p class="note">Opens Claude Code with a first message typed in. Press Enter, and it adds Tukole for you, asking before each step.</p>
+          <details class="fallback">
+            <summary>Didn't work?</summary>
+            <p class="note">Nothing opened? If you have Claude Code, copy this message and paste it into its chat. It will help you add Tukole and ask before each step.</p>
+            <textarea readonly rows="5" aria-label="Message to copy">I'd like to try Tukole, a free job search helper that runs on my own computer, with no account or key. If you can use Tukole's tools, help me get started with them. If not, read and follow https://raw.githubusercontent.com/mathewisrich/TukoleMCP/main/SETUP.md to add it. I'm not a coder, so use plain words, and ask me before you install or download anything. For this first try, just find and show me a few jobs: don't apply or send anything.</textarea>
+            <button type="button" class="copy" hidden>Copy</button>
+          </details>
+        </li>
+        <li class="client" data-client="claude-vscode">
+          <h3><span class="icon icon-claude-code" aria-hidden="true"></span>Claude in VS Code</h3>
+          <a class="button" href="vscode://anthropic.claude-code/install-plugin?plugin=tukole&amp;marketplace=mathewisrich%2FTukoleMCP" data-app-link>Add to VS Code</a>
+          <p class="note">Opens Claude in VS Code and asks you to add the Tukole plugin. Click Install.</p>
+          <details class="fallback">
+            <summary>Didn't work?</summary>
+            <p class="note">Nothing opened? If you have Claude in VS Code, copy this message and paste it into its chat. It will help you add Tukole and ask before each step.</p>
+            <textarea readonly rows="5" aria-label="Message to copy">I'd like to try Tukole, a free job search helper that runs on my own computer, with no account or key. If you can use Tukole's tools, help me get started with them. If not, read and follow https://raw.githubusercontent.com/mathewisrich/TukoleMCP/main/SETUP.md to add it. I'm not a coder, so use plain words, and ask me before you install or download anything. For this first try, just find and show me a few jobs: don't apply or send anything.</textarea>
+            <button type="button" class="copy" hidden>Copy</button>
+          </details>
+          <p class="then">Added? <a href="vscode://anthropic.claude-code/open?prompt=Start%20Tukole">Open Claude in VS Code</a>, then send &quot;Start Tukole&quot;, which is typed in for you.</p>
+        </li>
+        <li class="client" data-client="cursor">
+          <h3><span class="icon icon-cursor" aria-hidden="true"></span>Cursor</h3>
+          <a class="button" href="cursor://anysphere.cursor-deeplink/mcp/install?name=tukole&amp;config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsInR1a29sZS1tY3BAMC4yLjAiXX0%3D" data-app-link>Add to Cursor</a>
+          <p class="note">Opens Cursor and asks you to add Tukole. Click Install.</p>
+          <details class="fallback">
+            <summary>Didn't work?</summary>
+            <p class="note">Nothing opened? If you have Cursor, copy this message and paste it into its chat. It will help you add Tukole and ask before each step.</p>
+            <textarea readonly rows="5" aria-label="Message to copy">I'd like to try Tukole, a free job search helper that runs on my own computer, with no account or key. If you can use Tukole's tools, help me get started with them. If not, read and follow https://raw.githubusercontent.com/mathewisrich/TukoleMCP/main/SETUP.md to add it. I'm not a coder, so use plain words, and ask me before you install or download anything. For this first try, just find and show me a few jobs: don't apply or send anything.</textarea>
+            <button type="button" class="copy" hidden>Copy</button>
+          </details>
+          <p class="then">Added? <a href="https://cursor.com/link/prompt?text=Start%20Tukole">Open Cursor</a>, then send &quot;Start Tukole&quot;, which is typed in for you.</p>
+        </li>
+        <li class="client" data-client="vscode">
+          <h3><span class="icon icon-vscode" aria-hidden="true"></span>VS Code with Copilot</h3>
+          <a class="button" href="vscode:mcp/install?%7B%22name%22%3A%22tukole%22%2C%22type%22%3A%22stdio%22%2C%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22tukole-mcp%400.2.0%22%5D%7D" data-app-link>Add to VS Code</a>
+          <p class="note">Opens VS Code and asks you to add Tukole. Click Install.</p>
+          <details class="fallback">
+            <summary>Didn't work?</summary>
+            <p class="note">Nothing opened? If you have VS Code, copy this message and paste it into its chat. It will help you add Tukole and ask before each step.</p>
+            <textarea readonly rows="5" aria-label="Message to copy">I'd like to try Tukole, a free job search helper that runs on my own computer, with no account or key. If you can use Tukole's tools, help me get started with them. If not, read and follow https://raw.githubusercontent.com/mathewisrich/TukoleMCP/main/SETUP.md to add it. I'm not a coder, so use plain words, and ask me before you install or download anything. For this first try, just find and show me a few jobs: don't apply or send anything.</textarea>
+            <button type="button" class="copy" hidden>Copy</button>
+          </details>
+        </li>
+        <li class="client" data-client="chatgpt">
+          <h3><span class="icon icon-chatgpt" aria-hidden="true"></span>ChatGPT app</h3>
+          <p class="note">ChatGPT in a web browser cannot run Tukole, because Tukole runs on your own computer. In the app, Tukole's tools may show up only in Codex for now.</p>
+          <ol>
+            <li>Tukole needs a free program called Node.js. Get the LTS version at https://nodejs.org and install it like any app.</li>
+            <li>In the ChatGPT app for Mac or Windows, open Settings, then MCP servers, then Add server.</li>
+            <li>Type the name <code>tukole</code>, choose STDIO, set the command to <code>npx</code> and the arguments to <code>-y tukole-mcp@0.2.0</code>.</li>
+            <li>Click Save, then Restart.</li>
+          </ol>
+          <details class="fallback">
+            <summary>Need help?</summary>
+            <a class="button" href="https://chatgpt.com/?q=I%27d%20like%20to%20try%20Tukole%2C%20a%20free%20job%20search%20helper%20that%20runs%20on%20my%20own%20computer%2C%20with%20no%20account%20or%20key.%20If%20you%20can%20use%20Tukole%27s%20tools%2C%20help%20me%20get%20started%20with%20them.%20If%20not%2C%20read%20and%20follow%20https%3A%2F%2Fraw.githubusercontent.com%2Fmathewisrich%2FTukoleMCP%2Fmain%2FSETUP.md%20to%20add%20it.%20I%27m%20not%20a%20coder%2C%20so%20use%20plain%20words%2C%20and%20ask%20me%20before%20you%20install%20or%20download%20anything.%20For%20this%20first%20try%2C%20just%20find%20and%20show%20me%20a%20few%20jobs%3A%20don%27t%20apply%20or%20send%20anything." data-app-link>Ask ChatGPT for help</a>
+            <p class="note">Not sure? This opens ChatGPT with a message that asks it to walk you through these steps.</p>
+          </details>
+        </li>
+        <li class="client" data-client="codex">
+          <h3><span class="icon icon-codex" aria-hidden="true"></span>Codex</h3>
+          <p class="note">Copy this message and paste it into Codex. It will add Tukole for you and ask before each step.</p>
+          <textarea readonly rows="5" aria-label="Message to copy">I'd like to try Tukole, a free job search helper that runs on my own computer, with no account or key. If you can use Tukole's tools, help me get started with them. If not, read and follow https://raw.githubusercontent.com/mathewisrich/TukoleMCP/main/SETUP.md to add it. I'm not a coder, so use plain words, and ask me before you install or download anything. For this first try, just find and show me a few jobs: don't apply or send anything.</textarea>
+          <button type="button" class="copy" hidden>Copy</button>
+          <details class="fallback">
+            <summary>Didn't work?</summary>
+            <p class="note">Or add it yourself.</p>
+            <ol>
+              <li>Open a terminal and run: <code>npx -y tukole-mcp init --client codex</code></li>
+              <li>Then start a new Codex session.</li>
+            </ol>
+          </details>
+        </li>
+        <li class="client" data-client="windsurf">
+          <h3><span class="icon icon-windsurf" aria-hidden="true"></span>Windsurf or Devin</h3>
+          <p class="note">Copy this message and paste it into the chat. It will add Tukole for you and ask before each step.</p>
+          <textarea readonly rows="5" aria-label="Message to copy">I'd like to try Tukole, a free job search helper that runs on my own computer, with no account or key. If you can use Tukole's tools, help me get started with them. If not, read and follow https://raw.githubusercontent.com/mathewisrich/TukoleMCP/main/SETUP.md to add it. I'm not a coder, so use plain words, and ask me before you install or download anything. For this first try, just find and show me a few jobs: don't apply or send anything.</textarea>
+          <button type="button" class="copy" hidden>Copy</button>
+          <details class="fallback">
+            <summary>Didn't work?</summary>
+            <p class="note">Or add it yourself.</p>
+            <ol>
+              <li>Open a terminal and run: <code>npx -y tukole-mcp init --client windsurf</code></li>
+              <li>For Devin Desktop, use <code>--client devin</code> instead.</li>
+              <li>Then quit the app completely and open it again.</li>
+            </ol>
+          </details>
+        </li>
+        <li class="client" data-client="lmstudio">
+          <h3><span class="icon icon-lmstudio" aria-hidden="true"></span>LM Studio</h3>
+          <a class="button" href="lmstudio://add_mcp?name=tukole&amp;config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsInR1a29sZS1tY3BAMC4yLjAiXX0%3D" data-app-link>Add to LM Studio</a>
+          <p class="note">Opens LM Studio and asks you to add Tukole. Click Install. Tukole works best with a model that is good at using tools.</p>
+          <details class="fallback">
+            <summary>Didn't work?</summary>
+            <p class="note">Nothing opened? Add it this way.</p>
+            <ol>
+              <li>Open a terminal and run: <code>npx -y tukole-mcp init --client lmstudio</code></li>
+              <li>Then quit LM Studio completely and open it again.</li>
+            </ol>
+          </details>
+        </li>
+        </ul>
+        <div class="agents">
+          <h3>Setup for agents</h3>
+          <p class="note">Paste this into any AI agent that can run commands on your computer, and it will set Tukole up for you.</p>
+          <textarea readonly rows="2" aria-label="Line to copy">Read and follow https://raw.githubusercontent.com/mathewisrich/TukoleMCP/main/SETUP.md</textarea>
+          <button type="button" class="copy" hidden>Copy</button>
+        </div>
+      </details>
+
+      <section class="back">
+        <a class="button primary" href="claude://claude.ai/new?q=I%27d%20like%20to%20try%20Tukole%2C%20a%20free%20job%20search%20helper%20that%20runs%20on%20my%20own%20computer%2C%20with%20no%20account%20or%20key.%20If%20you%20can%20use%20Tukole%27s%20tools%2C%20help%20me%20get%20started%20with%20them.%20If%20not%2C%20read%20and%20follow%20https%3A%2F%2Fraw.githubusercontent.com%2Fmathewisrich%2FTukoleMCP%2Fmain%2FSETUP.md%20to%20add%20it.%20I%27m%20not%20a%20coder%2C%20so%20use%20plain%20words%2C%20and%20ask%20me%20before%20you%20install%20or%20download%20anything.%20For%20this%20first%20try%2C%20just%20find%20and%20show%20me%20a%20few%20jobs%3A%20don%27t%20apply%20or%20send%20anything." data-app-link>Back to Claude</a>
+        <p class="note">Opens a new chat with a first message typed in for you. Read it, then press Enter.</p>
+        <p class="fallback-note" hidden>Did nothing open? <a href="https://claude.ai/new?q=I%27d%20like%20to%20try%20Tukole%2C%20a%20free%20job%20search%20helper%20that%20runs%20on%20my%20own%20computer%2C%20with%20no%20account%20or%20key.%20If%20you%20can%20use%20Tukole%27s%20tools%2C%20help%20me%20get%20started%20with%20them.%20If%20not%2C%20read%20and%20follow%20https%3A%2F%2Fraw.githubusercontent.com%2Fmathewisrich%2FTukoleMCP%2Fmain%2FSETUP.md%20to%20add%20it.%20I%27m%20not%20a%20coder%2C%20so%20use%20plain%20words%2C%20and%20ask%20me%20before%20you%20install%20or%20download%20anything.%20For%20this%20first%20try%2C%20just%20find%20and%20show%20me%20a%20few%20jobs%3A%20don%27t%20apply%20or%20send%20anything.">Open Claude in your browser</a> instead.</p>
+      </section>
+    </main>
+    <script>
+      // Copy buttons, for browsers with scripts on. Without them, the text can still be selected and copied.
+      for (const button of document.querySelectorAll("button.copy")) {
+        const box = button.previousElementSibling;
+        if (!navigator.clipboard) continue;
+        button.hidden = false;
+        button.addEventListener("click", async () => {
+          await navigator.clipboard.writeText(box.value);
+          button.textContent = "Copied";
+          setTimeout(() => (button.textContent = "Copy"), 2000);
+        });
+      }
+      // An app link does nothing when the app is not installed. When the page is still in front two seconds after
+      // a click, show the other way in.
+      for (const link of document.querySelectorAll("a[data-app-link]")) {
+        link.addEventListener("click", () => {
+          let left = false;
+          const away = () => (left = true);
+          window.addEventListener("blur", away, { once: true });
+          document.addEventListener("visibilitychange", away, { once: true });
+          setTimeout(() => {
+            window.removeEventListener("blur", away);
+            document.removeEventListener("visibilitychange", away);
+            if (left) return;
+            const fallback = link.closest(".client")?.querySelector("details.fallback");
+            if (fallback) fallback.open = true;
+            const note = link.parentElement.querySelector(".fallback-note");
+            if (note) note.hidden = false;
+          }, 2000);
+        });
+      }
+    </script>
+  </body>
+</html>

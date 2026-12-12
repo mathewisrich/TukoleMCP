@@ -9,10 +9,27 @@ Tukole is an [MCP](https://modelcontextprotocol.io) server that runs on your own
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![Node.js 22.13+](https://img.shields.io/badge/node-%3E%3D22.13-339933)](https://nodejs.org)
 
-[<img src="https://cursor.com/deeplink/mcp-install-dark.svg" alt="Install in Cursor" height="32">](https://cursor.com/en/install-mcp?name=tukole&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsInR1a29sZS1tY3BAMC4xLjAiXX0%3D)
-[<img src="https://img.shields.io/badge/VS_Code-VS_Code?style=flat-square&label=Install%20Server&color=0098FF" alt="Install in VS Code" height="32">](https://vscode.dev/redirect/mcp/install?name=tukole&config=%7B%22type%22%3A%22stdio%22%2C%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22tukole-mcp%400.1.0%22%5D%7D)
+[<img src="https://cursor.com/deeplink/mcp-install-dark.svg" alt="Install in Cursor" height="32">](https://cursor.com/en/install-mcp?name=tukole&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsInR1a29sZS1tY3BAMC4yLjAiXX0%3D)
+[<img src="https://img.shields.io/badge/VS_Code-VS_Code?style=flat-square&label=Install%20Server&color=0098FF" alt="Install in VS Code" height="32">](https://vscode.dev/redirect/mcp/install?name=tukole&config=%7B%22type%22%3A%22stdio%22%2C%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22tukole-mcp%400.2.0%22%5D%7D)
 
-[What you can ask](#what-you-can-ask) · [Install](#install) · [Tools](#tools) · [Configuration](#configuration) · [Privacy](#privacy) · [Limits](#limits-and-known-gaps) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
+[Start in one click](#start-in-one-click) · [What you can ask](#what-you-can-ask) · [Install](#install) · [Tools](#tools) · [Configuration](#configuration) · [Privacy](#privacy) · [Limits](#limits-and-known-gaps) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
+
+## Start in one click
+
+There is no account to make, nothing to sign up for and no key. Pick the app you use:
+
+- **The Claude app (Mac or Windows).** Open [Tukole's download page](https://github.com/mathewisrich/TukoleMCP/releases/latest). Under **Assets**, click the file whose name starts with `Tukole-` and ends in `.mcpb` to download it. Open the downloaded file and click **Install**. Then start a new chat and type **Start Tukole**. The first time Tukole does something, Claude asks you to allow it, and a Mac may ask whether Claude can use your Documents folder, where Tukole keeps your files. Say yes to both. You need nothing else.
+- **Claude Code.** Type `/plugin install tukole --marketplace mathewisrich/TukoleMCP`, then `/tukole:start`.
+- **Cursor or VS Code.** Click **Install in Cursor** or **Install in VS Code** above, then start a new chat and type **Start Tukole**.
+- **Any AI agent that can run commands on your computer.** Paste this line into it, and it sets Tukole up for you, asking before each step:
+
+  ```text
+  Read and follow https://raw.githubusercontent.com/mathewisrich/TukoleMCP/main/SETUP.md
+  ```
+
+Every way except the Claude app needs Node.js, a free program. Get it at [nodejs.org](https://nodejs.org): download the version marked LTS and install it like any app.
+
+**Start Tukole** checks that everything is ready and offers to download Tukole's browser: a separate copy of Chromium that only Tukole uses, to make resume PDFs and fill in application forms (about 380 MB, once, and only if you say yes). Then it asks what job you want and where, takes your resume, and shows you five jobs. It only looks until you ask for more.
 
 ## What you can ask
 
@@ -54,14 +71,23 @@ Claude:  (submit_application) Sent. The site showed its confirmation page.
 
 You need **Node.js 22.13 or newer** (check with `node -v`). Your AI client starts Tukole when it needs it, so there is nothing to keep running.
 
-Most clients take this config:
+The quickest way is Tukole's installer. It finds Claude Desktop, Claude Code, Cursor, VS Code, Codex and the ChatGPT app, Windsurf, Devin Desktop and LM Studio on your computer, shows what it will change, asks once, keeps a copy of each file it edits, and adds Tukole without touching your other servers:
+
+```sh
+npx -y tukole-mcp init               # add Tukole to the apps it finds
+npx -y tukole-mcp init --dry-run     # only show what would change
+npx -y tukole-mcp init --client cursor --yes
+npx -y tukole-mcp init --uninstall   # take Tukole out again
+```
+
+Or add it yourself. Most clients take this config:
 
 ```json
 {
   "mcpServers": {
     "tukole": {
       "command": "npx",
-      "args": ["-y", "tukole-mcp@0.1.0"]
+      "args": ["-y", "tukole-mcp@0.2.0"]
     }
   }
 }
@@ -75,24 +101,34 @@ Resume PDFs and forms need Tukole's browser, a copy of Chromium (about 380 MB on
 <details>
 <summary><b>Claude Desktop</b></summary>
 
+The easiest way is Tukole's extension, which needs no Node.js: see [Start in one click](#start-in-one-click). To add the server by hand instead:
+
 1. Open **Settings > Developer > Edit Config**. This opens `claude_desktop_config.json`:
    - macOS: `~/Library/Application Support/Claude/claude_desktop_config.json`
    - Windows: `%APPDATA%\Claude\claude_desktop_config.json`
 2. Add the config above. If the file already has an `mcpServers` block, put the `tukole` entry inside it.
 3. Quit Claude Desktop completely and open it again.
 
-On Windows, if Tukole does not start, use `"command": "cmd"` with `"args": ["/c", "npx", "-y", "tukole-mcp@0.1.0"]`.
+On Windows, if Tukole does not start, use `"command": "cmd"` with `"args": ["/c", "npx", "-y", "tukole-mcp@0.2.0"]`.
 
 </details>
 
 <details>
 <summary><b>Claude Code</b></summary>
 
+Install Tukole's plugin, which adds the server, a `/tukole:start` command and a skill that teaches Claude how to use Tukole well:
+
 ```sh
-claude mcp add --scope user tukole -- npx -y tukole-mcp@0.1.0
+claude plugin install tukole --marketplace mathewisrich/TukoleMCP
 ```
 
-`--scope user` makes Tukole available in every project. `claude mcp list` shows whether it is connected.
+Inside a session, type `/plugin install tukole --marketplace mathewisrich/TukoleMCP`. Or add the server alone:
+
+```sh
+claude mcp add --scope user tukole -- npx -y tukole-mcp@0.2.0
+```
+
+`--scope user` makes Tukole available in every project. `claude mcp list` shows whether it is connected. Use one way, not both, or Tukole's tools show up twice.
 
 </details>
 
@@ -118,7 +154,7 @@ Or add Tukole yourself to `.mcp.json` at the root of your workspace, or to `~/.c
     "tukole": {
       "type": "stdio",
       "command": "npx",
-      "args": ["-y", "tukole-mcp@0.1.0"],
+      "args": ["-y", "tukole-mcp@0.2.0"],
       "tools": ["*"]
     }
   }
@@ -132,7 +168,7 @@ Or add Tukole yourself to `.mcp.json` at the root of your workspace, or to `~/.c
 
 Tukole runs on your computer, so it works only where ChatGPT can start a local program: the desktop app.
 
-**ChatGPT desktop app (macOS and Windows).** Open **Settings > MCP servers > Add server**. Enter the name `tukole`, choose **STDIO**, set the command to `npx` and the arguments to `-y tukole-mcp@0.1.0`. Save, then select **Restart**. Type `/mcp` in the composer to check that Tukole is connected. The desktop app, the Codex CLI and the Codex IDE extension share this setting through `~/.codex/config.toml`.
+**ChatGPT desktop app (macOS and Windows).** Open **Settings > MCP servers > Add server**. Enter the name `tukole`, choose **STDIO**, set the command to `npx` and the arguments to `-y tukole-mcp@0.2.0`. Save, then select **Restart**. Type `/mcp` in the composer to check that Tukole is connected. The desktop app, the Codex CLI and the Codex IDE extension share this setting through `~/.codex/config.toml`.
 
 Known issue: in the desktop app, local servers start and list their tools, but the tools often do not show up in ordinary Chat conversations ([openai/codex#38162](https://github.com/openai/codex/issues/38162)). They do work in Codex, so use Tukole from Codex in the app until that is fixed.
 
@@ -144,20 +180,20 @@ Known issue: in the desktop app, local servers start and list their tools, but t
 <summary><b>Codex CLI</b></summary>
 
 ```sh
-codex mcp add tukole -- npx -y tukole-mcp@0.1.0
+codex mcp add tukole -- npx -y tukole-mcp@0.2.0
 ```
 
-Or add it to `~/.codex/config.toml`. Filling a form can take longer than Codex's default 60-second tool timeout, so raise it:
+Or add it to `~/.codex/config.toml`, as `npx -y tukole-mcp init --client codex` does. The first start downloads the package, and filling a form can take longer than Codex's default 60-second tool timeout, so raise both:
 
 ```toml
 [mcp_servers.tukole]
 command = "npx"
-args = ["-y", "tukole-mcp@0.1.0"]
-startup_timeout_sec = 20
+args = ["-y", "tukole-mcp@0.2.0"]
+startup_timeout_sec = 60
 tool_timeout_sec = 180
 ```
 
-On Windows, if `npx` is not found, use `command = "cmd"` and `args = ["/c", "npx", "-y", "tukole-mcp@0.1.0"]`.
+On Windows, if `npx` is not found, use `command = "cmd"` and `args = ["/c", "npx", "-y", "tukole-mcp@0.2.0"]`.
 
 </details>
 
@@ -171,12 +207,12 @@ Add the config above to `~/.gemini/settings.json` for all projects, or to `.gemi
 <details>
 <summary><b>Other clients</b></summary>
 
-Any client that can start a local (stdio) MCP server works. Use the command `npx` with the arguments `-y tukole-mcp@0.1.0`.
+Any client that can start a local (stdio) MCP server works. Use the command `npx` with the arguments `-y tukole-mcp@0.2.0`.
 
 To try Tukole without a client, open it in the MCP Inspector:
 
 ```sh
-npx @modelcontextprotocol/inspector npx -y tukole-mcp@0.1.0
+npx @modelcontextprotocol/inspector npx -y tukole-mcp@0.2.0
 ```
 
 </details>
@@ -289,19 +325,20 @@ Parameters:
 <details>
 <summary><code>find_jobs</code></summary>
 
-Finds jobs now, live, on companies' own job boards (Greenhouse, Lever, Ashby and others) and free job feeds, with web search when a key is set. Nothing is stored centrally; what is found is kept in the user's own folder so its id works in the other tools. Use it for any request to find or list jobs. Write the request in plain words in query ("AI engineer remote posted this week sponsors OPT"); the other fields are optional filters. Each job comes with its id, title, company, place, posting date or a note that the board gave none, pay if stated, and what its posting says about visas in plain words. With saved_only: true it lists the jobs the user saved instead. Takes up to about 30 seconds.
+Finds jobs now, live, on companies' own job boards (Greenhouse, Lever, Ashby and others) and free job feeds, with web search when a key is set. Nothing is stored centrally; what is found is kept in the user's own folder so its id works in the other tools. Use it for any request to find or list jobs. Write the request in plain words in query ("registered nurse in Houston", "AI engineer remote posted this week sponsors OPT"); the other fields are optional filters. Each job comes with its id, title, company, place, posting date or a note that the board gave none, pay if stated, and what its posting says about visas in plain words. With saved_only: true it lists the jobs the user saved instead. Takes up to about 30 seconds.
 
 Parameters:
 
-- `query` (string, optional): What to look for, in plain words: "AI engineer", "payments backend in Austin", "speech recognition, remote".
+- `query` (string, optional): What to look for, in plain words: "staff accountant in Dallas", "AI engineer", "payments backend in Austin", "speech recognition, remote".
 - `title_has` (list of strings, optional): Only titles with at least one of these words, such as ["AI", "ML", "machine learning"].
 - `title_lacks` (list of strings, optional): Leave out titles with any of these words, such as ["manager", "intern"].
 - `companies` (list of strings, optional): Only these companies.
 - `location` (string, optional): A city, state or country, such as "Austin" or "Canada".
-- `remote` (boolean, optional): true: only remote jobs.
+- `remote` (boolean, optional): true: only remote jobs, kept when open to people in the country of location, or of the place in the user's facts file, or open anywhere. "anywhere" in query keeps remote jobs in any country.
+- `work_place` (one of `remote`, `hybrid`, `on-site`, optional): Where the work is done. remote: the same as remote: true. hybrid: only jobs whose place, title or posting says hybrid. on-site: leaves out jobs marked remote, or whose place or title says remote or hybrid. Wins over remote. Words in query ("hybrid", "on-site", "not remote") are read too.
 - `posted_within_days` (integer, optional): Only jobs posted in the last this many days: 7 is this week.
 - `older_than_days` (integer, optional): Only jobs posted more than this many days ago.
-- `min_pay` (integer, optional): Yearly pay in US dollars that the top of the stated range must reach. Jobs that state no pay are left out.
+- `min_pay` (integer, optional): Yearly pay in US dollars that the top of the stated range must reach. Jobs that state no pay, or state it in another currency, are left out.
 - `sponsors_visa` (boolean, optional): true: only postings that say they sponsor work visas, or welcome OPT or CPT without saying no to sponsorship.
 - `welcomes_opt_cpt` (boolean, optional): true: only postings that say students on OPT, STEM OPT or CPT are welcome.
 - `exclude_citizen_only_and_no_sponsorship` (boolean, optional): true: leave out postings that say no sponsorship, or ask for US citizenship, a green card or a clearance.
@@ -553,7 +590,7 @@ Set these in the `env` block of your client's config. All of them are optional.
   "mcpServers": {
     "tukole": {
       "command": "npx",
-      "args": ["-y", "tukole-mcp@0.1.0"],
+      "args": ["-y", "tukole-mcp@0.2.0"],
       "env": {
         "TUKOLE_HOME": "/Users/you/JobSearch",
         "EXA_API_KEY": "your-exa-key"
@@ -583,7 +620,7 @@ To remove everything, quit your AI client and delete the folder. Tukole's Chromi
 
 **What the model sees.** Job postings and the lines Tukole quotes from them, your facts except the private ones, form questions, and a summary and picture of each filled form with private answers hidden. Whatever a tool returns goes to your AI client and the model it uses, under that provider's terms.
 
-**What the model never sees.** Lines in `facts.md` marked private, anything under a heading with "private" in it, your answers about work authorization, sponsorship, citizenship, gender, pronouns, race and ethnicity, veteran status and disability, and your search keys.
+**What the model never sees.** Lines in `facts.md` marked private (`[private]` or `(private)` anywhere in the line, or `private:` at its start), anything under a heading with "private" in it, your answers about work authorization, sponsorship, citizenship, gender, pronouns, race and ethnicity, veteran status and disability, lines about your age, a pregnancy, your religion, your sexual orientation or a criminal record, and your search keys. A line with the word "private" but no mark gets a note in `setup`, by line number, so you can mark it.
 
 **Where Tukole connects.** Its own requests go only here:
 
@@ -627,7 +664,7 @@ Tukole is not a security boundary. It reads untrusted text from the web and hand
 - **The first start is slow.** `npx` downloads the package the first time. Later starts use its cache.
 - **"Tukole's browser is not installed."** Ask your assistant to install Tukole's browser, or set `TUKOLE_CHROMIUM` to a Chromium you already have.
 - **The browser download fails behind a proxy.** Set `HTTPS_PROXY` in the `env` block. Playwright's downloader uses it.
-- **Chromium will not start on Linux.** Install its system libraries once: `sudo npx -y playwright-core@1.65.0 install-deps chromium`.
+- **Chromium will not start on Linux.** Install its system libraries once: `sudo npx -y playwright-core@1.65.2 install-deps chromium`.
 
 ## Development
 
@@ -640,14 +677,16 @@ npm run build
 npm run smoke -- --offline --src   # the server over stdio with recorded jobs, no build needed
 npm run inspect                    # the MCP Inspector on src/main.ts
 npm run docs                       # rewrites the Tools section of this README from the code
+npm run kit                        # rewrites website/ and .claude-plugin/ from src/cli/connect-kit.ts
 ```
 
 Working on Tukole needs Node 22.18 or newer, which runs the TypeScript in `src/` directly. The published package is compiled to `dist/` and runs on Node 22.13. [CONTRIBUTING.md](CONTRIBUTING.md) covers the code rules, the tests, and how to add a tool or a job board.
 
 ```text
 src/
-  main.ts          the stdio entry point
-  server/          the MCP server and its tools
+  main.ts          the entry point: the stdio server, or the installer when given a command
+  cli/             the installer (tukole-mcp init) and the links that connect each app
+  server/          the MCP server, its tools and its start prompt
   jobs/            live search, board readers (feeds/), posting reader, filters, score
   browser/         Tukole's Chromium, form reading and filling, captcha detection
   resume/          facts check, PDF printing and read-back
@@ -657,7 +696,10 @@ src/
   web/             web search with your key, and connections that stay off your own network
   writing/         the writing style checks
 data/              job boards, companies, skills and writing rules, all plain data
-scripts/           smoke test, package check, README tool docs, version sync
+scripts/           smoke test, package check, README tool docs, version sync, connect kit
+skills/            the skill that teaches an assistant to use Tukole (also in the Claude Code plugin)
+website/           the connect kit for a website: links, starter prompt and an example menu
+SETUP.md           the install guide an AI agent follows
 ```
 
 ## License

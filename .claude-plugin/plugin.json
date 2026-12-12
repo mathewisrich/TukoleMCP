@@ -1,0 +1,84 @@
+{
+  "name": "tukole",
+  "displayName": "Tukole",
+  "version": "0.2.0",
+  "description": "Find jobs, tailor your resume and fill in applications with your AI app, on your own computer. No account, no sign-up.",
+  "author": {
+    "name": "mathewisrich",
+    "url": "https://github.com/mathewisrich"
+  },
+  "homepage": "https://github.com/mathewisrich/TukoleMCP#readme",
+  "repository": "https://github.com/mathewisrich/TukoleMCP",
+  "license": "MIT",
+  "keywords": [
+    "jobs",
+    "job-search",
+    "resume",
+    "applications",
+    "mcp"
+  ],
+  "icon": "./assets/icon-512.png",
+  "documentationUrl": "https://github.com/mathewisrich/TukoleMCP#readme",
+  "supportUrl": "https://github.com/mathewisrich/TukoleMCP/issues",
+  "privacyPolicyUrl": "https://github.com/mathewisrich/TukoleMCP/blob/main/PRIVACY.md",
+  "commands": {
+    "start": {
+      "description": "Check that Tukole is ready, then find your first five jobs, one step at a time.",
+      "content": "Help me get started with Tukole, one step at a time. I may be new to this, so use plain words, keep each message short, and wait for my answer before each step.\n\n1. Call setup. Tell me in a sentence or two what is ready and what is missing.\n2. If Tukole's browser is not downloaded yet, ask me once whether to download it now: it is about 380 MB, one time, and Tukole needs it for resume PDFs and application forms, not for finding jobs. If I say yes, call setup with install_browser: true. If I say no, go on.\n3. Ask me what kind of job I want and where: a city, or remote.\n4. If setup said my facts are empty, ask for my resume. I can paste it here, attach the file in this chat, or tell you where the file is. Call import_profile with it: for an attached file, give its text word for word. Then show me a short summary of what it found, and ask me about anything it says to check. Call approve_profile_import only if I say the summary is right, and pass it my message word for word. If I don't have my resume handy, skip this step.\n5. Call find_jobs with the job and place I gave and limit: 5. Show me the five jobs as a short list: title, company, place, pay if the posting states it, and the link.\n\nThen ask what I would like to do next. Until I ask for more, only look and show: don't fill in, send or submit anything. Don't ask me for passwords or keys, or for my work-authorization or other private answers."
+    }
+  },
+  "mcpServers": {
+    "tukole": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "tukole-mcp@0.2.0"
+      ]
+    }
+  },
+  "network": {
+    "hosts": [
+      "registry.npmjs.org",
+      "cdn.playwright.dev",
+      "playwright.download.prss.microsoft.com",
+      "remotive.com",
+      "remoteok.com",
+      "himalayas.app",
+      "www.arbeitnow.com",
+      "api.exa.ai",
+      "api.tavily.com",
+      "*.greenhouse.io",
+      "*.lever.co",
+      "*.ashbyhq.com",
+      "apply.workable.com",
+      "*.bamboohr.com",
+      "*.breezy.hr",
+      "*.pinpointhq.com",
+      "*.gem.com",
+      "*.myworkdayjobs.com",
+      "*.smartrecruiters.com",
+      "*.recruitee.com",
+      "*.jobs.personio.de",
+      "*.jobs.personio.com",
+      "*.teamtailor.com",
+      "*.rippling.com",
+      "careers.kula.ai",
+      "app.jazz.co",
+      "*.applytojob.com",
+      "jobs.jobvite.com",
+      "*.icims.com",
+      "*.oraclecloud.com",
+      "*.successfactors.com",
+      "*.successfactors.eu",
+      "*.sapsf.com",
+      "*.sapsf.eu",
+      "*.ultipro.com",
+      "*.ukg.net",
+      "*.eightfold.ai",
+      "recruiting.paylocity.com",
+      "workforcenow.adp.com",
+      "*.phenompeople.com",
+      "*.avature.net"
+    ]
+  }
+}

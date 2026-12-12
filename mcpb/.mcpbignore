@@ -1,0 +1,32 @@
+# Left out of Tukole's Claude Desktop extension: files Tukole never loads. The packer also leaves out source maps,
+# .d.ts files, lock files and node_modules/.bin on its own. npm run bundle checks the result by running it.
+
+# Type declarations and TypeScript sources.
+*.d.mts
+*.d.cts
+node_modules/**/*.ts
+node_modules/**/*.mts
+node_modules/**/*.cts
+
+# Notes for people reading the code. Licences and notices stay.
+node_modules/**/README.md
+node_modules/**/CHANGELOG.md
+
+# pdf.js: Tukole loads only legacy/build/pdf.mjs and its worker, and asks for no fonts, character maps or colour
+# profiles, so the other builds, the viewer and those data files are never read.
+node_modules/pdfjs-dist/build
+node_modules/pdfjs-dist/web
+node_modules/pdfjs-dist/image_decoders
+node_modules/pdfjs-dist/types
+node_modules/pdfjs-dist/cmaps
+node_modules/pdfjs-dist/standard_fonts
+node_modules/pdfjs-dist/iccs
+node_modules/pdfjs-dist/wasm
+node_modules/pdfjs-dist/legacy/web
+node_modules/pdfjs-dist/legacy/image_decoders
+node_modules/pdfjs-dist/legacy/build/*.min.mjs
+node_modules/pdfjs-dist/legacy/build/pdf.renderer.mjs
+node_modules/pdfjs-dist/legacy/build/pdf.sandbox.mjs
+
+# Playwright: the pages of its trace viewer, test recorder and reports.
+node_modules/playwright-core/lib/vite

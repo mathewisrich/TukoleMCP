@@ -1,0 +1,66 @@
+{
+  "$schema": "https://raw.githubusercontent.com/modelcontextprotocol/mcpb/main/schemas/mcpb-manifest-v0.3.schema.json",
+  "manifest_version": "0.3",
+  "name": "tukole-mcp",
+  "display_name": "Tukole",
+  "description": "Job search on your computer: live jobs from company boards, fact-checked resumes, forms you approve.",
+  "long_description": "Tukole finds live jobs on companies' own job boards, checks every resume line against the facts you give it, and fills in application forms in its own browser. Nothing is sent until you say so. Your data stays in a folder on your computer, and there is no account to make.\n\nFirst time? Start a new chat and type \"Start Tukole\".",
+  "author": { "name": "mathewisrich", "url": "https://github.com/mathewisrich" },
+  "repository": { "type": "git", "url": "https://github.com/mathewisrich/TukoleMCP.git" },
+  "homepage": "https://github.com/mathewisrich/TukoleMCP#readme",
+  "documentation": "https://github.com/mathewisrich/TukoleMCP#readme",
+  "support": "https://github.com/mathewisrich/TukoleMCP/issues",
+  "icon": "icon.png",
+  "icons": [
+    { "src": "icon.png", "size": "512x512" },
+    { "src": "icon-256.png", "size": "256x256" },
+    { "src": "icon-128.png", "size": "128x128" }
+  ],
+  "server": {
+    "type": "node",
+    "entry_point": "dist/main.js",
+    "mcp_config": {
+      "command": "node",
+      "args": ["${__dirname}/dist/main.js"],
+      "env": {
+        "TUKOLE_HOME": "${user_config.tukole_home}",
+        "EXA_API_KEY": "${user_config.exa_api_key}",
+        "TAVILY_API_KEY": "${user_config.tavily_api_key}"
+      }
+    }
+  },
+  "keywords": ["jobs", "job search", "resume", "applications", "careers"],
+  "license": "MIT",
+  "privacy_policies": [
+    "https://github.com/mathewisrich/TukoleMCP/blob/main/PRIVACY.md",
+    "https://exa.ai/privacy-policy",
+    "https://tavily.com/privacy"
+  ],
+  "compatibility": {
+    "platforms": ["darwin", "win32"],
+    "runtimes": { "node": ">=22.13.0" }
+  },
+  "user_config": {
+    "tukole_home": {
+      "type": "directory",
+      "title": "Tukole folder",
+      "description": "Where Tukole keeps your facts, resumes and applications. You can leave this as it is.",
+      "default": "${DOCUMENTS}/Tukole",
+      "required": false
+    },
+    "exa_api_key": {
+      "type": "string",
+      "title": "Exa key (optional)",
+      "description": "Leave this empty unless you already have one. With a key, Tukole finds more job pages and the people behind a job.",
+      "sensitive": true,
+      "required": false
+    },
+    "tavily_api_key": {
+      "type": "string",
+      "title": "Tavily key (optional)",
+      "description": "Leave this empty unless you already have one. It does the same as the Exa key.",
+      "sensitive": true,
+      "required": false
+    }
+  }
+}

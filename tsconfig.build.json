@@ -8,5 +8,6 @@
     "sourceMap": false
   },
   "include": ["src"],
-  "exclude": ["src/**/*.test.ts", "src/testing", "src/**/fixtures"]
+  // The connect kit is written by scripts/connect-kit.ts from src and is not needed when Tukole runs.
+  "exclude": ["src/**/*.test.ts", "src/testing", "src/**/fixtures", "src/cli/connect-kit.ts"]
 }

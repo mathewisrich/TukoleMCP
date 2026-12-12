@@ -1,0 +1,16 @@
+{
+  "name": "tukole",
+  "description": "Tukole, a job search that runs on your own computer.",
+  "owner": {
+    "name": "mathewisrich",
+    "url": "https://github.com/mathewisrich"
+  },
+  "plugins": [
+    {
+      "name": "tukole",
+      "source": "./",
+      "description": "Find jobs, tailor your resume and fill in applications with your AI app, on your own computer. No account, no sign-up.",
+      "category": "productivity"
+    }
+  ]
+}

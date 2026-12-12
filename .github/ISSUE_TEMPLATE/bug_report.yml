@@ -28,8 +28,8 @@ body:
     id: version
     attributes:
       label: Tukole version
-      description: The number in your config, such as tukole-mcp@0.1.0. Not "latest".
-      placeholder: tukole-mcp@0.1.0
+      description: The number in your config, such as tukole-mcp@0.2.0. Not "latest".
+      placeholder: tukole-mcp@0.2.0
     validations:
       required: true
   - type: input

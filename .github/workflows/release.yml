@@ -1,6 +1,10 @@
 name: Release
 
 # Runs when a version tag such as v0.2.0 is pushed. RELEASING.md explains the one-time setup and each step.
+#
+# npm is published from here, or by the maintainer by hand before the tag is pushed (RELEASING.md, "Publishing to
+# npm by hand"). Either way the GitHub release with the Claude Desktop extension and the MCP Registry entry follow:
+# the publish job is skipped when the version is on npm already.
 on:
   push:
     tags: ["v*"]
@@ -16,6 +20,8 @@ jobs:
   build:
     name: Build, test and pack
     runs-on: ubuntu-latest
+    outputs:
+      on-npm: ${{ steps.npm.outputs.on-npm }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,7 +38,8 @@ jobs:
             exit 1
           fi
       - run: npm ci
-      - run: npm run version:check
+      - name: The version is the same everywhere, and CHANGELOG.md has a dated section for it
+        run: npm run version:check -- --release
       - run: npm run typecheck
       - run: npm run docs:check
       - run: npm run browser -- --with-deps
@@ -42,15 +49,55 @@ jobs:
         run: npm pack --ignore-scripts
       - name: The packed tarball installs and runs
         run: npm run verify:pack -- tukole-mcp-*.tgz
+      - name: Claude Desktop extension
+        run: npm run bundle
+      - name: The extension unpacks and runs as Claude Desktop runs it
+        run: npm run verify:mcpb
+      - name: Is this version on npm already?
+        id: npm
+        # When the maintainer published it by hand, the publish job has nothing to do. The package on npm is
+        # compared with the one built here from the tag; another npm version can pack the same files a little
+        # differently, so a difference is a warning to look at, not a failure.
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          status="$(curl --silent --show-error --retry 3 --output npm.json --write-out '%{http_code}' "https://registry.npmjs.org/tukole-mcp/$version")"
+          case "$status" in
+            200)
+              echo "on-npm=true" >> "$GITHUB_OUTPUT"
+              published="$(jq -r '.dist.shasum' npm.json)"
+              built="$(sha1sum tukole-mcp-*.tgz | cut -d ' ' -f 1)"
+              if [ "$published" = "$built" ]; then
+                echo "::notice::tukole-mcp@$version is on npm already, the same package this run built. The npm publish is skipped."
+              else
+                echo "::warning::tukole-mcp@$version is on npm already, but it is not byte for byte the package this run built (npm $published, here $built). The npm publish is skipped. Check that it was published from the tagged commit."
+              fi
+              ;;
+            404)
+              echo "on-npm=false" >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              echo "::error::npm answered HTTP $status when asked for tukole-mcp@$version."
+              exit 1
+              ;;
+          esac
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: package
           path: tukole-mcp-*.tgz
           if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: extension
+          path: |
+            mcpb/build/Tukole-*.mcpb
+            mcpb/build/Tukole-*.mcpb.sha256
+          if-no-files-found: error
 
   publish-npm:
     name: Publish to npm
     needs: build
+    # Skipped when the version is on npm already.
+    if: needs.build.outputs.on-npm != 'true'
     runs-on: ubuntu-latest
     # The NPM_TOKEN secret lives on this environment, which only v* tags may use and which waits for the
     # maintainer's approval. This job never checks out or builds code: it publishes the tarball the build job made.
@@ -67,13 +114,37 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: package
-      - run: npm publish ./tukole-mcp-*.tgz --provenance --access public
+      - name: Is this version on npm already?
+        # Asked again: the maintainer may have published by hand while this job waited for approval.
+        id: npm
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          status="$(curl --silent --show-error --retry 3 --output /dev/null --write-out '%{http_code}' "https://registry.npmjs.org/tukole-mcp/$version")"
+          case "$status" in
+            200)
+              echo "on-npm=true" >> "$GITHUB_OUTPUT"
+              echo "::notice::tukole-mcp@$version was published while this job waited. The npm publish is skipped."
+              ;;
+            404)
+              echo "on-npm=false" >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              echo "::error::npm answered HTTP $status when asked for tukole-mcp@$version."
+              exit 1
+              ;;
+          esac
+      - name: Publish
+        if: steps.npm.outputs.on-npm != 'true'
+        run: npm publish ./tukole-mcp-*.tgz --provenance --access public
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
   github-release:
     name: GitHub release
-    needs: publish-npm
+    # Runs when this workflow published to npm, or when it skipped that because the version was there already. It
+    # does not run when the publish failed or was rejected.
+    needs: [build, publish-npm]
+    if: ${{ !cancelled() && needs.build.result == 'success' && (needs.publish-npm.result == 'success' || needs.publish-npm.result == 'skipped') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -84,6 +155,13 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: package
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: extension
+      - name: The extension is there and matches its SHA-256
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          sha256sum --check "Tukole-$version.mcpb.sha256"
       - name: Release notes from CHANGELOG.md
         run: |
           version="${GITHUB_REF_NAME#v}"
@@ -92,14 +170,27 @@ jobs:
             echo "::error::CHANGELOG.md has no section for $version."
             exit 1
           fi
+          {
+            echo
+            echo "### Claude Desktop"
+            echo
+            echo "Download \`Tukole-$version.mcpb\` below and double-click it. Claude Desktop asks you to confirm, then Tukole is ready. You need nothing else."
+            echo
+            echo "SHA-256: \`$(cut -d ' ' -f 1 "Tukole-$version.mcpb.sha256")\`"
+          } >> notes.md
       - name: Create the release
-        run: gh release create "$GITHUB_REF_NAME" tukole-mcp-*.tgz --verify-tag --title "$GITHUB_REF_NAME" --notes-file notes.md
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          gh release create "$GITHUB_REF_NAME" tukole-mcp-*.tgz "Tukole-$version.mcpb" "Tukole-$version.mcpb.sha256" \
+            --verify-tag --title "$GITHUB_REF_NAME" --notes-file notes.md
         env:
           GH_TOKEN: ${{ github.token }}
 
   publish-registry:
     name: Publish to the MCP Registry
-    needs: publish-npm
+    # The registry checks that both packages are there: the npm version, and the extension on the GitHub release.
+    needs: [publish-npm, github-release]
+    if: ${{ !cancelled() && needs.github-release.result == 'success' }}
     runs-on: ubuntu-latest
     # No secret here: the registry checks this workflow's GitHub OIDC token, so it needs no second approval.
     permissions:
@@ -137,5 +228,21 @@ jobs:
             "$archive"
           tar xzf "$archive" mcp-publisher
           rm -f "$archive" "$archive.sigstore.json"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: extension
+          path: extension
+      - name: Add the Claude Desktop extension to server.json
+        # Its address and SHA-256 are known only now, so the entry is added here and not kept in the repository.
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          file="Tukole-$version.mcpb"
+          (cd extension && sha256sum --check "$file.sha256")
+          jq --arg url "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/$file" \
+            --arg sha "$(cut -d ' ' -f 1 "extension/$file.sha256")" \
+            --arg version "$version" \
+            '.packages += [{ registryType: "mcpb", identifier: $url, version: $version, fileSha256: $sha, transport: { type: "stdio" } }]' \
+            server.json > server.json.new
+          mv server.json.new server.json
       - run: ./mcp-publisher login github-oidc
       - run: ./mcp-publisher publish
