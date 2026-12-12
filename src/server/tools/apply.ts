@@ -57,7 +57,11 @@ const ORDER_WORDS = new Set([
   "application", "applications", "app", "apps", "form", "forms", "job", "jobs", "role", "roles", "position", "positions",
   "submit", "send", "apply", "press", "hit", "click", "in", "off", "through", "number", "no", "first", "second", "third",
   "last", "two", "three", "four", "five", "inc", "llc", "ltd", "corp", "co", "gmbh", "company", "there", "here", "over",
+  "thanks", "thank", "you", "thx", "ty", "plz", "everything", "bro", "mate", "man", "dude", "guys", "lol", "then",
 ]);
+/** The nouns an order ends on: "submit it", "the Acme application". Reading stops there unless "to Acme" and the like follow. */
+const ORDER_NOUNS = new Set(["it", "them", "both", "all", "everything", "one", "ones", "application", "applications", "app", "apps", "form", "forms"]);
+const NAMING = new Set(["to", "at", "for", "with", "from", "on", "in"]);
 
 /**
  * A word in what the user's message asks to send that is no passed job's: "Submit the Stripe application" with only
@@ -71,8 +75,14 @@ export function wordNotPassed(words: string, passed: readonly StoredJob[]): stri
     const verb = /\b(?:submit|send|apply|press|hit|click)\b/i.exec(sentence);
     if (!verb) continue;
     const order = sentence.slice(verb.index + verb[0].length).split(/,|\bthen\b|\bso\b|\bafter\b|\bonce\b|\band (?:show|tell|let|track|update|send me|give)\b/i)[0] ?? "";
-    for (const word of order.toLowerCase().replace(/[’']s\b/g, "").split(/[^\p{L}\p{N}]+/u).filter(Boolean)) {
-      if (/^\d+$/.test(word) ? !ids.has(word) : !ORDER_WORDS.has(word) && !passedWords.has(word)) return word;
+    const tokens = order.toLowerCase().replace(/[’']s\b/g, "").split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+    for (const [i, word] of tokens.entries()) {
+      // A number is a passed id, a number in a passed title or company ("Software Engineer 2"), or how many were passed.
+      const known = /^\d+$/.test(word)
+        ? ids.has(word) || passedWords.has(word) || Number(word) === passed.length
+        : ORDER_WORDS.has(word) || passedWords.has(word) || [...passedWords].some((p) => p.length >= 4 && word.length >= 3 && (p.startsWith(word) || (word.length >= 4 && p.slice(0, 4) === word.slice(0, 4))));
+      if (!known) return word;
+      if (ORDER_NOUNS.has(word) && !NAMING.has(tokens[i + 1] ?? "")) break;
     }
   }
   return null;
@@ -351,6 +361,7 @@ export const submitApplication = tool({
         button_pressed: r.pressed,
         note: r.note,
         ...(r.problems.length > 0 ? { the_form_says: r.problems.map((p) => (profile ? shareableAbout(p, profile) : shareableText(p))) } : {}),
+        ...(!r.submitted && r.pageSays && r.pageSays.length > 0 ? { the_page_says: r.pageSays.map((p) => (profile ? shareableAbout(p, profile) : shareableText(p))) } : {}),
         ...(r.waitingChecks.length > 0 ? { checks_the_user_must_clear: r.waitingChecks } : {}),
         ...(r.needsCode ? { needs_code: true, stage: "waiting for the emailed code" } : {}),
         in_the_tracker: tracked,

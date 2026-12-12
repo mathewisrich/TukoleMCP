@@ -4,7 +4,7 @@ import { rm } from "node:fs/promises";
 import type { Browser, BrowserContext, Page } from "playwright-core";
 import { checkAddress } from "../safety/addresses.ts";
 import { showsPrivate, touchesProtectedTopic } from "../safety/privacy.ts";
-import { looksSubmitted, NOT_SENT } from "./confirmation.ts";
+import { looksSubmitted } from "./confirmation.ts";
 import { fillForm, jobSystemAt, type FilledField } from "./fill.ts";
 import {
   choicesOf,
@@ -461,32 +461,62 @@ export interface OpenForm {
   shownAs: FormAnswers | null;
 }
 
-/** Words in a message that say something is wrong with what was sent: "Please fill in the required fields". */
-const SAYS_WRONG = /\b(?:required|invalid|missing|must|try again|please (?:fill|enter|select|complete|provide|correct|check|upload|attach))\b/i;
+/**
+ * Words that deny the send itself: "could not be submitted", "was not sent", "something went wrong", "try again",
+ * "your session has expired". Single words read anywhere ("not", "must") are not enough: "We will not share your
+ * details" is a confirmation.
+ */
+export const DENIED = new RegExp(
+  [
+    String.raw`\b(?:could ?n['’]?t|cannot|can['’]t|unable to) (?:be )?(?:submit|submitted|send|sent|process|processed|complete|completed|save|saved)\b`,
+    String.raw`(?:\bnot|\bnever|n['’]t) (?:been |yet )?(?:submitted|sent|received|processed|saved)\b`,
+    String.raw`\b(?:submission|application|request|upload|sending) (?:has )?failed\b`,
+    String.raw`\bfailed to (?:submit|send|process|save|upload)\b`,
+    String.raw`\btry again\b`,
+    String.raw`\bsomething went wrong\b`,
+    String.raw`\b(?:there was|there's been|we (?:encountered|hit|ran into|had)) (?:a|an) (?:problem|error|issue)\b`,
+    String.raw`\b(?:session|link|page|form) (?:has )?expired\b`,
+    String.raw`\btoo many requests\b`,
+    String.raw`\bnothing was sent\b`,
+    String.raw`\boops\b|\b(?:hit|ran into) a snag\b|\bgive it another (?:go|try)\b`,
+    String.raw`(?<!\bno )\berrors?\b(?! ?(?:free|boundary))`,
+  ].join("|"),
+  "i",
+);
+/** Words that say a box was answered wrongly: "This field is required", "Please enter a valid email". */
+const FIELD_WRONG = /\b(?:is required|are required|required field|invalid|not valid|please (?:enter|select|provide|correct|fix|fill|upload|attach|complete))\b/i;
+/** A class that marks an error as a whole word ("error", "has-error", "field-error"), not "ErrorBoundary" or "no-error". */
+const ERROR_CLASS = /^(?:has-|is-|field-|form-|input-)?(?:error|errors|invalid)(?:-message|-text|-msg)?$|^(?:alert|text)-danger$/i;
 
 /**
- * What a form shows as wrong: boxes marked invalid and text styled as an error, as they show now, and an alert only
- * when its words say something is wrong. Any other alert ("We have your details") is not a refusal.
+ * What a form shows as wrong, as it shows now: a box marked invalid; text with an error's class whose words say a box
+ * or the send is wrong; and an alert or status line only when its words deny the send. Any other message ("We have
+ * your details", "Thanks for applying, we are unable to reply to everyone") is no refusal.
  */
 async function problemsOn(root: FormRoot): Promise<string[]> {
   const found = await root
     .evaluate(() => {
-      const texts: [string, boolean][] = [];
-      for (const el of document.querySelectorAll('[role="alert"], [aria-invalid="true"], [class*="error" i]')) {
+      const texts: [string, boolean, string[]][] = [];
+      for (const el of document.querySelectorAll('[role="alert"], [role="status"], [aria-live], [aria-invalid="true"], [class*="error" i], [class*="invalid" i], [class*="danger" i]')) {
         // Only what shows: a hidden error template ("Please fill in this field") says nothing about this press.
         const check = (el as Element & { checkVisibility?: (options?: Record<string, boolean>) => boolean }).checkVisibility;
         if (typeof check === "function" ? !check.call(el, { visibilityProperty: true, checkVisibilityCSS: true }) : el.getClientRects().length === 0) continue;
         const invalid = el.getAttribute("aria-invalid") === "true";
         const label = invalid ? (el.getAttribute("aria-label") ?? document.querySelector(`label[for="${el.id}"]`)?.textContent ?? "") : "";
         const text = (invalid ? `not answered: ${label}` : ((el as HTMLElement).innerText ?? "")).replace(/\s+/g, " ").trim();
-        // An error by its marking: invalid, or styled as an error; an alert alone is told by its words.
-        const marked = invalid || /error/i.test(String((el as HTMLElement).className ?? ""));
-        if (text.length > 3 && text.length < 240) texts.push([text, marked]);
+        const classes = String((el as HTMLElement).getAttribute("class") ?? "").split(/\s+/);
+        if (text.length > 3 && text.length < 240) texts.push([text, invalid, classes]);
       }
       return texts.slice(0, 40);
     })
-    .catch(() => [] as [string, boolean][]);
-  return [...new Set(found.filter(([text, marked]) => marked || NOT_SENT.test(text) || SAYS_WRONG.test(text)).map(([text]) => text))].slice(0, 20);
+    .catch(() => [] as [string, boolean, string[]][]);
+  return [
+    ...new Set(
+      found
+        .filter(([text, invalid, classes]) => invalid || DENIED.test(text) || (classes.some((c) => ERROR_CLASS.test(c)) && FIELD_WRONG.test(text)))
+        .map(([text]) => text),
+    ),
+  ].slice(0, 20);
 }
 
 /** A form's questions and their present answers, by question. Compared, never shown: a private answer is in it. */
@@ -534,6 +564,8 @@ export interface SubmitResult {
   note: string;
   /** The form has emailed the user a code and waits for them to type it in. */
   needsCode?: boolean;
+  /** What the page newly said after the press, for the user to read when it is not confirmed. */
+  pageSays?: string[];
 }
 
 export interface FillOutcome {
@@ -1106,13 +1138,21 @@ export class FormBrowser {
     }
     // Only what the page started saying after the press is about it: a notice that was there before
     // ("Applications close on Friday") is not, and neither is a message that says the application went in.
-    const problems = (await problemsOn(root)).filter((p) => !problemsBefore.has(p));
+    const newLines: string[] = [];
+    for (const frame of page.frames()) {
+      const before = saidBefore.get(frame) ?? new Set<string>();
+      for (const line of lines(await frame.evaluate(() => document.body?.innerText ?? "").catch(() => ""))) {
+        if (!before.has(line) && line.length > 3 && line.length <= 240 && !newLines.includes(line)) newLines.push(line);
+      }
+    }
+    const problems = [...new Set([...(await problemsOn(root)).filter((p) => !problemsBefore.has(p)), ...newLines.filter((line) => DENIED.test(line))])];
     const later = mustClear(await personChecks(page).catch(() => []));
     return {
       submitted: false,
       pressed: true,
       waitingChecks: later.map(describeCheck),
       problems,
+      pageSays: newLines.slice(0, 8),
       note:
         problems.length > 0
           ? "the form did not go in; it is asking for the things listed"
