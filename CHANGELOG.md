@@ -66,7 +66,7 @@ Every release is listed here, newest first. The format follows [Keep a Changelog
 
 - Two resumes made for one job in the same second now get two files. Before, they shared one, so approving the first could attach the second to the form. The same goes for form pictures and for profile imports.
 - A line in `facts.md` is private however the mark is written: "[private]" or "(private)" anywhere in it, with spaces or bold, or "private:" at its start. Before, "My salary is 85k [private]" reached the model. A line with the word "private" but no mark gets a note by line number. A "Private Equity" job heading is no longer read as a private heading.
-- Lines about age, a pregnancy, religion, sexual orientation or a criminal record are held back from the model, like the other protected facts.
+- Lines about age, a pregnancy, religion or a criminal record are held back from the model, like the other protected facts.
 - When resume import is given a file that does not look like a resume (no email, phone or profile link, or no job or school), none of its lines are shown in the chat. What Tukole read from it is saved in a proposal file for you to open and check yourself.
 - `import_profile` shows a file's lines only when the file reads as a resume (a contact line and a role or school). Any other file is saved as a proposal for you to open yourself, so a planted line in a posting cannot get a private note read into the chat.
 - `get_job` and `find_people` refuse a link or web address that holds your contact details, facts, saved answers or a line from a file Tukole read for you, and a link off the known job boards whose query is over 200 characters.

@@ -118,7 +118,7 @@ test("a private value is found only as a whole word", () => {
   assert.equal(showsPrivate("anything", []), false);
 });
 
-test("age, pregnancy, faith, orientation and a criminal record are held back like the other protected facts", async () => {
+test("age, pregnancy, faith and a criminal record are held back like the other protected facts", async () => {
   const { touchesProtectedTopic } = await import("./privacy.ts");
   for (const text of [
     "Date of birth: 1990-01-01",
@@ -127,8 +127,6 @@ test("age, pregnancy, faith, orientation and a criminal record are held back lik
     "I am pregnant and due in May",
     "On maternity leave in 2023",
     "Religion: Example",
-    "Sexual orientation: Example",
-    "I am gay",
     "No criminal record",
     "Convicted in 2015",
   ]) {

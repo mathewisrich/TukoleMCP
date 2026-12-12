@@ -621,7 +621,7 @@ To remove everything, quit your AI client and delete the folder. Tukole's Chromi
 
 **What the model sees.** Job postings and the lines Tukole quotes from them, your facts except the private ones, form questions, and a summary and picture of each filled form with private answers hidden. Whatever a tool returns goes to your AI client and the model it uses, under that provider's terms.
 
-**What the model never sees.** Lines in `facts.md` marked private (`[private]` or `(private)` anywhere in the line, or `private:` at its start), anything under a heading with "private" in it, your answers about work authorization, sponsorship, citizenship, gender, pronouns, race and ethnicity, veteran status and disability, lines about your age, a pregnancy, your religion, your sexual orientation or a criminal record, and your search keys. A line with the word "private" but no mark gets a note in `setup`, by line number, so you can mark it.
+**What the model never sees.** Lines in `facts.md` marked private (`[private]` or `(private)` anywhere in the line, or `private:` at its start), anything under a heading with "private" in it, your answers about work authorization, sponsorship, citizenship, gender, pronouns, race and ethnicity, veteran status and disability, lines about your age, a pregnancy, your religion or a criminal record, and your search keys. A line with the word "private" but no mark gets a note in `setup`, by line number, so you can mark it.
 
 **Where Tukole connects.** Its own requests go only here:
 
