@@ -457,6 +457,58 @@ export interface OpenForm {
   report: FilledField[];
   /** What the pages on the way to the form and the form itself said, its questions included. */
   seen: string[];
+  /** Each question and its answer as the form stood when the user was last shown it; compared just before the press. */
+  shownAs: FormAnswers | null;
+}
+
+/** A message that the application went in ("Application submitted! Our team will review it shortly."). */
+const SAYS_SENT = /\b(?:application|it)\b.{0,20}\b(?:submitted|received|sent)\b|\bthank(?:s| you) for (?:applying|your application)\b/i;
+
+/** What a form shows as wrong: alerts, boxes marked invalid, and text styled as an error, as they show now. */
+async function problemsOn(root: FormRoot): Promise<string[]> {
+  return root
+    .evaluate(() => {
+      const texts = new Set<string>();
+      for (const el of document.querySelectorAll('[role="alert"], [aria-invalid="true"], [class*="error" i]')) {
+        // Only what shows: a hidden error template ("Please fill in this field") says nothing about this press.
+        const check = (el as Element & { checkVisibility?: (options?: Record<string, boolean>) => boolean }).checkVisibility;
+        if (typeof check === "function" ? !check.call(el, { visibilityProperty: true, checkVisibilityCSS: true }) : el.getClientRects().length === 0) continue;
+        const invalid = el.getAttribute("aria-invalid") === "true";
+        const label = invalid ? (el.getAttribute("aria-label") ?? document.querySelector(`label[for="${el.id}"]`)?.textContent ?? "") : "";
+        const text = (invalid ? `not answered: ${label}` : ((el as HTMLElement).innerText ?? "")).replace(/\s+/g, " ").trim();
+        if (text.length > 3 && text.length < 240) texts.add(text);
+      }
+      return [...texts].slice(0, 20);
+    })
+    .catch(() => [] as string[]);
+}
+
+/** A form's questions and their present answers, by question. Compared, never shown: a private answer is in it. */
+type FormAnswers = Map<string, string | null>;
+
+/** Each labelled question on the form and what it holds now. */
+async function answersOn(root: FormRoot): Promise<FormAnswers> {
+  const fields = (await readFields(root)).filter((f) => f.label !== "");
+  const values = await valuesOf(root, fields.map((f) => f.index));
+  const out: FormAnswers = new Map();
+  for (const f of fields) {
+    // Two boxes with one label (a tick-box list) are told apart by their order.
+    let key = f.label;
+    for (let n = 2; out.has(key); n++) key = `${f.label} (${n})`;
+    out.set(key, values.get(f.index) ?? null);
+  }
+  return out;
+}
+
+/** What changed between two readings of a form, by question only: which were added, which went, which hold something else. */
+export function formChanges(before: ReadonlyMap<string, string | null>, now: ReadonlyMap<string, string | null>): string[] {
+  const out: string[] = [];
+  for (const [q, v] of now) {
+    if (!before.has(q)) out.push(`added by the page: ${q}${v === null ? "" : " (already answered)"}`);
+    else if (before.get(q) !== v) out.push(`changed by the page: ${q}`);
+  }
+  for (const q of before.keys()) if (!now.has(q)) out.push(`removed by the page: ${q}`);
+  return out.slice(0, 20);
 }
 
 /** What happened when an answer on an open form was changed on the user's word. */
@@ -692,7 +744,7 @@ export class FormBrowser {
           : (followed.length > 0 ? `followed ${followed.map((w) => `"${w}"`).join(", then ")} and still found no application form` : "no application form and no Apply button were found on the page") +
             (sendButton ? `; the page's "${sendButton}" button sends a form, so it was not pressed` : "");
       const checks = await personChecks(page).catch(() => []);
-      this.forms.set(job.id, { jobId: job.id, page, root: page.mainFrame(), state: this.stateCounter, pressedAt: null, checks, found: false, report: [], seen });
+      this.forms.set(job.id, { jobId: job.id, page, root: page.mainFrame(), state: this.stateCounter, pressedAt: null, checks, found: false, report: [], seen, shownAs: null });
       return { found: false, url: page.url(), report: [], checks, followed, note, state: this.stateCounter, ...held() };
     }
     const { root, fields } = found;
@@ -720,7 +772,8 @@ export class FormBrowser {
     }
     const checks = await personChecks(page).catch(() => []);
     seen.push(report.map((f) => f.label).join("\n"));
-    this.forms.set(job.id, { jobId: job.id, page, root, state: this.stateCounter, pressedAt: null, checks, found: true, report, seen });
+    const shownAs = await answersOn(root).catch(() => null);
+    this.forms.set(job.id, { jobId: job.id, page, root, state: this.stateCounter, pressedAt: null, checks, found: true, report, seen, shownAs });
     const filled = report.filter((f) => f.action === "filled").length;
     const leftForSite = report.filter((f) => f.heldForSite === true).map((f) => f.label);
     return {
@@ -804,7 +857,10 @@ export class FormBrowser {
     if (!open) throw new Error("that job's form is not open; fill it first with fill_application");
     // No click made while changing an answer may send the form either.
     const changed = await holdingSubmits(open.root, () => this.changeOn(open.root, question, answer));
-    if (changed.done) open.state = ++this.stateCounter;
+    if (changed.done) {
+      open.state = ++this.stateCounter;
+      open.shownAs = await answersOn(open.root).catch(() => null);
+    }
     return { ...changed, state: open.state };
   }
 
@@ -907,7 +963,28 @@ export class FormBrowser {
     if (open.pressedAt === open.state) {
       return { submitted: false, pressed: false, waitingChecks: [], problems: [], note: "the submit button was already pressed on this form as it stands; Tukole presses it once. Look at the form (a fresh picture with fill_application) before trying again" };
     }
-    const gaps = await unanswered(root).catch(() => [] as string[]);
+    const notRead = { submitted: false, pressed: false, waitingChecks: [], problems: [], note: "not sent: the form could not be read just before sending, so its button was not pressed. Fill it again with fill_application and show the user the new picture" };
+    const gaps = await unanswered(root).catch(() => null);
+    if (gaps === null) return notRead;
+    // A robot check known by its words ("I'm not a robot", "type the characters you see") is the user's to clear,
+    // whether or not the form marks it required: the form is not sent while it is empty.
+    const personBoxes = await readFields(root)
+      .then(async (fields) => {
+        const boxes = fields.filter((f) => isPersonCheck(f));
+        const values = await valuesOf(root, boxes.map((f) => f.index));
+        return boxes.filter((f) => (values.get(f.index) ?? null) === null).map((f) => f.label || "a check that a person is there");
+      })
+      .catch(() => null);
+    if (personBoxes === null) return notRead;
+    if (personBoxes.length > 0) {
+      return {
+        submitted: false,
+        pressed: false,
+        waitingChecks: personBoxes,
+        problems: [],
+        note: "not sent: the form has a check that a person is there, which only the user clears. Fill it again with visible: true to open it in a window, the user clears the check there, then they say submit",
+      };
+    }
     const waiting = mustClear(await this.checksNow(jobId));
     if (gaps.length > 0) {
       return {
@@ -927,6 +1004,21 @@ export class FormBrowser {
         waitingChecks: waiting.map(describeCheck),
         problems: [],
         note: "not sent: the form has a check that a person is there, which only the user clears. Fill it again with visible: true to open it in a window, the user clears the check there, then they say submit",
+      };
+    }
+    // The user said submit to the form they were shown. A page can add, tick or change answers after that; then it
+    // is no longer that form, so it is not sent, and it has to be shown again first.
+    const now = await answersOn(root).catch(() => null);
+    if (now === null || open.shownAs === null) return notRead;
+    const changes = formChanges(open.shownAs, now);
+    if (changes.length > 0) {
+      open.state = ++this.stateCounter;
+      return {
+        submitted: false,
+        pressed: false,
+        waitingChecks: [],
+        problems: changes,
+        note: "not sent: the form changed after the user last saw it, as listed. Fill it again with fill_application, show the user the new picture, and submit when they say so",
       };
     }
     let button = root.getByRole("button", { name: /submit/i }).filter({ visible: true });
@@ -949,8 +1041,34 @@ export class FormBrowser {
     const OWN_BOX = "data-tukole-own-box";
     await root.evaluate((mark) => document.querySelectorAll("input[maxlength='1']").forEach((el) => el.setAttribute(mark, "")), OWN_BOX).catch(() => undefined);
     const codeBox = `input[maxlength='1']:not([${OWN_BOX}]):visible`;
+    // The browser's own check of the boxes ("a URL", "an email") stops a send before it leaves; find that first.
+    const invalid = await button
+      .first()
+      .evaluate((b) => {
+        const form = (b as HTMLButtonElement).form ?? b.closest("form");
+        if (!form || form.noValidate || (b as HTMLButtonElement).formNoValidate) return [] as string[];
+        return Array.from(form.elements)
+          .filter((el) => "checkValidity" in el && !(el as HTMLInputElement).checkValidity())
+          .map((el) => {
+            const box = el as HTMLInputElement;
+            const label = (box.labels?.[0]?.textContent ?? box.getAttribute("aria-label") ?? box.name ?? "").replace(/\s+/g, " ").trim();
+            return `${label || "a box"}: ${box.validationMessage || "not accepted by the form"}`;
+          })
+          .slice(0, 20);
+      })
+      .catch(() => [] as string[]);
+    if (invalid.length > 0) {
+      return { submitted: false, pressed: false, waitingChecks: [], problems: invalid, note: "not sent: the form itself would not take these answers as they are, so its button was not pressed. Put them right with change_form_answer, show the user, then they can say submit again" };
+    }
+    const problemsBefore = new Set(await problemsOn(root));
     open.pressedAt = open.state;
-    await button.first().click({ timeout: 8000 });
+    try {
+      await button.first().click({ timeout: 8000 });
+    } catch {
+      // The click may have gone through with the page slow to answer: it is never pressed again, and the application
+      // counts as sent until the user says it did not go in.
+      return { submitted: false, pressed: true, waitingChecks: [], problems: [], note: "the button was pressed, but the page did not answer in time, so the application may have gone in; it is recorded as sent, not confirmed. The user looks at the site before anything else" };
+    }
     const deadline = Date.now() + SUBMIT_WAIT_MS;
     while (Date.now() < deadline) {
       await page.waitForTimeout(1000);
@@ -974,21 +1092,9 @@ export class FormBrowser {
         return { submitted: false, pressed: true, waitingChecks: [], needsCode: true, problems: [], note };
       }
     }
-    const problems = await root
-      .evaluate(() => {
-        const texts = new Set<string>();
-        for (const el of document.querySelectorAll('[role="alert"], [aria-invalid="true"], [class*="error" i]')) {
-          // Only what shows: a hidden error template ("Please fill in this field") says nothing about this press.
-          const check = (el as Element & { checkVisibility?: (options?: Record<string, boolean>) => boolean }).checkVisibility;
-          if (typeof check === "function" ? !check.call(el, { visibilityProperty: true, checkVisibilityCSS: true }) : el.getClientRects().length === 0) continue;
-          const invalid = el.getAttribute("aria-invalid") === "true";
-          const label = invalid ? (el.getAttribute("aria-label") ?? document.querySelector(`label[for="${el.id}"]`)?.textContent ?? "") : "";
-          const text = (invalid ? `not answered: ${label}` : ((el as HTMLElement).innerText ?? "")).replace(/\s+/g, " ").trim();
-          if (text.length > 3 && text.length < 240) texts.add(text);
-        }
-        return [...texts].slice(0, 20);
-      })
-      .catch(() => [] as string[]);
+    // Only what the page started saying after the press is about it: a notice that was there before
+    // ("Applications close on Friday") is not, and neither is a message that says the application went in.
+    const problems = (await problemsOn(root)).filter((p) => !problemsBefore.has(p) && !SAYS_SENT.test(p));
     const later = mustClear(await personChecks(page).catch(() => []));
     return {
       submitted: false,

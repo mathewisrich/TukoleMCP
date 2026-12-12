@@ -46,6 +46,9 @@ function privateHeldBack(fields: SharedField[], report: readonly FilledField[], 
   });
 }
 
+/** Whether the fill put the approved resume into the form's file box: its report says "attached". */
+const attachedResume = (report: readonly { action: string; note: string }[]): boolean => report.some((f) => f.action === "filled" && /^attached /.test(f.note));
+
 export const fillApplication = tool({
   name: "fill_application",
   title: "Fill an application form",
@@ -100,7 +103,11 @@ export const fillApplication = tool({
       optional_questions_left: left.filter((f) => !f.required).map((f) => f.question),
       checks_the_user_must_clear: waiting.map(describeCheck),
       other_checks: out.checks.filter((c) => !waiting.includes(c)).map(describeCheck),
-      resume_attached: resumePath ?? "none: no resume is approved for this job (render_resume_pdf, then approve_resume, then fill again)",
+      resume_attached: !resumePath
+        ? "none: no resume is approved for this job (render_resume_pdf, then approve_resume, then fill again)"
+        : attachedResume(out.report)
+          ? resumePath
+          : "not attached: the form has no file box that took the approved resume; the user attaches it in the form",
       picture_of_the_form: picture,
       fields,
       submitted: false,
@@ -225,6 +232,11 @@ export const submitApplication = tool({
     }
     const profile = go.length > 0 ? await ctx.profile() : null;
     for (const job of go) {
+      // Stopped by the user or the app: no further form is pressed, and each one left is named.
+      if (ctx.signal.aborted) {
+        results.push({ job_id: job.id, job: `${job.title} at ${job.company}`, submitted: false, button_pressed: false, note: "not sent: the request was stopped before this form's turn", in_the_tracker: false });
+        continue;
+      }
       await ctx.progress(`submitting ${job.title} at ${job.company}`);
       let r: Awaited<ReturnType<FormBrowser["submit"]>>;
       try {
@@ -235,7 +247,9 @@ export const submitApplication = tool({
         results.push({ job_id: job.id, job: `${job.title} at ${job.company}`, submitted: false, button_pressed: "not known", note: `something went wrong while sending: ${profile ? shareableAbout(why, profile) : shareableText(why)}. Tukole does not press the button again on this form; look at the form before trying again`, in_the_tracker: false });
         continue;
       }
+      // The resume went only if the form's file box took it during the fill.
       const approved = ctx.store.approvedResume(job.id);
+      const attached = approved !== null && attachedResume(ctx.browser.form(job.id)?.report ?? []);
       const unconfirmed = !r.submitted && r.pressed && r.problems.length === 0 && !r.needsCode && r.waitingChecks.length === 0;
       // Sent and waiting for the code the site emailed: it counts toward the company's two, so a third is never sent meanwhile.
       const waitingCode = !r.submitted && r.pressed && r.needsCode === true;
@@ -243,7 +257,7 @@ export const submitApplication = tool({
       if (tracked) {
         ctx.store.addApplication({
           jobId: job.id, company: job.company, title: job.title, url: job.url, appliedAt: ctx.now().toISOString(), how: "submitted by Tukole on the user's word",
-          confirmed: r.submitted, resumeFile: approved?.file ?? null, stage: r.submitted ? "applied" : waitingCode ? "waiting for the emailed code" : "sent, not confirmed",
+          confirmed: r.submitted, resumeFile: attached ? (approved?.file ?? null) : null, stage: r.submitted ? "applied" : waitingCode ? "waiting for the emailed code" : "sent, not confirmed",
         });
       }
       results.push({
