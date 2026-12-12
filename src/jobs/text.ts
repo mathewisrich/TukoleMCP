@@ -733,10 +733,13 @@ const NOT_SALARY = /\b(?:equity|stock|rsus?|options?|shares|bonus(?:es)?|signing
 function payIn(text: string): PostingFacts["pay"] {
   let seen = 0;
   let plain: PostingFacts["pay"] = null;
+  let previousEnd = 0;
   for (const m of text.matchAll(PAY_RANGE)) {
     if (++seen > 8) break;
-    // The words of the same sentence just before the range, and just after it ("$80,000-$120,000 in equity").
-    const before = text.slice(Math.max(0, m.index - 80), m.index).split(/[.!?\n;]\s/).pop() ?? "";
+    // The words of the same sentence just before the range, back to the range before it at most ("Equity $80k-$120k
+    // and base salary $150k-$180k": "and base salary"), and just after it ("$80,000-$120,000 in equity").
+    const before = text.slice(Math.max(previousEnd, m.index - 80), m.index).split(/[.!?;]\s|\n/).pop() ?? "";
+    previousEnd = m.index + m[0].length;
     const following = text.slice(m.index + m[0].length, m.index + m[0].length + 40).split(/[.!?\n;]/)[0] ?? "";
     const salary = SAYS_SALARY.test(before) && !NOT_SALARY.test(before);
     if (!salary && (NOT_SALARY.test(before) || NOT_SALARY.test(following))) continue;

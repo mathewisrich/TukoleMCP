@@ -72,4 +72,8 @@ test("pay is the salary range, never equity, a bonus or what a product saves", (
   assert.deepEqual(extractFacts("Base salary $150,000 - $180,000 plus bonus and equity.").pay, salary);
   assert.equal(extractFacts("Our product saves clients $40,000-$60,000 per year.").pay, null);
   assert.equal(extractFacts("$150,000-$180,000 in equity over four years.").pay, null);
+  // The label before one range never carries over to the next: one newline, "and", a comma.
+  for (const text of ["Equity $80k-$120k\nBase salary $150k-$180k", "Equity $80k-$120k and base salary $150k-$180k", "Equity $80k-$120k, base salary $150k-$180k", "Equity $80,000-$120,000, base salary $150,000-$180,000"]) {
+    assert.deepEqual(extractFacts(text).pay, salary, text);
+  }
 });
