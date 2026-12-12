@@ -465,3 +465,14 @@ test("a check that a person is there is known in plain words, and a question abo
     assert.equal(isPersonCheck({ label }), false, label);
   }
 });
+
+test("a longer choice that only repeats the question is taken, U.S. and sponsorship included", () => {
+  const sponsor = "Will you now or in the future require sponsorship for employment visa status?";
+  const authorized = "Are you legally authorized to work in the United States?";
+  assert.equal(chooseOwnOption("requires_sponsorship", ["Yes", "No, I will not require it"], "No", sponsor), "No, I will not require it");
+  assert.equal(chooseOwnOption("requires_sponsorship", ["Yes, I will require sponsorship", "No, I will not require sponsorship"], "No", sponsor), "No, I will not require sponsorship");
+  assert.equal(chooseOwnOption("authorized_to_work", ["Yes, I'm authorized to work in the U.S.", "No, I'm not authorized to work in the U.S."], "Yes", authorized), "Yes, I'm authorized to work in the U.S.");
+  // A status the question does not say is still a claim the user never made.
+  assert.equal(chooseOwnOption("authorized_to_work", ["Yes, I am a U.S. citizen", "No"], "Yes", authorized), null);
+  assert.equal(chooseOwnOption("requires_sponsorship", ["Yes", "No, I hold a green card"], "No", sponsor), null);
+});

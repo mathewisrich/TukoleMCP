@@ -380,7 +380,9 @@ const norm = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]+/g,
  * and a choice is taken only when exactly one fits.
  */
 /** Words a longer Yes or No choice may add besides the question's own: "Yes, I am ...", "No, I do not ...". */
-const YES_FILLER: ReadonlySet<string> = new Set(["i", "m", "am", "will", "would", "do", "can", "be", "to", "the", "a", "an", "in", "so"]);
+const YES_FILLER: ReadonlySet<string> = new Set(["i", "m", "am", "will", "would", "do", "can", "be", "to", "the", "a", "an", "in", "so", "it", "this"]);
+/** "U.S.", "US" and "USA" are the United States when a question or a choice says them. */
+const usWords = (text: string): string => text.replace(/\b(?:u s(?: a)?|usa|us)\b/g, "united states");
 const NO_FILLER: ReadonlySet<string> = new Set([...YES_FILLER, "not", "don", "t", "won"]);
 
 export function chooseOwnOption(answerKey: string, options: readonly string[], answer: string, question = ""): string | null {
@@ -449,10 +451,13 @@ export function chooseOwnOption(answerKey: string, options: readonly string[], a
     // is taken only when it is the only one and adds nothing but the question's own words.
     const starting = options.filter((o) => norm(o).startsWith(`${wanted} `));
     if (starting.length !== 1) return null;
-    const asked = new Set(norm(question).split(" "));
+    const asked = new Set(usWords(norm(question)).split(" "));
     const filler = wanted === "no" ? NO_FILLER : YES_FILLER;
-    const rest = norm(starting[0]!).slice(wanted.length).trim().split(" ");
-    return rest.every((word) => asked.has(word) || filler.has(word)) && !CLAIMS_STATUS.test(` ${rest.join(" ")}`) ? starting[0]! : null;
+    const rest = usWords(norm(starting[0]!).slice(wanted.length).trim()).split(" ");
+    // A status word the question itself says ("sponsorship" when it asks about sponsorship) only repeats it; one the
+    // question does not say is a claim the user's Yes or No never made.
+    const added = rest.filter((word) => !asked.has(word));
+    return rest.every((word) => asked.has(word) || filler.has(word)) && !CLAIMS_STATUS.test(` ${added.join(" ")}`) ? starting[0]! : null;
   }
   return null;
 }
