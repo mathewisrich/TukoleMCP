@@ -19,3 +19,11 @@ export const ATS_KINDS = [
 ] as const;
 
 export type AtsKind = (typeof ATS_KINDS)[number];
+
+/** Each job system's own name, as a person would write it. */
+export const ATS_NAMES: Readonly<Record<AtsKind, string>> = {
+  greenhouse: "Greenhouse", lever: "Lever", ashby: "Ashby", workable: "Workable", bamboohr: "BambooHR", breezy: "Breezy HR", pinpoint: "Pinpoint",
+  gem: "Gem", workday: "Workday", smartrecruiters: "SmartRecruiters", recruitee: "Recruitee", personio: "Personio", teamtailor: "Teamtailor",
+  rippling: "Rippling", kula: "Kula", jazzhr: "JazzHR", jobvite: "Jobvite", icims: "iCIMS", oracle: "Oracle", successfactors: "SuccessFactors",
+  ukg: "UKG", eightfold: "Eightfold", paylocity: "Paylocity", adp: "ADP", phenom: "Phenom", avature: "Avature", manual: "a link",
+};

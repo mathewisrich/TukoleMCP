@@ -2,14 +2,14 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test, type TestContext } from "node:test";
 import { jobText, NEEDS_TEXT_REQUEST, readBoard } from "../feeds.ts";
-import { BusyError, ChallengedError, checkedNetwork, getJson, ownerFromTitle, PartialBoardError, request, timing, yearlyPay } from "./http.ts";
+import { BusyError, ChallengedError, checkedNetwork, getJson, mentionsRemote, ownerFromTitle, PartialBoardError, request, timing, yearlyPay } from "./http.ts";
 import { parseIcims } from "./icims.ts";
 import { jazzPosted, parseJazz } from "./jazzhr.ts";
 import { jobvitePageText, parseJobvite } from "./jobvite.ts";
 import { parsePersonio } from "./personio.ts";
 import { parseTeamtailor } from "./teamtailor.ts";
-import { avatureJobText, avaturePortal, avatureTotal, parseAvaturePage } from "./avature.ts";
-import { eightfoldSite } from "./eightfold.ts";
+import { avatureJobText, avaturePortal, avatureTotal, parseAvaturePage, readAvature } from "./avature.ts";
+import { eightfoldSite, readEightfold } from "./eightfold.ts";
 import { oracleSite } from "./oracle.ts";
 import { parsePaylocity } from "./paylocity.ts";
 import { phenomJobText, phenomSiteOf } from "./phenom.ts";
@@ -635,6 +635,27 @@ test("eightfold: a site's search gives ten jobs a page; a company on the older s
   assert.deepEqual(netflix.jobs.map((j) => [j.externalId, j.remote]), [["790298014263", false], ["790320005409", true]]);
 });
 
+test("eightfold: a search asks for the request's words and reads its first pages only, never the whole board", async (t) => {
+  // NVIDIA's board holds thousands of jobs, ten a page: read in full, it outlasts any search.
+  const page = (start: number) => ({
+    data: { count: 349, positions: Array.from({ length: 10 }, (_, i) => ({ id: 7000 + start + i, name: `Security Engineer ${start + i}`, locations: ["Santa Clara, CA, US"] })) },
+  });
+  const calls = serve(t, (url) => {
+    const at = /^https:\/\/nvidia\.eightfold\.ai\/api\/pcsx\/search\?domain=nvidia\.com&start=(\d+)&query=security%20engineer$/.exec(url);
+    if (at) return json(page(Number(at[1])));
+    if (url.startsWith("https://netflix.eightfold.ai/api/pcsx/search")) return json({ message: "PCSX is not enabled for this domain" }, 403);
+    if (url.startsWith("https://netflix.eightfold.ai/api/apply/v2/jobs?domain=netflix.com&start=0&num=10&query=security%20engineer")) return json(fixture("eightfold-v2.json"));
+    return undefined;
+  });
+  const board = (await readEightfold("nvidia/nvidia.com", signal(), { words: "security engineer" }))!;
+  assert.equal(calls.length, 5);
+  assert.equal(board.jobs.length, 50);
+  assert.equal(board.jobs[0]!.title, "Security Engineer 0");
+  // A company still on the older service is searched the same way.
+  const netflix = (await readEightfold("netflix/netflix.com", signal(), { words: "security engineer" }))!;
+  assert.equal(netflix.jobs.length, 2);
+});
+
 test("eightfold: a job's text comes from the newer service's details", async (t) => {
   serve(t, (url) => (url.startsWith("https://paypal.eightfold.ai/api/pcsx/position_details?position_id=274922258344&domain=paypal.com") ? json(fixture("eightfold-job.json")) : undefined));
   const detail = (await jobText("eightfold", "paypal/paypal.com", { externalId: "274922258344", url: "" }, signal()))!;
@@ -740,6 +761,22 @@ test("avature: a portal's search page gives its jobs and its total, a page at a 
   const board = (await readBoard("avature", "bloomberg/careers", signal()))!;
   assert.deepEqual(calls.map((c) => c.url), ["https://bloomberg.avature.net/careers/SearchJobs/?jobOffset=0", "https://bloomberg.avature.net/careers/SearchJobs/?jobOffset=2"]);
   assert.equal(board.jobs.length, 4);
+  assert.equal(board.companyName, "Bloomberg");
+});
+
+test("avature: a search asks the portal's own search for the request's words and reads its first pages only", async (t) => {
+  // Twelve jobs a page, as Bloomberg's portal shows them, and more pages than a search has time for.
+  const page = fixture("avature.html");
+  const calls = serve(t, (url) => {
+    const at = /^https:\/\/bloomberg\.avature\.net\/careers\/SearchJobs\/\?search=software%20engineer&jobOffset=(\d+)$/.exec(url);
+    const offset = Number(at?.[1] ?? -1);
+    const r = text(at ? page.replaceAll("46558", String(90000 + offset)).replaceAll("46557", String(90001 + offset)) : "<html></html>");
+    Object.defineProperty(r, "url", { value: url });
+    return r;
+  });
+  const board = (await readAvature("bloomberg/careers", signal(), { words: "software engineer" }))!;
+  assert.deepEqual(calls.map((c) => c.url.replace(/^.*\?/, "")), ["search=software%20engineer&jobOffset=0", "search=software%20engineer&jobOffset=2", "search=software%20engineer&jobOffset=4", "search=software%20engineer&jobOffset=6"]);
+  assert.equal(board.jobs.length, 8);
   assert.equal(board.companyName, "Bloomberg");
 });
 
@@ -883,4 +920,11 @@ test("every kind of board can be read by its kind, and the list-only kinds fetch
     assert.ok(NEEDS_TEXT_REQUEST.has(kind), kind);
   }
   assert.equal(await readBoard("manual", "x", signal()), null);
+});
+
+test("a job a few days a week remote is not a remote job; one that says remote is", () => {
+  assert.equal(mentionsRemote("Long Beach, CA", "Nurse Practitioner - 4 days in clinic, 1 day remote"), false);
+  assert.equal(mentionsRemote("Boston, MA", "Care Coordinator (remote 2 days a week)"), false);
+  assert.equal(mentionsRemote("Remote - US", "Nurse Practitioner"), true);
+  assert.equal(mentionsRemote("New York, NY", "Telehealth Nurse Practitioner, Remote"), true);
 });

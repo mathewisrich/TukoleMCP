@@ -16,11 +16,28 @@ test("years of experience: the lowest stated number, or null", () => {
   assert.equal(extractFacts("We were founded 10 years ago.").yearsRequired, null);
 });
 
-test("pay: only an annual dollar range written in the posting", () => {
-  assert.deepEqual(extractFacts("Compensation: $185,000 - $230,000 base").pay, { min: 185000, max: 230000 });
-  assert.deepEqual(extractFacts("Range $211.4K – $290.6K").pay, { min: 211400, max: 290600 });
+test("pay: only an annual range written in the posting, with its currency", () => {
+  assert.deepEqual(extractFacts("Compensation: $185,000 - $230,000 base").pay, { min: 185000, max: 230000, currency: "USD" });
+  assert.deepEqual(extractFacts("Range $211.4K – $290.6K").pay, { min: 211400, max: 290600, currency: "USD" });
   assert.equal(extractFacts("$25 - $40 per hour").pay, null);
   assert.equal(extractFacts("competitive salary").pay, null);
+});
+
+test("pay in another currency is read as that currency, by its sign or its code", () => {
+  const pay = (text: string) => extractFacts(text).pay;
+  assert.deepEqual(pay("Salary: £80,000 - £100,000 plus bonus"), { min: 80000, max: 100000, currency: "GBP" });
+  assert.deepEqual(pay("Gehalt: €60.000 – €80.000 brutto"), { min: 60000, max: 80000, currency: "EUR" });
+  assert.deepEqual(pay("Salaire : 60 000 € - 75 000 €"), null, "a space between thousands is not read: it is too often two numbers");
+  assert.deepEqual(pay("Base pay 65.000 € - 80.000 € per year"), { min: 65000, max: 80000, currency: "EUR" });
+  assert.deepEqual(pay("The range is CA$120,000 - CA$150,000."), { min: 120000, max: 150000, currency: "CAD" });
+  assert.deepEqual(pay("The range is $120,000 - $150,000 CAD."), { min: 120000, max: 150000, currency: "CAD" });
+  assert.deepEqual(pay("Pay: CAD $120,000 to $150,000"), { min: 120000, max: 150000, currency: "CAD" });
+  assert.deepEqual(pay("CTC ₹25,00,000 - ₹35,00,000 per annum"), { min: 2500000, max: 3500000, currency: "INR" });
+  assert.deepEqual(pay("INR 18,00,000 to 24,00,000"), { min: 1800000, max: 2400000, currency: "INR" });
+  assert.deepEqual(pay("Range US$150k–US$200k"), { min: 150000, max: 200000, currency: "USD" });
+  assert.deepEqual(pay("$150,000 - $200,000 USD"), { min: 150000, max: 200000, currency: "USD" });
+  // A range with no currency written beside it says nothing about pay.
+  assert.equal(pay("Teams of 120,000 - 150,000 users"), null);
 });
 
 test("eligibility wording and prompt-injection wording are flagged", () => {

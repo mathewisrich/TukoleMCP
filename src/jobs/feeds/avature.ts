@@ -7,11 +7,15 @@ import type { Board, FeedJob, JobText } from "./types.ts";
  * has no public feed of every job (its RSS stops at the newest twenty), so the
  * portal's own job search is read, a page at a time, as a visitor sees it;
  * each portal sets its own page size. Each job's page carries its text.
+ * A live search asks the portal's search for the request's words and reads
+ * its first pages only, since a large portal takes too long to read in full.
  *
  * A board's token is "{company}/{portal}" ("bloomberg/careers").
  */
 
 const MAX_PAGES = 150;
+/** Pages read from one portal for one search. */
+const SEARCH_PAGES = 4;
 const POLITE = { gapMs: 500 };
 
 export interface AvaturePortal {
@@ -65,15 +69,21 @@ export function parseAvaturePage(html: string): FeedJob[] {
   return [...jobs.values()];
 }
 
-export async function readAvature(token: string, signal: AbortSignal): Promise<Board | null> {
+/**
+ * An Avature portal: every job on it, or, given a search, the first SEARCH_PAGES pages of jobs that match its words
+ * (the portal's own order when there are no words). Null when there is no such portal.
+ */
+export async function readAvature(token: string, signal: AbortSignal, search?: { words?: string }): Promise<Board | null> {
   const portal = avaturePortal(token);
   if (!portal) return null;
+  const words = search?.words?.trim() ?? "";
+  const asked = words ? `search=${encodeURIComponent(words)}&` : "";
   const jobs = new Map<string, FeedJob>();
   let step = 0;
   let total: number | null = null;
   let companyName: string | null = null;
-  for (let page = 0; page < MAX_PAGES; page++) {
-    const answer = await request(`${portal.base}/SearchJobs/?jobOffset=${page * step}`, signal, { ...POLITE, accept: "text/html" });
+  for (let page = 0; page < (search ? SEARCH_PAGES : MAX_PAGES); page++) {
+    const answer = await request(`${portal.base}/SearchJobs/?${asked}jobOffset=${page * step}`, signal, { ...POLITE, accept: "text/html" });
     // A portal that sends its visitors elsewhere (the company's own site) is not an Avature board to read.
     const stayed = new URL(answer.url).hostname.toLowerCase() === portal.host;
     const found = answer.status === 200 && stayed ? parseAvaturePage(answer.text) : [];
@@ -92,6 +102,7 @@ export async function readAvature(token: string, signal: AbortSignal): Promise<B
     const more = /paginationNextLink/.test(answer.text);
     if (step === 0 || jobs.size === before || !more || (total !== null && jobs.size >= total)) return { companyName, jobs: [...jobs.values()] };
   }
+  if (search) return { companyName, jobs: [...jobs.values()] };
   throw new PartialBoardError(`avature ${token}: more than ${MAX_PAGES} pages of jobs, so it is not read; part of a board would close the jobs it left out`);
 }
 

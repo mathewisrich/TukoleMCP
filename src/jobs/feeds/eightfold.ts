@@ -8,6 +8,10 @@ import type { Board, FeedJob, JobText } from "./types.ts";
  * /api/pcsx/search, or, for a company still on the older service,
  * /api/apply/v2/jobs. Each job's text is one more request.
  *
+ * Large boards (NVIDIA's has thousands of jobs) take minutes to read in full,
+ * so a live search asks the same search for the request's words and reads
+ * its first pages only: the best matches, not the whole board.
+ *
  * A board's token is "{subdomain}/{domain}" ("paypal/paypal.com"); a company
  * served from app.eightfold.ai is "app/{domain}".
  */
@@ -15,6 +19,8 @@ import type { Board, FeedJob, JobText } from "./types.ts";
 /** Eightfold answers ten jobs a page, whatever is asked. */
 const PAGE = 10;
 const MAX_JOBS = 10_000;
+/** Pages read from one board for one search. */
+const SEARCH_PAGES = 5;
 const POLITE = { gapMs: 300 };
 
 export interface EightfoldSite {
@@ -28,10 +34,10 @@ export function eightfoldSite(token: string): EightfoldSite | null {
   return m ? { host: `https://${m[1]!.toLowerCase()}.eightfold.ai`, domain: m[2]!.toLowerCase() } : null;
 }
 
-const searchUrl = (s: EightfoldSite, start: number, older: boolean): string =>
-  older
+const searchUrl = (s: EightfoldSite, start: number, older: boolean, words: string): string =>
+  (older
     ? `${s.host}/api/apply/v2/jobs?domain=${encodeURIComponent(s.domain)}&start=${start}&num=${PAGE}`
-    : `${s.host}/api/pcsx/search?domain=${encodeURIComponent(s.domain)}&start=${start}`;
+    : `${s.host}/api/pcsx/search?domain=${encodeURIComponent(s.domain)}&start=${start}`) + (words ? `&query=${encodeURIComponent(words)}` : "");
 
 /** Seconds since 1970, as Eightfold gives its dates. */
 const seconds = (value: unknown): Date | null => (typeof value === "number" && value > 0 ? new Date(value * 1000) : date(value));
@@ -71,16 +77,22 @@ export function parseEightfoldSearch(body: unknown): { total: number; positions:
 /** Whether a reply says the company is on the older service. */
 const olderService = (status: number, body: unknown): boolean => status === 403 && /PCSX is not enabled/i.test(str(obj(body)["message"]));
 
-export async function readEightfold(token: string, signal: AbortSignal): Promise<Board | null> {
+/**
+ * An Eightfold board: every job on it, or, given a search, the first SEARCH_PAGES pages of jobs that match its words
+ * (the newest jobs when there are no words). Null when there is no such board.
+ */
+export async function readEightfold(token: string, signal: AbortSignal, search?: { words?: string }): Promise<Board | null> {
   const s = eightfoldSite(token);
   if (!s) return null;
+  const words = search?.words?.trim() ?? "";
+  const last = search ? SEARCH_PAGES * PAGE : MAX_JOBS;
   let older = false;
   const jobs = new Map<string, FeedJob>();
-  for (let start = 0; start < MAX_JOBS; start += PAGE) {
-    let { status, body } = await getJson(searchUrl(s, start, older), signal, POLITE);
+  for (let start = 0; start < last; start += PAGE) {
+    let { status, body } = await getJson(searchUrl(s, start, older, words), signal, POLITE);
     if (start === 0 && olderService(status, body)) {
       older = true;
-      ({ status, body } = await getJson(searchUrl(s, start, older), signal, POLITE));
+      ({ status, body } = await getJson(searchUrl(s, start, older, words), signal, POLITE));
     }
     const page = status === 200 ? parseEightfoldSearch(body) : null;
     if (!page) {
@@ -94,6 +106,7 @@ export async function readEightfold(token: string, signal: AbortSignal): Promise
     }
     if (page.positions.length === 0 || jobs.size === before || start + PAGE >= page.total) return { companyName: null, jobs: [...jobs.values()] };
   }
+  if (search) return { companyName: null, jobs: [...jobs.values()] };
   throw new PartialBoardError(`eightfold ${token}: more than ${MAX_JOBS} jobs, so it is not read; part of a board would close the jobs it left out`);
 }
 
