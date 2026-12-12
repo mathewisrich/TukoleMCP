@@ -1,5 +1,5 @@
 /** Words that turn a line into a refusal: "could not be submitted", "no longer accepting applications". */
-const NOT_SENT = /\b(?:not|no longer|could ?n[o']t|cannot|can't|unable|unfortunately|failed|error|errors|fix|been filled|closed)\b/i;
+export const NOT_SENT = /\b(?:not|no longer|could ?n[o']t|cannot|can't|unable|unfortunately|failed|error|errors|fix|been filled|closed)\b/i;
 
 /** A line that says plainly the application went in. */
 const SAYS_SENT =

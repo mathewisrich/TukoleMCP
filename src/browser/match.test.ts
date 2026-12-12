@@ -434,11 +434,9 @@ test("a robot check is never planned, whatever its box", () => {
 
 test("a state code that is also a country's code says the US only with a sign of it", () => {
   for (const place of ["Bengaluru, KA, IN", "Berlin, BE, DE", "Toronto, CA", "Tel Aviv, IL", "Toronto, ON", "London, UK"]) assert.equal(jobInUS(place), false, place);
-  for (const place of ["Austin, TX", "New York, NY", "Seattle, WA", "Austin, TX, US", "San Francisco, CA 94105", "Chicago, IL, United States"]) assert.equal(jobInUS(place), true, place);
-  // "San Francisco, CA" alone could be Canada's code: pay in US dollars settles it.
-  assert.equal(jobInUS("San Francisco, CA"), false);
-  assert.equal(jobInUS("San Francisco, CA", { payCurrency: "USD" }), true);
-  assert.equal(jobInUS("Toronto, CA", { payCurrency: "CAD" }), false);
+  for (const place of ["Austin, TX", "New York, NY", "Seattle, WA", "Portland, OR", "Austin, TX, US", "Chicago, IL, United States", "San Francisco, California"]) assert.equal(jobInUS(place), true, place);
+  // "San Francisco, CA" alone could be Canada's code, and five digits are no ZIP code in "10115 Berlin, DE".
+  for (const place of ["San Francisco, CA", "San Francisco, CA 94105", "10115 Berlin, DE", "Casablanca 20000, MA"]) assert.equal(jobInUS(place), false, place);
 });
 
 test("a longer Yes or No choice is taken only when it is the only one and repeats the question", () => {

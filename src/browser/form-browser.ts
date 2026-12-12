@@ -4,7 +4,7 @@ import { rm } from "node:fs/promises";
 import type { Browser, BrowserContext, Page } from "playwright-core";
 import { checkAddress } from "../safety/addresses.ts";
 import { showsPrivate, touchesProtectedTopic } from "../safety/privacy.ts";
-import { looksSubmitted } from "./confirmation.ts";
+import { looksSubmitted, NOT_SENT } from "./confirmation.ts";
 import { fillForm, jobSystemAt, type FilledField } from "./fill.ts";
 import {
   choicesOf,
@@ -461,14 +461,17 @@ export interface OpenForm {
   shownAs: FormAnswers | null;
 }
 
-/** A message that the application went in ("Application submitted! Our team will review it shortly."). */
-const SAYS_SENT = /\b(?:application|it)\b.{0,20}\b(?:submitted|received|sent)\b|\bthank(?:s| you) for (?:applying|your application)\b/i;
+/** Words in a message that say something is wrong with what was sent: "Please fill in the required fields". */
+const SAYS_WRONG = /\b(?:required|invalid|missing|must|try again|please (?:fill|enter|select|complete|provide|correct|check|upload|attach))\b/i;
 
-/** What a form shows as wrong: alerts, boxes marked invalid, and text styled as an error, as they show now. */
+/**
+ * What a form shows as wrong: boxes marked invalid and text styled as an error, as they show now, and an alert only
+ * when its words say something is wrong. Any other alert ("We have your details") is not a refusal.
+ */
 async function problemsOn(root: FormRoot): Promise<string[]> {
-  return root
+  const found = await root
     .evaluate(() => {
-      const texts = new Set<string>();
+      const texts: [string, boolean][] = [];
       for (const el of document.querySelectorAll('[role="alert"], [aria-invalid="true"], [class*="error" i]')) {
         // Only what shows: a hidden error template ("Please fill in this field") says nothing about this press.
         const check = (el as Element & { checkVisibility?: (options?: Record<string, boolean>) => boolean }).checkVisibility;
@@ -476,11 +479,14 @@ async function problemsOn(root: FormRoot): Promise<string[]> {
         const invalid = el.getAttribute("aria-invalid") === "true";
         const label = invalid ? (el.getAttribute("aria-label") ?? document.querySelector(`label[for="${el.id}"]`)?.textContent ?? "") : "";
         const text = (invalid ? `not answered: ${label}` : ((el as HTMLElement).innerText ?? "")).replace(/\s+/g, " ").trim();
-        if (text.length > 3 && text.length < 240) texts.add(text);
+        // An error by its marking: invalid, or styled as an error; an alert alone is told by its words.
+        const marked = invalid || /error/i.test(String((el as HTMLElement).className ?? ""));
+        if (text.length > 3 && text.length < 240) texts.push([text, marked]);
       }
-      return [...texts].slice(0, 20);
+      return texts.slice(0, 40);
     })
-    .catch(() => [] as string[]);
+    .catch(() => [] as [string, boolean][]);
+  return [...new Set(found.filter(([text, marked]) => marked || NOT_SENT.test(text) || SAYS_WRONG.test(text)).map(([text]) => text))].slice(0, 20);
 }
 
 /** A form's questions and their present answers, by question. Compared, never shown: a private answer is in it. */
@@ -641,7 +647,7 @@ export class FormBrowser {
    * the answers in `privateKeys` are left for them.
    */
   async fill(
-    job: { id: number; applyUrl: string; location?: string; payCurrency?: string | null },
+    job: { id: number; applyUrl: string; location?: string },
     answers: ReadonlyMap<string, { label: string; value: string }>,
     remembered: ReadonlyMap<string, string>,
     resumePath: string | null,
@@ -667,7 +673,7 @@ export class FormBrowser {
 
   private async fillOn(
     page: Page,
-    job: { id: number; applyUrl: string; location?: string; payCurrency?: string | null },
+    job: { id: number; applyUrl: string; location?: string },
     answers: ReadonlyMap<string, { label: string; value: string }>,
     remembered: ReadonlyMap<string, string>,
     resumePath: string | null,
@@ -758,7 +764,7 @@ export class FormBrowser {
       }
     })();
     const known = jobSystemAt(root.url(), this.options.jobSystemHosts) !== null;
-    const limits = { jobInUS: jobInUS(job.location ?? "", { payCurrency: job.payCurrency ?? null }), privateKeys, ...(known ? {} : { unknownSite: site }) };
+    const limits = { jobInUS: jobInUS(job.location ?? ""), privateKeys, ...(known ? {} : { unknownSite: site }) };
     const report = await fillForm(root, fields, answers, remembered, signal, resumePath, limits);
     // An answer can make the form show a further question. Look again, and fill only what was not there before.
     for (let pass = 0; pass < 2; pass++) {
@@ -1061,6 +1067,12 @@ export class FormBrowser {
       return { submitted: false, pressed: false, waitingChecks: [], problems: invalid, note: "not sent: the form itself would not take these answers as they are, so its button was not pressed. Put them right with change_form_answer, show the user, then they can say submit again" };
     }
     const problemsBefore = new Set(await problemsOn(root));
+    // A button that is disabled or covered (a cookie banner) is never pressed: nothing went, and the user is told so.
+    try {
+      await button.first().click({ trial: true, timeout: 3000 });
+    } catch {
+      return { submitted: false, pressed: false, waitingChecks: [], problems: [], note: "not sent: the form's submit button could not be pressed (it is disabled or something covers it), so nothing went. The user looks at the form in a visible window (fill it again with visible: true)" };
+    }
     open.pressedAt = open.state;
     try {
       await button.first().click({ timeout: 8000 });
@@ -1094,7 +1106,7 @@ export class FormBrowser {
     }
     // Only what the page started saying after the press is about it: a notice that was there before
     // ("Applications close on Friday") is not, and neither is a message that says the application went in.
-    const problems = (await problemsOn(root)).filter((p) => !problemsBefore.has(p) && !SAYS_SENT.test(p));
+    const problems = (await problemsOn(root)).filter((p) => !problemsBefore.has(p));
     const later = mustClear(await personChecks(page).catch(() => []));
     return {
       submitted: false,

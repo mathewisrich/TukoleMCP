@@ -138,13 +138,13 @@ const US_NAME = /^(?:the )?(?:united states(?: of america)?|u\.?s\.?a?\.?|americ
 
 /**
  * State codes that are also countries' codes: "Toronto, CA" is Canada, "Tel Aviv, IL" Israel, "Bengaluru, KA, IN"
- * India. One of these says the US only with a sign of it: a ZIP code, or pay in US dollars.
+ * India. A location ending in one of these is not read as the US unless it says so ("San Francisco, CA, US"): a ZIP
+ * code or a dollar sign is no sign, since "10115 Berlin, DE" has five digits and feeds call any pay dollars.
  */
 const ALSO_A_COUNTRY = new Set(["AL", "AR", "AZ", "CA", "CO", "DE", "GA", "ID", "IL", "IN", "KY", "LA", "MA", "MD", "ME", "MN", "MO", "MS", "MT", "NC", "NE", "PA", "SC", "SD", "TN", "VA"]);
 
 /** Whether one place in a job's location is in the US: the US itself, or a city in a state ("Austin, TX", "Austin, Texas"). */
-function placeInUS(place: string, usSign: boolean): boolean {
-  const zip = /\b\d{5}(?:-\d{4})?\b/.test(place);
+function placeInUS(place: string): boolean {
   const parts = place
     .replace(/\b(?:remote|hybrid|on-?site|in[- ]office|based|anywhere in)\b/gi, " ")
     .replace(/\b\d{5}(?:-\d{4})?\b/g, " ")
@@ -157,7 +157,7 @@ function placeInUS(place: string, usSign: boolean): boolean {
   if (parts.length < 2 || parts.some((p) => PROVINCE.test(p))) return false;
   // A state written short, as US locations write it ("TX"), or in full; Georgia is also a country, so only "GA" says it.
   // "City, Region, IN" is a country's code after a region: a US place says "City, ST, US".
-  if (/^[A-Z]{2}$/.test(last)) return STATES[last] !== undefined && (!ALSO_A_COUNTRY.has(last) || (parts.length === 2 && (zip || usSign)));
+  if (/^[A-Z]{2}$/.test(last)) return STATES[last] !== undefined && !ALSO_A_COUNTRY.has(last);
   return last.toLowerCase() !== "georgia" && Object.values(STATES).some((s) => s.toLowerCase() === last.toLowerCase());
 }
 
@@ -166,10 +166,10 @@ function placeInUS(place: string, usSign: boolean): boolean {
  * or any place not known to be in the US is not. Only then does a work-authorization question that names no place
  * take the user's saved answers, which are about the US.
  */
-export function jobInUS(location: string, signs: { payCurrency?: string | null } = {}): boolean {
-  const places = location.split(/\s*(?:;|\||\/|•|\n|\bor\b|\band\b)\s*/i).map((p) => p.trim()).filter(Boolean);
-  const usSign = signs.payCurrency === "USD";
-  return places.length > 0 && places.every((place) => placeInUS(place, usSign));
+export function jobInUS(location: string): boolean {
+  // "or" and "and" join places only in small letters: "Portland, OR" is Oregon.
+  const places = location.split(/\s*(?:;|\||\/|•|\n)\s*|\s+(?:or|and)\s+/).map((p) => p.trim()).filter(Boolean);
+  return places.length > 0 && places.every(placeInUS);
 }
 
 /**

@@ -46,6 +46,38 @@ function privateHeldBack(fields: SharedField[], report: readonly FilledField[], 
   });
 }
 
+/**
+ * Words in an order that say how, how many or which kind, never which job. Level words ("senior") are not among them:
+ * "the senior engineer application" names a different job than "Software Engineer".
+ */
+const ORDER_WORDS = new Set([
+  "it", "its", "this", "that", "these", "those", "them", "they", "both", "all", "each", "every", "one", "ones", "other",
+  "the", "a", "an", "of", "to", "for", "at", "in", "on", "with", "my", "me", "our", "your", "please", "pls", "now",
+  "right", "away", "today", "asap", "too", "also", "just", "go", "ahead", "and", "or", "yes", "ok", "okay", "sure",
+  "application", "applications", "app", "apps", "form", "forms", "job", "jobs", "role", "roles", "position", "positions",
+  "submit", "send", "apply", "press", "hit", "click", "in", "off", "through", "number", "no", "first", "second", "third",
+  "last", "two", "three", "four", "five", "inc", "llc", "ltd", "corp", "co", "gmbh", "company", "there", "here", "over",
+]);
+
+/**
+ * A word in what the user's message asks to send that is no passed job's: "Submit the Stripe application" with only
+ * the Beta Labs job passed, "the senior engineer one" with "Software Engineer" passed, "jobs 1 and 3" with 1 and 2.
+ * Only the order itself is read, up to where the message goes on to something else ("..., then show me").
+ */
+export function wordNotPassed(words: string, passed: readonly StoredJob[]): string | null {
+  const passedWords = new Set(passed.flatMap((job) => `${job.title} ${job.company}`.toLowerCase().split(/[^\p{L}\p{N}]+/u)));
+  const ids = new Set(passed.map((job) => String(job.id)));
+  for (const sentence of words.split(/[.!?;\n]+/)) {
+    const verb = /\b(?:submit|send|apply|press|hit|click)\b/i.exec(sentence);
+    if (!verb) continue;
+    const order = sentence.slice(verb.index + verb[0].length).split(/,|\bthen\b|\bso\b|\bafter\b|\bonce\b|\band (?:show|tell|let|track|update|send me|give)\b/i)[0] ?? "";
+    for (const word of order.toLowerCase().replace(/[’']s\b/g, "").split(/[^\p{L}\p{N}]+/u).filter(Boolean)) {
+      if (/^\d+$/.test(word) ? !ids.has(word) : !ORDER_WORDS.has(word) && !passedWords.has(word)) return word;
+    }
+  }
+  return null;
+}
+
 /** Words that say what kind of thing is meant, never which job: "the engineer job" names a job by "engineer" alone. */
 const GENERIC_WORDS = new Set(["application", "applications", "role", "roles", "position", "job", "jobs", "form", "forms", "the", "and", "for", "with", "submit", "send", "apply", "senior", "junior", "staff", "lead", "principal", "remote", "hybrid", "full", "time", "part", "intern", "contract"]);
 const wordsOf = (text: string): string[] => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim().split(" ").filter((w) => w.length >= 3 && !GENERIC_WORDS.has(w));
@@ -60,8 +92,17 @@ function namesAnotherForm(words: string, passed: readonly StoredJob[], others: r
   const numbers = [...words.matchAll(/(?:\bjob|\bnumber|\bno\.?|#)\s*(\d{1,6})\b/gi)].map((m) => Number(m[1]));
   const passedIds = new Set(passed.map((job) => job.id));
   const passedWords = new Set(passed.flatMap((job) => wordsOf(`${job.title} ${job.company}`)));
+  // A title said in full that another open form has too, with no passed company named, could mean either, unless a
+  // passed job's title is said in full with more words ("senior software engineer" over "software engineer").
+  const companyNamed = passed.some((job) => wordsOf(job.company).some((w) => said.has(w)));
+  const titleWords = (title: string): string[] => title.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 3 && !ORDER_WORDS.has(w));
+  const saidAll = new Set(titleWords(words));
+  const passedFull = passed.map((job) => titleWords(job.title)).filter((t) => t.length > 0 && t.every((w) => saidAll.has(w)));
   for (const job of others) {
     if (numbers.includes(job.id) && !passedIds.has(job.id)) return job;
+    const title = titleWords(job.title);
+    const full = title.length > 0 && title.every((w) => saidAll.has(w));
+    if (!companyNamed && full && !passedFull.some((t) => t.length > title.length && title.every((w) => t.includes(w)))) return job;
     if (wordsOf(`${job.title} ${job.company}`).some((w) => said.has(w) && !passedWords.has(w))) return job;
   }
   return null;
@@ -214,6 +255,10 @@ export const submitApplication = tool({
     // The words decide which jobs go, not the call: "submit to Acme" sends only the job at Acme, "submit it" one job.
     // They are read against every form open in this session, so words naming a form that was not passed stop the call.
     const others = [...ctx.shown.keys()].filter((id) => !ids.includes(id)).flatMap((id) => ctx.store.job(id) ?? []);
+    const stray = wordNotPassed(users_latest_message, jobs);
+    if (stray !== null) {
+      throw new Refusal(`Not submitted: the user's message asks to send something named "${stray}", which is not in the title, company or id of the ${jobs.length === 1 ? "job" : "jobs"} passed. Pass the job the message names, or ask the user which one they mean.`);
+    }
     const another = namesAnotherForm(users_latest_message, jobs, others);
     if (another) {
       throw new Refusal(`Not submitted: the user's message names ${another.title} at ${another.company} (job ${another.id}), which was not passed. Pass the job the message names, or ask the user which one they mean.`);
