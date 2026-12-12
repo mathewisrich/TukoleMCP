@@ -1,30 +1,40 @@
 import { touchesProtectedTopic } from "../safety/privacy.ts";
+import { DATES, DEGREE_WORDS, readHeading, readPlace, readRunTogether, SCHOOL_WORDS, type HeadingKind } from "./import-heading.ts";
+import { readPastedSection } from "./import-paste.ts";
+import { REMOTE } from "./places.ts";
 
 /**
  * Proposing a facts file (facts.ts) from the text of a resume or portfolio. Every line in a proposal is copied from
- * that text: the reader sorts lines into sections and entries and splits heading lines into their pieces, and adds
- * nothing. A PDF's text comes from readPdf (resume/pdf.ts), which writes a list bullet as "• " and a wide gap
- * within a line as a tab, so the layout is read from where the words sit rather than guessed.
+ * that text: the reader sorts lines into sections and entries and splits heading lines into their pieces
+ * (import-heading.ts), and adds nothing. A PDF's text comes from readPdf (resume/pdf.ts), which writes a list bullet
+ * as "• " and a wide gap within a line as a tab, so the layout is read from where the words sit rather than guessed.
+ * Text a chat app passes on from a file the user attached may come as Markdown ("## Experience", "**Title**"); the
+ * marks are taken off first. Text copied out of a PDF viewer has no bullet marks at all, and its long bullets run on
+ * over two lines; import-paste.ts finds those bullets and joins their lines back up.
+ *
+ * Where a heading's pieces could be read more than one way, the proposal keeps the words as written and says so under
+ * that heading ("<!-- Check: ... -->"), and `toCheck` lists it for the user to look at before they approve.
  */
 
-const MONTH = "(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\.?";
-const WHEN = `(?:(?:${MONTH}|spring|summer|fall|autumn|winter)\\s+)?(?:19|20)\\d{2}|\\d{1,2}/(?:19|20)\\d{2}`;
-const DATES = new RegExp(`(?:${WHEN})\\s*(?:-|–|—|to)\\s*(?:${WHEN}|present|current|now|today)|${WHEN}`, "i");
-// A city and its state or country ("Austin, TX", "New York, NY", "Toronto, Canada"). Words are one space apart, so a
-// company name a wide gap away on the same line is not taken in.
-const PLACE = /\b([Rr]emote|[Hh]ybrid|[Oo]n-?site|REMOTE)\b|\b[A-Z][a-zA-Z.'-]*(?: [A-Z][a-zA-Z.'-]*){0,2},\s?(?:[A-Z]{2}|[A-Z][a-z]+(?: [A-Z][a-z]+)?)\b/g;
-const TITLE_WORDS =
-  /\b(engineer|developer|scientist|manager|intern|lead|founder|co-?founder|researcher|analyst|designer|architect|consultant|director|head|officer|assistant|associate|specialist|fellow|teacher|instructor|tutor|administrator|technician|programmer|cto|ceo|vp|president|member of technical staff)\b/i;
-const SCHOOL_WORDS = /\b(university|college|institute|school|academy|polytechnic|universit[éeà])\b/i;
-const DEGREE_WORDS = /\b(bachelor|master|ph\.?\s?d|doctor|b\.?\s?s\.?c?|m\.?\s?s\.?c?|b\.?\s?a\.?|m\.?\s?a\.?|a\.?\s?s\.?|b\.?\s?eng|m\.?\s?eng|mba|associate|diploma|certificate|degree|minor|major)\b/i;
-const SOURCE_BULLET = /^\s*(?:[-*•–·▪●◦‣⁃∙○□➢➤►▸▹✓✔]|\d{1,2}[.)])\s+/;
+const SOURCE_BULLET = /^\s*(?:[-*+•–·▪●◦‣⁃∙○□➢➤►▸▹✓✔]|\d{1,2}[.)])\s+/;
 /** A line under a school that says one more thing about it: "GPA: 3.8", "Relevant coursework: Databases". */
 const DETAIL = /^[\p{L}][\p{L}'’ ]{1,30}:\s*\S/u;
-/** The first words of a city whose name has two ("New York", "San Diego"), for a place written right after a company. */
-const CITY_OPENERS = /^(?:new|san|santa|los|las|el|st\.?|saint|fort|salt|palo|long|ann|baton)$/i;
+/** A line that starts with a degree: "B.Ed.", "M.Sc. Mathematics", "Bachelor of Commerce", "HND Accounting". */
+const DEGREE_LINE =
+  /^(?:bachelor|master|doctor(?:ate)? of|ph\.?\s?d|associate (?:of|degree)|diploma|(?:[bm]\.?\s?(?:s\.?c?|a|eng|tech|com|ed|phil|pharm)|mba|bba|bsn|msn|hnd|ond|nce|pgce|pgde|llb|llm|mbbs)\b\.?)/i;
+/** "Skills: Excel, SQL" or "Languages: English, Hindi": a section and its one line, written as one. */
+const INLINE_SECTION = /^([\p{L}][\p{L} &/'-]{2,30}):\s*(\S.*)$/u;
+/** A title over the whole page, not the person's name. */
+const DOCUMENT_TITLE = /^(?:resume|résumé|curriculum vitae|cv|bio-?data)$/i;
+/** A name, and after it the letters of a license or degree: "Test Candidate, RN, BSN". */
+const NAME_LINE = /^([\p{L}][\p{L} .'’-]{1,60}?)((?:,\s*[A-Z][A-Za-z.]{0,7}-?[A-Z]?){0,4})$/u;
 
 const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/;
-const PHONE = /(?:\+?\d{1,3}[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}\b/;
+/**
+ * A phone number: "+44 555 555 0100" and other numbers with a country code, "(555) 555-0100", and the national
+ * forms of the UK, Nigeria ("0803 555 0100") and India ("55555 50100").
+ */
+const PHONE = /(?:\+\d{1,3}[\s.-]?\(?\d{1,5}\)?(?:[\s.-]?\d{2,5}){1,4}|\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}|\b0\d{2,4}[\s.-]?\d{3,4}[\s.-]?\d{3,4}|\b\d{5}[\s-]\d{5})\b/;
 const URL = /\b(?:https?:\/\/)?(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:\/[^\s|,]*)?/gi;
 /** A street address ("100 Example Street", "12 Elm St., Apt 4"): it stays private. */
 const STREET =
@@ -32,63 +42,107 @@ const STREET =
 
 type SourceKind = "contact" | "work" | "project" | "education" | "skills" | "other";
 
-/** The nouns of a section heading, and the kind of section each names. */
-const SECTION_NOUNS: readonly (readonly [SourceKind, RegExp])[] = [
-  ["work", /^(?:work|experience|employment|employment history|work history|career history|internships?)$/],
+/** The nouns of a section heading, and the kind of section each names. "personal" sections are written as private. */
+const SECTION_NOUNS: readonly (readonly [SourceKind | "personal", RegExp])[] = [
+  ["work", /^(?:work|experience|employment|employment history|work history|career history|professional history|internships?|placements?|rotations?|positions held)$/],
   ["project", /^(?:projects?|products?|portfolio|open[- ]source(?: work| contributions)?)$/],
-  ["education", /^(?:education|academics?|training)$/],
-  ["skills", /^(?:skills|skill set|technologies|tools|tech stack|competencies)$/],
+  ["education", /^(?:education|academics?|training|qualifications|academic qualifications|educational qualifications|education and qualifications)$/],
+  ["skills", /^(?:skills|skill set|technologies|tools|tech stack|competencies|expertise|areas of expertise|abilities|skills and abilities)$/],
   ["contact", /^(?:contact|contact (?:info|information|details))$/],
+  // Personal details on Indian and Nigerian resumes (date of birth, marital status, state of origin), and other
+  // people's names and numbers under References: none of it is the user's to share.
+  ["personal", /^(?:personal (?:details|information|data|particulars)|bio-?data|references?|referees?)$/],
   [
     "other",
-    /^(?:awards?|honou?rs|publications|certifications?|certificates?|licenses|courses|coursework|leadership|volunteer(?:ing)?|languages|interests|hobbies|summary|profile|objective|about(?: me)?|achievements|activities|research|talks|patents|additional(?: information)?)$/,
+    /^(?:awards?|honou?rs|publications|certifications?|certificates?|licen[cs]es?|licensure|registrations?|professional qualifications|memberships?|affiliations?|courses|coursework|leadership|volunteer(?:ing)?|languages|interests|hobbies|summary|profile|personal profile|personal statement|objective|about(?: me)?|achievements|accomplishments|highlights|activities|research|talks|patents|declaration|additional(?: information)?)$/,
   ],
 ];
-/** Words that may stand before a heading's noun: "Professional Experience", "Selected Projects", "Technical Skills". */
-const QUALIFIERS = /^(?:(?:work|professional|relevant|industry|internship|research|teaching|selected|personal|academic|technical|key|notable|side|other|recent|additional|core|programming|software|engineering|leadership|volunteer)\s+)+/;
+/** A section of certifications ("Certifications", "Professional Certificates"): it goes on the resume as written. */
+const CERTIFICATIONS = /^(?:certifications?|certificates?)$/;
+/** Words that may stand before a heading's noun: "Professional Experience", "Clinical Experience", "Key Skills". */
+const QUALIFIERS =
+  /^(?:(?:work|professional|relevant|industry|internship|research|teaching|clinical|nursing|sales|retail|management|career|selected|personal|academic|technical|key|core|notable|side|other|recent|additional|programming|software|engineering|leadership|volunteer|computer|it|language|continuing)\s+)+/;
 
 /**
- * The kind of section a line heads, or null when it is not a heading. A heading is short, and each of its parts is a
- * section's name: "Experience", "PRODUCTS & PROJECTS", "Skills and Interests". The first part names the section.
+ * The kind of section a line heads, and whether it is private, or null when it is not a heading. A heading is short,
+ * and each of its parts is a section's name: "Experience", "PRODUCTS & PROJECTS", "Skills and Interests". The first
+ * part names the section.
  */
-function sectionKind(line: string): SourceKind | null {
+function sectionOf(line: string): { kind: SourceKind; personal: boolean } | null {
   const text = line.replace(/[:\s]+$/, "").trim().toLowerCase();
   if (text.length > 40 || !/^\p{L}[\p{L} &/,+'-]*$/u.test(text)) return null;
-  let kind: SourceKind | null = null;
+  const noun = (words: string): SourceKind | "personal" | undefined => SECTION_NOUNS.find(([, nouns]) => nouns.test(words))?.[0];
+  let found: { kind: SourceKind; personal: boolean } | null = null;
   for (const part of text.split(/\s*(?:&|\band\b|\/|,|\+)\s*/)) {
-    const noun = part.replace(QUALIFIERS, "");
-    const found = SECTION_NOUNS.find(([, nouns]) => nouns.test(noun))?.[0];
-    if (!found) return null;
-    kind ??= found;
+    // The whole part first, so "Professional Qualifications" is not read as "Qualifications".
+    const kind = noun(part) ?? noun(part.replace(QUALIFIERS, ""));
+    if (!kind) return null;
+    found ??= kind === "personal" ? { kind: "other", personal: true } : { kind, personal: false };
   }
-  return kind;
-}
-
-/** How many of a place's words before its comma name the city: one, or two for "New York" and "San Diego". */
-const cityWords = (words: readonly string[]): number => (words.length >= 2 && CITY_OPENERS.test(words.at(-2)!) ? 2 : 1);
-
-/**
- * A place that took in the words written just before it, with one space between ("Beta Labs Austin, TX"): those
- * words, and the place as the city's own words. Null when there is nothing to split.
- */
-function splitPlace(place: string): { org: string; place: string } | null {
-  const comma = place.indexOf(",");
-  if (comma < 0) return null;
-  const words = place.slice(0, comma).split(" ");
-  const city = cityWords(words);
-  if (words.length <= city) return null;
-  return { org: words.slice(0, -city).join(" "), place: `${words.slice(-city).join(" ")}${place.slice(comma)}` };
+  return found;
 }
 
 /**
- * The place on a heading line: the last place-like piece, since a place usually ends the line. A piece with a job
- * title in it ("Senior Engineer, Acme Pay") is a title and a company, not a city and a state. Right after another
- * word with one space between ("Acme Pay New York, NY"), the place is only the city's own words.
+ * "Skills: Excel, SQL" or "Languages: English, Hindi" on a line of its own: a section of one line, or null. The
+ * label and the words after it.
  */
-function findPlace(text: string): string | null {
-  const match = [...text.matchAll(PLACE)].filter((m) => !TITLE_WORDS.test(m[0])).at(-1);
-  if (!match) return null;
-  return /\w $/.test(text.slice(0, match.index)) ? (splitPlace(match[0])?.place ?? match[0]) : match[0];
+function oneLineSection(plain: string): { label: string; value: string; kind: SourceKind; personal: boolean } | null {
+  const inline = INLINE_SECTION.exec(plain);
+  const found = inline ? sectionOf(inline[1]!) : null;
+  if (!inline || !found || (found.kind !== "skills" && !/^(?:languages|interests|hobbies)$/i.test(inline[1]!.trim()))) return null;
+  return { label: inline[1]!, value: inline[2]!.trim(), ...found };
+}
+
+/**
+ * Text copied out of a PDF viewer has no bullet marks. In a work or projects section with none, each bullet's lines
+ * are joined back into one and marked "• ", so the reader takes them as bullets. Returns the lines, and which of them
+ * head such a section.
+ */
+function markPastedBullets(lines: readonly string[]): { lines: string[]; pasted: Set<number> } {
+  const out: string[] = [];
+  const pasted = new Set<number>();
+  for (let i = 0; i < lines.length; ) {
+    const kind = sectionOf(lines[i]!.trim())?.kind;
+    out.push(lines[i]!);
+    i++;
+    if (kind !== "work" && kind !== "project") continue;
+    let end = i;
+    while (end < lines.length && !sectionOf(lines[end]!.trim())) end++;
+    const body = lines.slice(i, end);
+    const read = body.some((l) => SOURCE_BULLET.test(l)) ? null : readPastedSection(body, kind, (l) => oneLineSection(l) !== null);
+    if (read) {
+      pasted.add(out.length - 1);
+      out.push(...read.map((l) => (l.bullet ? `• ${l.text}` : l.text)));
+    } else out.push(...body);
+    i = end;
+  }
+  return { lines: out, pasted };
+}
+
+/**
+ * A line with Markdown's marks taken off, as a chat app may write a resume it read from an attached file: "## Work",
+ * "**Senior Analyst**", "*2019 - Present*", "[test@example.com](mailto:test@example.com)". A list bullet stays.
+ */
+function withoutMarkdown(line: string): string {
+  return line
+    .replace(/^\s{0,3}#{1,6}\s+/, "")
+    .replace(/^\s{0,3}>\s?/, "")
+    .replace(/\[([^\]]*)\]\(([^)\s]*)\)/g, (_, label: string, url: string) => (/[.@]/.test(label) || url === "" ? label : url.replace(/^mailto:/i, "")))
+    .replace(/\*\*([^*]+?)\*\*|__([^_]+?)__/g, "$1$2")
+    .replace(/(^|[\s|(/])[*_]([^\s*_](?:[^*_]*[^\s*_])?)[*_](?=$|[\s|,.:;)/])/g, "$1$2")
+    .replace(/`([^`]*)`/g, "$1")
+    .replace(/\\([\\`*_{}[\]()#+\-.!|])/g, "$1");
+}
+
+/** A rule drawn across the page in Markdown ("---", "***", "==="): not a line of the resume. */
+const RULE = /^\s*(?:[-*_=]\s*){3,}$/;
+
+/** A heading line that holds only a place or only dates ("Chicago, IL", "March 2017 - Present"). */
+function placeOrDatesOnly(line: string): boolean {
+  const rest = line.replace(DATES, " ").replace(/[|·•—–\t]/g, " ").trim();
+  if (rest === "") return true;
+  const place = readPlace(rest);
+  return place !== null && place.replace(/\W/g, "") === rest.replace(/\W/g, "");
 }
 
 const titleCase = (text: string): string => text.toLowerCase().replace(/\b[a-z]/g, (c) => c.toUpperCase());
@@ -105,43 +159,22 @@ interface SourceEntry {
 interface SourceSection {
   heading: string;
   kind: SourceKind;
+  /** Every line of it is written as private. */
+  personal: boolean;
+  /** Copied out of a PDF viewer: no bullet marks, and a job's title and company may run together. */
+  pasted: boolean;
   entries: SourceEntry[];
   lines: string[];
 }
 
-/**
- * Splits an entry's heading lines into their pieces: the dates, the place, and the rest. "at" splits a title from its
- * company ("Engineer at Acme"), but not a school's name ("University of Texas at Austin"), so education passes false.
- */
-function headerPieces(headers: readonly string[], splitAt = true): { dates: string; place: string; pieces: string[] } {
-  let dates = "";
-  let place = "";
-  const pieces: string[] = [];
-  const separator = splitAt ? /\s*(?:\||·|•|—|–|\s-\s|\t|\s{2,}|,\s|\bat\b)\s*/ : /\s*(?:\||·|•|—|–|\s-\s|\t|\s{2,}|,\s)\s*/;
-  for (const header of headers) {
-    let rest = header;
-    const d = DATES.exec(rest);
-    if (d && dates === "") {
-      dates = d[0].trim();
-      rest = rest.replace(d[0], " ");
-    }
-    const p = place === "" ? findPlace(rest) : null;
-    if (p) {
-      place = p.trim();
-      rest = rest.replace(p, " ");
-    }
-    pieces.push(...rest.split(separator).map((s) => s.trim()).filter((s) => s.length > 1));
-  }
-  return { dates, place, pieces };
+interface Heading {
+  heading: string;
+  check: string[];
 }
 
-function workHeading(entry: SourceEntry): string {
-  const { dates, place, pieces } = headerPieces(entry.headers);
-  const title = pieces.find((p) => TITLE_WORDS.test(p)) ?? pieces[0] ?? "";
-  const org = pieces.find((p) => p !== title) ?? "";
-  // With no company left, the place may have taken it in.
-  const split = org === "" ? splitPlace(place) : null;
-  return `## Work: ${[title, split?.org ?? org, dates, split?.place ?? place].map(noPipes).join(" | ")}`;
+function workHeading(entry: SourceEntry, pasted: boolean): Heading {
+  const { role, org, dates, place, check } = (pasted ? readRunTogether(entry.headers) : null) ?? readHeading(entry.headers, "work");
+  return { heading: `## Work: ${[role, org, dates, place].map(noPipes).join(" | ")}`, check };
 }
 
 function projectHeading(entry: SourceEntry): string {
@@ -155,13 +188,11 @@ function projectHeading(entry: SourceEntry): string {
 }
 
 /** An education heading, and the lines under it that say more ("GPA: 3.8"). A degree written as a bullet is taken in. */
-function educationLines(entry: SourceEntry): { heading: string; details: string[] } {
-  const fromHeaders = headerPieces(entry.headers, false);
-  const degreeInHeaders = fromHeaders.pieces.some((p) => DEGREE_WORDS.test(p) && !SCHOOL_WORDS.test(p));
-  const { dates, place, pieces } = degreeInHeaders ? fromHeaders : headerPieces([...entry.headers, ...entry.bullets], false);
-  const school = pieces.find((p) => SCHOOL_WORDS.test(p)) ?? pieces[0] ?? "";
-  const degree = pieces.find((p) => p !== school && DEGREE_WORDS.test(p)) ?? pieces.find((p) => p !== school) ?? "";
-  return { heading: `## Education: ${[school, degree, dates, place].map(noPipes).join(" | ")}`, details: degreeInHeaders ? entry.bullets : [] };
+function educationLines(entry: SourceEntry): Heading & { details: string[] } {
+  const fromHeaders = readHeading(entry.headers, "education");
+  const degreeInHeaders = DEGREE_WORDS.test(fromHeaders.role) && !SCHOOL_WORDS.test(fromHeaders.role);
+  const { role, org, dates, place, check } = degreeInHeaders ? fromHeaders : readHeading(entry.headers, "education", entry.bullets);
+  return { heading: `## Education: ${[org, role, dates, place].map(noPipes).join(" | ")}`, check, details: degreeInHeaders ? entry.bullets : [] };
 }
 
 /**
@@ -170,7 +201,7 @@ function educationLines(entry: SourceEntry): { heading: string; details: string[
  */
 function readContact(line: string, contact: Record<string, string>): string {
   let rest = line;
-  const take = (key: string, found: string | undefined): void => {
+  const take = (key: string, found: string | null | undefined): void => {
     if (!found) return;
     contact[key] ??= found.trim();
     rest = rest.replace(found, " ");
@@ -183,57 +214,83 @@ function readContact(line: string, contact: Record<string, string>): string {
     if (key) take(key, url);
     else rest = rest.replace(url, " ");
   }
-  const place = findPlace(rest);
-  if (place && !/^(remote|hybrid|on-?site)$/i.test(place)) take("Location", place);
+  const place = readPlace(rest);
+  if (place && !REMOTE.test(place)) take("Location", place);
   return rest.replace(/[|•·,\s]+/g, " ").trim();
 }
 
 export interface FactsProposal {
   markdown: string;
   counts: { work: number; projects: number; education: number; skills: number; other: number; markedPrivate: number };
+  /**
+   * Headings the reader could not be sure of, one plain sentence each, for the user to check before they approve.
+   * None quotes a heading that touches a private subject.
+   */
+  toCheck: string[];
 }
 
 /**
  * Turns the text of a resume or portfolio into a proposed facts file. Every line in it is copied from the text:
  * the reader only sorts lines into sections and entries, and adds nothing. Lines about work authorization, visas
- * or personal questions, and a street address, are marked private. The user reads the proposal, edits it if they
- * like, and approves it.
+ * or personal questions, personal details and references, and a street address, are marked private. The user reads
+ * the proposal, edits it if they like, and approves it.
  */
 export function proposeFacts(text: string, today: string): FactsProposal {
-  const lines = text
-    .replace(/\r/g, "")
-    .split("\n")
-    .map((l) => l.replace(/\s+$/, ""))
-    .filter((l) => l.trim() !== "");
+  const { lines, pasted } = markPastedBullets(
+    text
+      .replace(/\r/g, "")
+      .split("\n")
+      .filter((l) => !RULE.test(l))
+      .map((l) => withoutMarkdown(l).replace(/\s+$/, ""))
+      .filter((l) => l.trim() !== ""),
+  );
   const contact: Record<string, string> = {};
   const intro: string[] = [];
   const sections: SourceSection[] = [];
   let section: SourceSection | null = null;
   let lastWasBullet = false;
+  let nameRead = false;
 
-  for (const [i, raw] of lines.entries()) {
+  for (const [at, raw] of lines.entries()) {
     const line = raw.trim();
     const plain = line.replace(SOURCE_BULLET, "").trim();
-    const kind = sectionKind(line);
-    if (kind) {
-      section = { heading: titleCase(line.replace(/[:\s]+$/, "")), kind, entries: [], lines: [] };
+    const isBullet = SOURCE_BULLET.test(raw);
+    const heading = sectionOf(line);
+    if (heading) {
+      section = { heading: titleCase(line.replace(/[:\s]+$/, "")), ...heading, pasted: pasted.has(at), entries: [], lines: [] };
       sections.push(section);
       lastWasBullet = false;
       continue;
     }
+    // "Skills: Excel, SQL" on a line of its own is a skills section of one line; the section around it goes on. In a
+    // skills section, "Languages: Go, Python" is one more line of skills.
+    const inline = isBullet || section?.kind === "skills" ? null : oneLineSection(plain);
+    if (inline) {
+      const { label, value, kind, personal } = inline;
+      sections.push({ heading: titleCase(label), kind, personal, pasted: false, entries: [], lines: [kind === "skills" ? plain : value] });
+      continue;
+    }
     if (!section || section.kind === "contact") {
-      // The top of a resume: the name, then contact details.
-      if (i === 0 && /^[\p{L}][\p{L} .'’-]{1,60}$/u.test(line) && line.split(/\s+/).length <= 5) {
-        contact["Name"] = line;
-        continue;
+      // The top of a resume: the name, then contact details. A "Resume" or "Curriculum Vitae" over the page is skipped.
+      if (!nameRead && !section) {
+        if (DOCUMENT_TITLE.test(line)) continue;
+        nameRead = true;
+        const name = NAME_LINE.exec(line);
+        if (name && name[1]!.trim().split(/\s+/).length <= 5) {
+          contact["Name"] = name[1]!.trim();
+          // The letters after the name ("RN, BSN") are a fact of their own.
+          const letters = name[2]!.replace(/^,\s*/, "").trim();
+          if (letters !== "") intro.push(letters);
+          continue;
+        }
       }
       if (readContact(line, contact).length > 12) intro.push(oneLine(plain));
       continue;
     }
-    const isBullet = SOURCE_BULLET.test(raw);
     if (section.kind === "skills" || section.kind === "other") {
-      // A wrapped line carries on the line above it.
-      if (!isBullet && lastWasBullet && /^[a-z(]/.test(plain) && section.lines.length > 0) section.lines[section.lines.length - 1] += ` ${plain}`;
+      // A wrapped line carries on the line above it: after a bullet, or after a comma or "|" in a narrow column.
+      const above = section.lines.at(-1);
+      if (above !== undefined && !isBullet && ((lastWasBullet && /^[a-z(]/.test(plain)) || /[,|]$/.test(above))) section.lines[section.lines.length - 1] += ` ${plain}`;
       else section.lines.push(plain);
       lastWasBullet = isBullet;
       continue;
@@ -246,34 +303,55 @@ export function proposeFacts(text: string, today: string): FactsProposal {
       lastWasBullet = true;
       continue;
     }
-    if (entry && lastWasBullet && /^[a-z(]/.test(plain) && entry.bullets.length > 0) {
+    // A wrapped bullet's next line, in small letters. Text copied out of a PDF viewer had its bullets joined already,
+    // and a line in small letters there may be a project's name.
+    if (entry && lastWasBullet && /^[a-z(]/.test(plain) && entry.bullets.length > 0 && !section.pasted) {
       entry.bullets[entry.bullets.length - 1] += ` ${plain}`;
       continue;
     }
     lastWasBullet = false;
+    // A heading line that ends with a comma was wrapped: "Example College of Education," then "Mysuru".
+    if (entry && entry.bullets.length === 0 && /,$/.test(entry.headers.at(-1) ?? "")) {
+      entry.headers[entry.headers.length - 1] += ` ${plain}`;
+      continue;
+    }
     if (section.kind === "education" && entry && entry.headers.length > 0 && DETAIL.test(plain) && !DEGREE_WORDS.test(plain.split(":")[0]!)) {
       entry.bullets.push(plain);
       continue;
     }
+    const school = section.kind === "education";
     const startsEntry =
       !entry ||
       entry.bullets.length > 0 ||
-      entry.headers.length >= 3 ||
-      // Each entry has one set of dates, and each school entry one school.
+      // A role's heading has up to three lines, besides one with only its place or dates ("Chicago, IL" on its own).
+      // A school's has no bullets after it to end it, so it ends at the next school, degree or dates instead.
+      entry.headers.filter((h) => !placeOrDatesOnly(h)).length >= (school ? 5 : 3) ||
+      // Each entry has one set of dates, and each school entry one school and one degree.
       (DATES.test(plain) && entry.headers.some((h) => DATES.test(h))) ||
-      (section.kind === "education" && SCHOOL_WORDS.test(plain) && entry.headers.some((h) => SCHOOL_WORDS.test(h)));
+      (school && SCHOOL_WORDS.test(plain) && entry.headers.some((h) => SCHOOL_WORDS.test(h))) ||
+      (school && DEGREE_LINE.test(plain) && entry.headers.some((h) => DEGREE_LINE.test(h)));
     if (startsEntry) entries.push({ headers: [plain], bullets: [] });
     else entry.headers.push(plain);
   }
 
   let markedPrivate = 0;
-  const factLine = (text: string): string => {
+  const factLine = (text: string, personal = false): string => {
     const fact = oneLine(text);
-    if (touchesProtectedTopic(fact)) {
+    if (personal || touchesProtectedTopic(fact)) {
       markedPrivate++;
       return `- [private] ${fact}`;
     }
     return `- ${fact}`;
+  };
+  const toCheck: string[] = [];
+  /** A heading, with what to check about it as notes under it, which the facts file does not read as facts. */
+  const checked = (kind: HeadingKind, { heading, check }: Heading): string[] => {
+    for (const sentence of check) {
+      // A heading that touches a private subject is never quoted to the chat app.
+      const shown = touchesProtectedTopic(sentence) ? 'Tukole was not sure how to read one of these headings. It is marked "Check" in the file.' : sentence;
+      toCheck.push(`${kind === "work" ? "Work" : "Education"}: ${shown}`);
+    }
+    return [heading, ...check.map((sentence) => `<!-- Check: ${sentence.replace(/-->/g, "->")} -->`)];
   };
   const counts = { work: 0, projects: 0, education: 0, skills: 0, other: 0, markedPrivate: 0 };
   const out: string[] = [
@@ -282,7 +360,8 @@ export function proposeFacts(text: string, today: string): FactsProposal {
     `<!-- tukole:facts v1 -->`,
     `<!-- Proposed by Tukole on ${today} from the text you gave. Every line below is copied from that text; nothing was added.`,
     "     Lines about work authorization, visas or personal questions are marked [private]. Check the headings: a Work heading",
-    '     reads "Work: Title | Company | Dates | Place". Edit anything here, then tell the chat app to approve it. -->',
+    '     reads "Work: Title | Company | Dates | Place". A "Check" note under a heading says what Tukole was not sure of.',
+    "     Edit anything here, then tell the chat app to approve it. -->",
     "",
     "## Contact",
     ...["Name", "Email", "Phone", "Location", "LinkedIn", "GitHub", "Website"].map((k) => `- ${k}: ${contact[k] ?? ""}`.trimEnd()),
@@ -293,36 +372,42 @@ export function proposeFacts(text: string, today: string): FactsProposal {
   }
   out.push("");
   if (intro.length > 0) {
-    out.push("## Summary", ...intro.map(factLine), "");
+    out.push("## Summary", ...intro.map((line) => factLine(line)), "");
     counts.other += intro.length;
   }
   for (const s of sections) {
     if (s.kind === "skills") {
-      out.push("## Skills", ...s.lines.map(factLine), "");
+      out.push("## Skills", ...s.lines.map((line) => factLine(line)), "");
       counts.skills += s.lines.length;
       continue;
     }
     if (s.kind === "other") {
       if (s.lines.length === 0) continue;
+      // Certifications go on the resume: the facts file prints its "Additional" lines, each "Label: words".
+      if (CERTIFICATIONS.test(s.heading.toLowerCase().replace(QUALIFIERS, ""))) {
+        out.push("## Additional", ...s.lines.map((line) => factLine(`${s.heading}: ${line}`, s.personal)), "");
+        counts.other += s.lines.length;
+        continue;
+      }
       // The facts file reads an "Additional" section as resume lines only, so those lines go in as plain facts.
-      out.push(`## ${/^additional\b/i.test(s.heading) ? "Other facts" : s.heading}`, ...s.lines.map(factLine), "");
+      out.push(`## ${/^additional\b/i.test(s.heading) ? "Other facts" : s.heading}`, ...s.lines.map((line) => factLine(line, s.personal)), "");
       counts.other += s.lines.length;
       continue;
     }
     for (const entry of s.entries) {
       if (s.kind === "work") {
-        out.push(workHeading(entry), ...entry.bullets.map(factLine), "");
+        out.push(...checked("work", workHeading(entry, s.pasted)), ...entry.bullets.map((line) => factLine(line)), "");
         counts.work++;
       } else if (s.kind === "project") {
-        out.push(projectHeading(entry), ...entry.bullets.map(factLine), "");
+        out.push(projectHeading(entry), ...entry.bullets.map((line) => factLine(line)), "");
         counts.projects++;
       } else if (s.kind === "education") {
-        const { heading, details } = educationLines(entry);
-        out.push(heading, ...details.map(factLine), "");
+        const school = educationLines(entry);
+        out.push(...checked("education", school), ...school.details.map((line) => factLine(line)), "");
         counts.education++;
       }
     }
   }
   counts.markedPrivate = markedPrivate;
-  return { markdown: `${out.join("\n").replace(/\n{3,}/g, "\n\n").trimEnd()}\n`, counts };
+  return { markdown: `${out.join("\n").replace(/\n{3,}/g, "\n\n").trimEnd()}\n`, counts, toCheck };
 }

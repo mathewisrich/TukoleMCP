@@ -135,3 +135,8 @@ test("a line is private however the mark is written, and the word alone gets a n
   assert.doesNotMatch(shown, /KEYFACT/);
   assert.ok(profile.master.experience.length >= 2, JSON.stringify(profile.master.experience.map((e) => e.org)));
 });
+
+test("a comma inside brackets stays inside one skill", () => {
+  const profile = parseFacts("## Skills\n\n- AI: Claude API (tool use, prompt caching), RAG; Python\n");
+  assert.deepEqual(profile.master.skills.find((g) => g.label === "AI")?.items, ["Claude API (tool use, prompt caching)", "RAG", "Python"]);
+});

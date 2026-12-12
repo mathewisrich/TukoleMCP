@@ -1,0 +1,42 @@
+Test Candidate
+Austin, TX | test@example.com | 555-555-0100 | github.com/test-candidate
+EXPERIENCE
+Senior Software Engineer Example Payments LLC Mar 2022 to Present
+Austin, TX
+Built the card retry service in Go that recovers failed payments for 1,200 merchants, cutting declined renewals by
+18% in its first quarter and paying for its own servers.
+Led the move of 40 services from hand-built servers to Kubernetes, with a release checklist the team still uses
+before every deploy.
+Designed the ledger check that matches 2 million card events a day against bank files and flags any gap before
+the morning close.
+Mentored 4 engineers through their first on-call rotations.
+Backend Engineer (Contract) Jan 2020 to Feb 2022
+Northwind Example Labs Denver, CO (Remote)
+Wrote the event pipeline in TypeScript and Kafka that feeds billing, about 900 events a second, with no lost messages in two
+Kubernetes clusters.
+Cut the test suite from 40 minutes to 9 by splitting it across workers and caching Docker layers.
+Added tracing with OpenTelemetry, which found the slow queries behind most support tickets.
+Software Engineer, Platform Team Sample Data Systems Jun 2017 to Dec 2019
+Seattle, WA
+Maintained the internal deploy tool used by 120 engineers and moved its settings from YAML files to a small
+Postgres database with an audit log.
+Fixed 60+ flaky tests.
+PRODUCTS & PROJECTS
+ledger-lens | TypeScript, Postgres, React
+Open source tool that shows where a double-entry ledger is out of balance, used by 300 small shops and translated into
+5 languages.
+Reached 2,000 stars on GitHub in its first year.
+queue-pilot | Go, Redis
+Command line tool that replays failed jobs from a Redis queue, with a dry run that shows each job before it is
+sent again.
+TECHNICAL SKILLS
+Languages: Go, TypeScript, Python, SQL (Postgres, SQLite), Bash
+Cloud and tools: AWS (Lambda, S3, SQS), Kubernetes, Terraform, Docker, GitHub Actions, Grafana, Prometheus,
+OpenTelemetry, Kafka
+Practices: code review, on-call, design docs (RFCs, ADRs), incident reviews
+EDUCATION
+State University, Austin, TX | Aug 2013 to May 2017
+Bachelor of Science in Computer Science
+CERTIFICATIONS
+AWS Certified Solutions Architect Associate | Certified Kubernetes Administrator |
+HashiCorp Certified Terraform Associate

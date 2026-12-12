@@ -339,7 +339,8 @@ export function parseFacts(markdown: string): Profile {
     if (s.kind === "skills") {
       for (const it of live) {
         const kv = keyValue(it.text);
-        const items = (kv ? kv.value : it.text).split(/\s*[,;]\s*/).filter(Boolean);
+        // A comma inside brackets is part of the skill: "Claude API (tool use, prompt caching)" is one skill.
+        const items = (kv ? kv.value : it.text).split(/\s*[,;]\s*(?![^()]*\))/).filter(Boolean);
         const label = kv?.label ?? "Skills";
         // Lines under one label are one group: skills listed a few to a line ("Go, Python", then "Kafka, Redis")
         // show once, under one "Skills", not as a "Skills" line each.

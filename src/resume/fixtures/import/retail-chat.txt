@@ -1,0 +1,32 @@
+# Test Candidate
+
+**Phoenix, AZ** | [test@example.com](mailto:test@example.com) | 555-555-0100
+
+---
+
+## Professional Summary
+
+Retail store manager with 12 years running stores with sales of up to $8 million a year.
+
+## Experience
+
+### Store Manager | Example Outfitters | Phoenix, AZ
+*April 2018 – Present*
+
+- Run a store of 45 staff with yearly sales of $8 million.
+- Raised the store's customer survey score from 72 to 88.
+
+### Assistant Store Manager
+**Desert Example Goods, Inc.**, Mesa, AZ | *Jan. 2014 – Mar. 2018*
+
+* Hired and trained 20 sales associates.
+* Cut stock loss by 30% with weekly counts.
+
+## Education
+
+**Associate of Applied Science, Business Management**
+Example Community College, Tempe, AZ, 2013
+
+## Skills
+
+**Skills:** Scheduling, inventory control, visual merchandising, P&L

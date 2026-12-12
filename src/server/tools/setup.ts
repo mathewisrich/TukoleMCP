@@ -3,13 +3,15 @@ import { copyFile, readFile, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
+import type { BrowserStatus } from "../../browser/download.ts";
+import { CHROMIUM_SIZE } from "../../browser/launch.ts";
 import { readPdf } from "../../resume/pdf.ts";
 import { PROTECTED_ANSWER_KEYS, shareableResume, touchesProtectedTopic } from "../../safety/privacy.ts";
 import { isEmptyProfile, parseFacts, templateTail, type Profile } from "../../store/facts.ts";
 import { proposeFacts } from "../../store/facts-import.ts";
 import { checkImportFile } from "../../store/import-file.ts";
 import { Refusal } from "../refusal.ts";
-import { FactsSchema, otherFacts, ResumeSchema, stamp } from "./shared.ts";
+import { claimFile, FactsSchema, otherFacts, ResumeSchema, stamp } from "./shared.ts";
 import { tool } from "./tool.ts";
 
 /** Setting Tukole up and the user's facts: what is in their folder, and their facts file in and out. */
@@ -18,19 +20,119 @@ const SHAREABLE_CONTACT = ["full_name", "email", "phone", "location", "linkedin"
 const shareableContactOf = (profile: Profile): Record<string, string> =>
   Object.fromEntries(SHAREABLE_CONTACT.filter((k) => profile.contact[k] && !touchesProtectedTopic(profile.contact[k])).map((k) => [k, profile.contact[k]!]));
 
+/** Contact details that mark a resume: a way to reach the person. A name alone does not, since any first line reads as one. */
+const RESUME_CONTACT = ["email", "phone", "linkedin", "github", "website"];
+
+/**
+ * Whether what was read reads as a resume, by the same parser that makes the proposal: a contact line, and at least
+ * one role or school. A tax note or a letter does not, and its lines are not shown.
+ */
+export function readsAsResume(preview: Profile): boolean {
+  const reachable = RESUME_CONTACT.some((key) => (preview.contact[key] ?? "").trim() !== "");
+  return reachable && preview.master.experience.length + preview.master.education.length > 0;
+}
+
 const count = z.number().int();
+const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+/** The browser's line under "missing", for each way it can be missing. */
+function browserMissingLine(browser: Exclude<BrowserStatus, { state: "ready" }>): string {
+  const what =
+    browser.state === "downloading"
+      ? `downloading now${browser.progress ? ` (${browser.progress})` : ""}`
+      : browser.state === "failed"
+        ? "the last download did not finish"
+        : `not downloaded yet (${CHROMIUM_SIZE}, one time)`;
+  return `Tukole's browser: ${what}. Only resume PDFs and application forms need it.`;
+}
+
+/** What a first-run check tells a newcomer: what works, what is missing, and the one thing to do next. */
+export function firstRunCheck(state: { folder: string; profile: Profile; browser: BrowserStatus; searchServices: string[] }): {
+  ready: string[];
+  missing: string[];
+  next_step: string;
+} {
+  const { profile, browser } = state;
+  const empty = isEmptyProfile(profile);
+  const { experience, education, projects } = profile.master;
+  const ready = [
+    `Your Tukole folder, at ${state.folder}`,
+    `Finding jobs: works now, with no account or key${state.searchServices.length > 0 ? `, and searches the web through ${state.searchServices.join(" and ")}` : ""}`,
+    ...(empty ? [] : [`Your facts: ${plural(experience.length, "role")}, ${plural(projects.length, "project")} and ${plural(education.length, "school")}`]),
+    ...(browser.state === "ready" ? ["Tukole's browser, for resume PDFs and application forms"] : []),
+  ];
+  const missing = [
+    ...(empty ? ["Your resume: not added yet. Tukole uses it to tailor resumes and fill in forms with your own facts."] : []),
+    ...(browser.state === "ready" ? [] : [browserMissingLine(browser)]),
+  ];
+  const next_step =
+    browser.state === "downloading"
+      ? browser.startedNow
+        ? "Getting Tukole's browser, about a minute. Ask me to check setup again in a minute."
+        : `Tukole's browser is still downloading${browser.progress ? ` (${browser.progress})` : ""}. Ask me to check setup again in a minute.`
+      : browser.state === "failed"
+        ? "Tukole's browser did not finish downloading: check the internet connection and ask me to try again, and in the meantime finding jobs works without it."
+        : browser.state === "missing"
+          ? "Say yes if you want Tukole to download its own browser now (about 380 MB, one time), which it needs for resume PDFs and application forms."
+          : empty
+            ? "Tell me what kind of job you want and where, and share your resume: paste it here, attach the file, or tell me where it is."
+            : "Everything is ready: tell me what kind of job you want and where.";
+  return { ready, missing, next_step };
+}
+
+/** Setup's browser line for the model: "installed", or where the download stands, or what went wrong. */
+function browserLine(browser: BrowserStatus): string {
+  switch (browser.state) {
+    case "ready":
+      return "installed";
+    case "downloading":
+      return `downloading in the background${browser.progress ? `, ${browser.progress}` : browser.startedNow ? ", started just now" : ""}; it takes about a minute in all`;
+    case "failed":
+    case "missing":
+      return browser.why;
+  }
+}
+
+/**
+ * Setup's web search line. The optional keys go where the way Tukole was started reads them: the Claude Desktop
+ * extension's settings, or the env block of an app's MCP config.
+ */
+export function webSearchLine(searchServices: string[], extension: boolean): string {
+  if (searchServices.length > 0) return `a key is set for ${searchServices.join(" and ")}`;
+  const where = extension
+    ? "add it in Claude's Settings > Extensions > Tukole"
+    : "set EXA_API_KEY or TAVILY_API_KEY in the env block of Tukole's entry in your app's MCP config";
+  return `no key set (optional: an Exa or Tavily key finds more jobs and the people behind them; ${where})`;
+}
+
+/** What the model does about the browser download, when there is something to do. */
+function browserNext(browser: BrowserStatus): string[] {
+  if (browser.state === "downloading") {
+    return ["Tukole's browser is downloading in the background, about a minute in all. Go on with the next step meanwhile, and call setup again later to see that it is done."];
+  }
+  if (browser.state === "failed") return ["The browser download did not finish. Offer to try again: on the user's yes, call setup with install_browser: true."];
+  return [];
+}
 
 export const setup = tool({
   name: "setup",
   title: "Set up Tukole",
   description:
-    "Makes the user's Tukole folder (~/Documents/Tukole, or TUKOLE_HOME) if it is not there, and says what is in it: how much of their facts file is filled in, " +
-    "whether Tukole's own browser is installed, and whether a web search key is set. Use it first with a new user, or when they ask how Tukole is set up. " +
-    "With install_browser: true it also downloads Tukole's own Chromium (about 380 MB on disk, once), which resumes and forms need. It never reads or shows private answers.",
+    "A first-run check. Makes the user's Tukole folder (~/Documents/Tukole, or TUKOLE_HOME) if it is not there, and says in plain words what is ready, what is missing, " +
+    "and the one next step: how much of their facts file is filled in, whether Tukole's own browser is installed, and whether a web search key is set. " +
+    "Use it first with a new user, or when they ask how Tukole is set up. Tell the user the ready, missing and next_step parts in your own short words. " +
+    "With install_browser: true it also starts downloading Tukole's own Chromium in the background (about 380 MB on disk, once, about a minute), which resumes and forms need; ask the user first. " +
+    "It answers at once: call setup again a minute later to see that the download is done. It never reads or shows private answers.",
   inputSchema: z.object({
-    install_browser: z.boolean().optional().describe("true: download Tukole's Chromium now if it is missing (about 380 MB on disk, one time)."),
+    install_browser: z
+      .boolean()
+      .optional()
+      .describe("true: start downloading Tukole's Chromium in the background if it is missing (about 380 MB on disk, one time, about a minute). Only after the user says yes."),
   }),
   outputSchema: z.object({
+    ready: z.array(z.string()).describe("What works now, in plain words."),
+    missing: z.array(z.string()).describe("What is not set up yet, in plain words, and what it is for."),
+    next_step: z.string().describe("The one thing to do next, in one plain sentence for the user."),
     folder: z.string(),
     files: z.object({ facts: z.string(), database: z.string(), resumes: z.string(), form_pictures: z.string() }),
     facts_file: z.object({
@@ -45,7 +147,7 @@ export const setup = tool({
       private_form_answers_saved: count,
       lines_to_fix: z.array(z.string()).optional(),
     }),
-    browser: z.string().describe('"installed", or what is missing and how to install it.'),
+    browser: z.string().describe('"installed"; or "downloading in the background" and how far; or what is missing or went wrong, and what to do.'),
     web_search: z.string(),
     applications_tracked: count,
     next: z.array(z.string()),
@@ -54,18 +156,19 @@ export const setup = tool({
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
   async run({ install_browser }, ctx) {
     const profile = await ctx.profile();
-    let browser: string;
-    try {
-      // Only looks, unless the user asked to install it: the download is large.
-      if (install_browser) await ctx.browser.ensureChromium((line) => void ctx.progress(line));
-      else await ctx.browser.ensureChromium(() => undefined, false);
-      browser = "installed";
-    } catch (err) {
-      browser = err instanceof Error ? err.message : String(err);
-    }
+    // Only looks, unless the user asked for the download: it is large. The download takes about a minute and an
+    // app waits about as long for a tool, so it runs in the background and setup answers at once.
+    const browser = install_browser ? ctx.browser.startDownload() : ctx.browser.browserStatus();
     const savedAnswers = [...profile.answers.keys()].filter((k) => PROTECTED_ANSWER_KEYS.has(k)).length;
-    const empty = isEmptyProfile(profile);
+    const factsNext = isEmptyProfile(profile)
+      ? [
+          "Their facts file is empty. Ask for their resume: they can paste it, attach the file in the chat (pass its text word for word), or say where the file is. Call import_profile; they approve what it proposes.",
+          `Or they can open ${ctx.home.factsFile} and fill it in themselves.`,
+          'Work-authorization, sponsorship and personal answers go only in the "Private: form answers" part of that file, typed by the user. Never ask them for these in the chat.',
+        ]
+      : ["Ready. find_jobs finds jobs; tailor_resume and render_resume_pdf make a resume; fill_application fills a form."];
     return {
+      ...firstRunCheck({ folder: ctx.home.dir, profile, browser, searchServices: ctx.searchServices }),
       folder: ctx.home.dir,
       files: { facts: ctx.home.factsFile, database: ctx.home.dbFile, resumes: ctx.home.resumesDir, form_pictures: ctx.home.formsDir },
       facts_file: {
@@ -80,19 +183,29 @@ export const setup = tool({
         private_form_answers_saved: savedAnswers,
         ...(profile.notes.length > 0 ? { lines_to_fix: profile.notes } : {}),
       },
-      browser,
-      web_search: ctx.searchServices.length > 0 ? `a key is set for ${ctx.searchServices.join(" and ")}` : "no key set (optional: EXA_API_KEY or TAVILY_API_KEY in the server's env finds more jobs and the people behind them)",
+      browser: browserLine(browser),
+      web_search: webSearchLine(ctx.searchServices, ctx.extension),
       applications_tracked: ctx.store.applications().length,
-      next: empty
-        ? [
-            "Their facts file is empty. Ask for their resume or portfolio text (or a path to the file) and call import_profile; they approve what it proposes.",
-            `Or they can open ${ctx.home.factsFile} and fill it in themselves.`,
-            'Work-authorization, sponsorship and personal answers go only in the "Private: form answers" part of that file, typed by the user. Never ask them for these in the chat.',
-          ]
-        : ["Ready. find_jobs finds jobs; tailor_resume and render_resume_pdf make a resume; fill_application fills a form."],
+      next: [...browserNext(browser), ...factsNext],
     };
   },
 });
+
+/**
+ * The text of a resume PDF. A file pdf.js cannot open (damaged, not really a PDF, or locked with a password) is the
+ * user's file, not a fault in Tukole, so it is said plainly with what to do instead, not as an error to try again.
+ */
+async function resumePdfText(file: string): Promise<string> {
+  try {
+    return (await readPdf(await readFile(file))).text;
+  } catch (error) {
+    const name = path.basename(file);
+    const what = (error as Error).name;
+    if (what === "PasswordException") throw new Refusal(`${name} is locked with a password, so Tukole cannot read it. Paste the resume's text in the chat instead, or save a copy without the password.`);
+    if (what === "InvalidPDFException" || what === "FormatError") throw new Refusal(`Tukole could not read ${name}: the file looks damaged, or it is not really a PDF. Paste the resume's text in the chat instead, or open it and save it again as a PDF.`);
+    throw error;
+  }
+}
 
 export const importProfile = tool({
   name: "import_profile",
@@ -101,9 +214,15 @@ export const importProfile = tool({
     "Reads the user's resume or portfolio (text, or a .pdf, .md or .txt file on this machine) and proposes their facts file from it. " +
     "Every proposed line is copied from that text; nothing is added. Lines about work authorization, visas or personal questions are marked private. " +
     "A file is read only from the user's Tukole folder, Documents, Desktop or Downloads, or elsewhere when users_message names it; never a hidden file, anything under ~/.ssh, ~/.aws, ~/.config or ~/Library, or a file over 15 MB (1 MB for text). " +
-    "Nothing in their facts file changes: the proposal is saved as its own file, shown here, and applied only when the user approves it (approve_profile_import).",
+    "Nothing in their facts file changes: the proposal is saved as its own file, shown here, and applied only when the user approves it (approve_profile_import). " +
+    "A file that does not read as a resume (a contact line and a role or school) is saved the same way but not shown: the user opens the proposal file themselves.",
   inputSchema: z.object({
-    text: z.string().min(40).max(100_000).optional().describe("The resume or portfolio text, exactly as the user gave it. Give this or file, not both."),
+    text: z
+      .string()
+      .min(40)
+      .max(100_000)
+      .optional()
+      .describe("The resume or portfolio text, exactly as the user gave it: pasted, or the text of a file they attached in the chat, word for word. When they correct a line Tukole asked about, that line in their words. Give this or file, not both."),
     file: z.string().min(1).max(500).optional().describe("A path on this machine to a .pdf, .md or .txt resume, when the user names one. Give this or text, not both."),
     users_message: z.string().min(1).max(2000).optional().describe("The user's own message naming the file, word for word. Needed only for a file outside their Tukole folder, Documents, Desktop and Downloads."),
   }),
@@ -115,20 +234,40 @@ export const importProfile = tool({
     if (file !== undefined) {
       const chosen = checkImportFile(file, { homeDir: os.homedir(), tukoleDir: ctx.home.dir }, users_message);
       if (!chosen.ok) throw new Refusal(`${chosen.why}.`);
-      source = chosen.kind === "pdf" ? (await readPdf(await readFile(chosen.path))).text : await readFile(chosen.path, "utf8");
+      source = chosen.kind === "pdf" ? await resumePdfText(chosen.path) : await readFile(chosen.path, "utf8");
     }
+    // Every line read, shown or not, is kept in memory for this session: no link the model writes may carry one.
+    for (const line of source.split("\n")) if (line.trim() !== "") ctx.importedLines.add(line.trim());
     if (source.trim().length < 40) throw new Refusal("That has almost no text in it. A scanned PDF has no text to read; paste the text instead.");
     const now = ctx.now();
     const proposal = proposeFacts(source, now.toISOString().slice(0, 10));
-    const out = path.join(ctx.home.proposalsDir, `facts-${stamp(now)}.md`);
+    // Its own file, even when another import runs in the same second: approving one proposal applies only its words.
+    const out = await claimFile(ctx.home.proposalsDir, `facts-${stamp(now)}`, "md");
     await writeFile(out, proposal.markdown);
     const id = ctx.store.addProposal("facts", out, `${proposal.counts.work} roles, ${proposal.counts.projects} projects`, now);
     const preview = parseFacts(proposal.markdown);
+    // A file the model named may be any note in the user's folders. Unless it reads as a resume, its lines stay out
+    // of the chat: the proposal is saved as usual, and the user opens it themselves.
+    if (file !== undefined && !readsAsResume(preview)) {
+      return {
+        proposal_id: id,
+        saved_to: out,
+        found: proposal.counts,
+        lines_shown: false,
+        facts_file_changed: false,
+        note: "This file does not read as a resume: Tukole found no contact line with a role or a school. So its lines are not shown here. What Tukole read from it is saved in the proposal file, for the user to open and check themselves.",
+        next:
+          `Tell the user the file did not read as a resume, so Tukole did not show its lines, and that they can open ${out} to see what it read. ` +
+          `If it is their resume, ask them to paste its text or attach it in the chat. Call approve_profile_import with proposal_id ${id} only if they say yes after checking that file. Do not guess what the file says.`,
+      };
+    }
     const resume = shareableResume(preview.master);
     return {
       proposal_id: id,
       saved_to: out,
       found: proposal.counts,
+      // Headings Tukole could not read for sure (a company or a town?): kept as written, for the user to check.
+      ...(proposal.toCheck.length > 0 ? { to_check: proposal.toCheck } : {}),
       preview: {
         contact: shareableContactOf(preview),
         resume: resume.resume,
@@ -136,7 +275,9 @@ export const importProfile = tool({
         held_back_as_private: proposal.counts.markedPrivate + resume.heldBack,
       },
       facts_file_changed: false,
-      next: `Show the user this preview and the file ${out}. They can edit that file first. Their facts file changes only when they say yes: then call approve_profile_import with proposal_id ${id}. Check the Work headings with them: each reads "Work: Title | Company | Dates | Place".`,
+      next:
+        `Show the user this preview and the file ${out}. They can edit that file first. Their facts file changes only when they say yes: then call approve_profile_import with proposal_id ${id}. Check the Work headings with them: each reads "Work: Title | Company | Dates | Place".` +
+        (proposal.toCheck.length > 0 ? " Ask them about each line of to_check: Tukole was not sure which words there are the company and which the place, so it kept them as the resume wrote them. If one is wrong, call import_profile again with the same text, changing only that line to the words they give you, and show them the new proposal. They can also fix it in that file themselves before they say yes." : ""),
     };
   },
 });
@@ -159,8 +300,8 @@ export const approveProfileImport = tool({
     const content = await readFile(proposal.file, "utf8");
     const current = existsSync(ctx.home.factsFile) ? await readFile(ctx.home.factsFile, "utf8") : "";
     const before = parseFacts(current);
-    const backup = path.join(ctx.home.proposalsDir, `facts-before-${stamp(now)}.md`);
-    if (current !== "") await copyFile(ctx.home.factsFile, backup);
+    const backup = current !== "" ? await claimFile(ctx.home.proposalsDir, `facts-before-${stamp(now)}`, "md") : null;
+    if (backup) await copyFile(ctx.home.factsFile, backup);
     const replace = isEmptyProfile(before) && before.answers.size === 0 && before.blocked.length === 0;
     const next = replace
       ? `${content.trimEnd()}\n\n${/form answers/i.test(content) ? "" : templateTail()}`
@@ -172,7 +313,7 @@ export const approveProfileImport = tool({
       applied: true,
       facts_file: ctx.home.factsFile,
       how: replace ? "the empty facts file was replaced by the proposal" : "the proposal was added at the end of the facts file",
-      copy_of_the_file_before: current !== "" ? backup : null,
+      copy_of_the_file_before: backup,
       now_holds: { work_entries: after.master.experience.length, projects: after.master.projects.length, education: after.master.education.length, other_facts: otherFacts(after).facts.length },
       ...(after.notes.length > 0 ? { lines_to_fix: after.notes } : {}),
       next: 'Remind the user that work-authorization, sponsorship and personal answers go in the "Private: form answers" part of the file, typed by them, never in the chat.',

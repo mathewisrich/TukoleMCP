@@ -1,0 +1,27 @@
+Test Candidate
+Chicago, IL | test@example.com | 555-555-0100
+
+SUMMARY
+Finance professional with 15 years in corporate finance, budgeting and forecasting. I like building clear reports that help managers decide.
+
+EXPERIENCE
+Senior Financial Analyst, Lakeshore Health Partners, Chicago, IL
+March 2017 - Present
+- Run the annual budget for 12 clinics, about $240 million in spending
+- Built a monthly forecast in Excel that cut the close from 9 days to 6
+- Present variance reports to the CFO and department heads every month
+
+Financial Analyst, Midwest Grain Cooperative, Peoria, IL
+June 2011 - February 2017
+- Prepared month-end reports and reconciliations for 3 business units
+- Helped move reporting from spreadsheets to Oracle Hyperion
+
+Staff Accountant, Brightline Insurance, Normal, IL
+August 2008 - May 2011
+- Handled accounts payable and general ledger entries
+
+EDUCATION
+B.S. in Accounting, Illinois State University, 2008
+
+SKILLS
+Excel, financial modeling, budgeting, forecasting, variance analysis, Oracle Hyperion, SQL, PowerPoint

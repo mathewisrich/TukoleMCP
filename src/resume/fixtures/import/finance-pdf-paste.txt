@@ -1,0 +1,34 @@
+Test Candidate
+Chicago, IL | test@example.com | 555-555-0100 | linkedin.com/in/test-candidate
+PROFESSIONAL SUMMARY
+Financial analyst with nine years in budgeting, forecasting and month-end reporting for hospitals and lenders.
+EXPERIENCE
+Senior Financial Analyst Lakeshore Example Health Inc. Apr 2021 to Present
+Chicago, IL
+Run the annual operating budget for 14 clinics, about $310 million in spending, and the monthly forecast that the
+CFO presents to the board.
+Built a driver-based forecast model in Excel and Power Query that cut the monthly close from 9 working days to
+6 and replaced 30 separate spreadsheets.
+Wrote the variance report each department head reads before the monthly review, with every line traced to the
+General Ledger.
+Led the move of budget reporting from emailed files to Power BI dashboards.
+Financial Analyst Jun 2017 to Mar 2021
+Midwest Example Credit Union Peoria, IL
+Prepared month-end reconciliations for 3 business units and the loan loss reserve schedule reviewed by external
+auditors each quarter.
+Modeled branch openings and closings for the planning committee, including a 10-year cash flow view of each site.
+Answered 200+ requests a year from managers for cost and margin figures.
+Staff Accountant Example Grain Cooperative Aug 2015 to May 2017
+Normal, IL
+Handled accounts payable and general ledger entries for 2 grain elevators, about 4,000 invoices a year, with no late
+payments in my second year.
+Helped move fixed asset records from paper files into the Oracle system.
+TECHNICAL SKILLS
+Software: Excel (Power Query, pivot tables), Oracle Hyperion, SQL, Power BI, Tableau
+Methods: three-statement models, variance analysis, rolling forecasts, DCF valuation
+EDUCATION
+Illinois Example University, Normal, IL | Aug 2011 to May 2015
+B.S. in Accounting
+CERTIFICATIONS
+Certified Public Accountant (Illinois) | Financial Modeling and Valuation Analyst |
+Excel Expert Certification
