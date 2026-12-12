@@ -447,6 +447,16 @@ test("resume, fill, answer, then submit on the user's words: the form is sent on
   assert.equal(posts.length, 1);
 });
 
+test("two resumes made for one job at the same moment get two files, so approving one never attaches the other", { skip: NO_BROWSER, timeout: 180_000 }, async () => {
+  const found = await call("find_jobs", { query: "applied scientist" });
+  const jobId = found.body["jobs"][0]["id"] as number;
+  const [a, b] = await Promise.all([call("render_resume_pdf", { job_id: jobId, bullets: [] }), call("render_resume_pdf", { job_id: jobId, bullets: [] })]);
+  assert.ok(a!.ok && b!.ok, `${a!.text}\n${b!.text}`);
+  assert.notEqual(a!.body["saved_to"], b!.body["saved_to"]);
+  assert.notEqual(a!.body["picture"], b!.body["picture"]);
+  assert.ok(existsSync(a!.body["saved_to"]) && existsSync(b!.body["saved_to"]));
+});
+
 test("an \"I am not a robot\" check waits for the user: the form is never sent past it", { skip: NO_BROWSER, timeout: 120_000 }, async () => {
   const found = await call("find_jobs", { query: "research engineer" });
   assert.ok(found.ok && found.body["listed"] === 1, found.text);

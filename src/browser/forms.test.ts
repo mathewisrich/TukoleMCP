@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 import { fillForm } from "./fill.ts";
-import { readFields } from "./forms.ts";
+import { readFields, unanswered } from "./forms.ts";
 import { NO_BROWSER } from "../testing/browser.ts";
 import { launchChromium } from "./launch.ts";
 import { fieldFor } from "./match.ts";
@@ -127,6 +127,53 @@ test("a form is read, the saved details are typed in, and nothing else is touche
       authChosen: 1, sponsorship: "Yes", location: "", gender: 1, agreed: false, company: "Acme", relocate: "Yes", interviewed: "No", files: 1, submitted: 0,
     });
     assert.equal(requests, 0);
+  } finally {
+    await browser.close();
+  }
+});
+
+// Greenhouse's uploads, as its job boards draw them: the group around the file box says it is required (and its label
+// has the star); the file box itself says nothing.
+const UPLOADS = `<!doctype html><style>.visually-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}</style>
+<form action="https://example.invalid/apply" method="post">
+  ${["resume|Resume/CV<span class=\"required\">*</span>|true", "cover_letter|Cover Letter|false", "portfolio|Portfolio<span>*</span>|"]
+    .map((row) => {
+      const [id, label, required] = row.split("|");
+      return `<div role="group" aria-labelledby="upload-label-${id}"${required ? ` aria-required="${required}"` : ""} class="file-upload">
+    <div id="upload-label-${id}" class="label upload-label">${label}</div>
+    <div class="file-upload__wrapper"><div class="secondary-button"><div>
+      <button type="button" class="btn btn--pill">Attach</button><label class="visually-hidden" for="${id}">Attach</label>
+      <input id="${id}" class="visually-hidden" type="file" accept=".pdf,.doc,.docx,.txt,.rtf">
+    </div></div><button type="button" class="btn btn--pill">Enter manually</button></div>
+  </div>`;
+    })
+    .join("\n  ")}
+  <button type="submit">Submit application</button>
+</form>`;
+
+test("an upload is required when the group around it says so, and stays a gap until a file is attached", { skip: NO_BROWSER }, async () => {
+  const browser = await launchChromium();
+  try {
+    const page = await browser.newPage();
+    await page.route("**/*", (route) => route.abort());
+    await page.setContent(UPLOADS);
+    const fields = await readFields(page);
+    assert.deepEqual(fields.map((f) => [f.label, f.kind, f.required]), [
+      ["Resume/CV", "file", true],
+      ["Cover Letter", "file", false],
+      ["Portfolio", "file", true],
+    ]);
+    // Submit is refused while these are empty, and names each one.
+    assert.deepEqual(await unanswered(page), ["Resume/CV (a file to attach)", "Portfolio (a file to attach)"]);
+
+    const folder = mkdtempSync(path.join(os.tmpdir(), "tukole-test-"));
+    after(() => rmSync(folder, { recursive: true, force: true }));
+    const pdf = path.join(folder, "Resume.pdf");
+    writeFileSync(pdf, "%PDF-1.4 test");
+    await page.setInputFiles("#resume", pdf);
+    assert.deepEqual(await unanswered(page), ["Portfolio (a file to attach)"]);
+    await page.setInputFiles("#portfolio", pdf);
+    assert.deepEqual(await unanswered(page), []);
   } finally {
     await browser.close();
   }

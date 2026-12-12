@@ -23,7 +23,8 @@ import {
   type WayIn,
 } from "./forms.ts";
 import { guardContext } from "./guard.ts";
-import { browserMissing, chromiumInstalled, CHROMIUM_SIZE, installChromium, launchChromium } from "./launch.ts";
+import { BrowserDownload, notReady, type BrowserStatus, type ChromiumInstaller } from "./download.ts";
+import { BrowserMissing, browserMissing, chromiumInstalled, installChromium, launchChromium } from "./launch.ts";
 import {
   applyWords,
   CHOICE_KINDS,
@@ -407,6 +408,10 @@ export interface BrowserOptions {
   download: boolean;
   /** Where TUKOLE_CHROMIUM is read from. */
   env: NodeJS.ProcessEnv;
+  /** Looks for Chromium and downloads it. Default: Playwright's Chromium, or the one TUKOLE_CHROMIUM names (launch.ts). */
+  installer?: ChromiumInstaller;
+  /** Where the details of a failed download go. Default: standard error, which the app keeps as the server's log. */
+  log?: (line: string) => void;
 }
 
 /** One application form open in Tukole's browser. */
@@ -465,19 +470,54 @@ export class FormBrowser {
   private context: BrowserContext | null = null;
   private visible = false;
   private stateCounter = 0;
+  private readonly download: BrowserDownload;
   readonly forms = new Map<number, OpenForm>();
+  /** Forms whose submit button is being pressed now: a second press waits for the first to finish, and then refuses. */
+  private readonly sending = new Set<number>();
 
   constructor(options: BrowserOptions) {
     this.options = options;
+    const { env } = options;
+    const missing = browserMissing(env).message;
+    this.download = new BrowserDownload({
+      installer: options.installer ?? { installed: () => chromiumInstalled(env), install: installChromium },
+      // A Chromium the user named is theirs to install; Tukole downloads only Playwright's own.
+      refused: env["TUKOLE_CHROMIUM"]?.trim()
+        ? missing
+        : options.download
+          ? null
+          : "Tukole's browser is not installed, and the setting TUKOLE_NO_BROWSER_DOWNLOAD=1 keeps Tukole from downloading it. Remove that setting, or set TUKOLE_CHROMIUM to a Chromium on this computer.",
+      missing,
+      log: options.log ?? ((line) => void process.stderr.write(`${line}\n`)),
+    });
   }
 
-  /** Makes sure Chromium is there, downloading it the first time when that is allowed. With mayDownload false it only looks. */
-  async ensureChromium(progress: (line: string) => void, mayDownload = true): Promise<void> {
-    if (chromiumInstalled(this.options.env)) return;
-    // A Chromium the user named is theirs to install; Tukole downloads only Playwright's own.
-    if (!this.options.download || !mayDownload || this.options.env["TUKOLE_CHROMIUM"]?.trim()) throw browserMissing(this.options.env);
-    progress(`downloading Tukole's own Chromium (${CHROMIUM_SIZE} on disk, one time)`);
-    await installChromium(progress);
+  /** Where Tukole's browser stands. It only looks, and never downloads. */
+  browserStatus(): BrowserStatus {
+    return this.download.status();
+  }
+
+  /** Starts downloading Tukole's browser in the background when it is missing, or joins the download running. Returns at once. */
+  startDownload(): BrowserStatus {
+    return this.download.start();
+  }
+
+  /** Resolves when a download running now has ended. Tests wait on it; tools never do. */
+  downloadSettled(): Promise<void> {
+    return this.download.settled();
+  }
+
+  /**
+   * For a tool that needs the browser: returns when it is there. When it is not, it starts the download in the
+   * background (unless mayDownload is false) and throws BrowserMissing at once, saying what to tell the user. The
+   * download takes about a minute, longer than an app waits for a tool to answer.
+   */
+  async ensureChromium(progress: (line: string) => void = () => undefined, mayDownload = true): Promise<void> {
+    const status = mayDownload ? this.startDownload() : this.browserStatus();
+    if (status.state === "ready") return;
+    const said = notReady(status);
+    progress(said);
+    throw new BrowserMissing(said);
   }
 
   private async open(visible: boolean): Promise<BrowserContext> {
@@ -790,6 +830,19 @@ export class FormBrowser {
    * pressed again.
    */
   async submit(jobId: number): Promise<SubmitResult & { pressed: boolean; waitingChecks: string[] }> {
+    // Marked before the first await, so a second call for the same form, made at the same moment, never presses too.
+    if (this.sending.has(jobId)) {
+      return { submitted: false, pressed: false, waitingChecks: [], problems: [], note: "this form is being sent right now; Tukole presses its button once. Wait for that answer" };
+    }
+    this.sending.add(jobId);
+    try {
+      return await this.sendOnce(jobId);
+    } finally {
+      this.sending.delete(jobId);
+    }
+  }
+
+  private async sendOnce(jobId: number): Promise<SubmitResult & { pressed: boolean; waitingChecks: string[] }> {
     const open = this.form(jobId);
     if (!open) throw new Error("that job's form is not open; fill it and show it to the user first");
     const { page, root } = open;

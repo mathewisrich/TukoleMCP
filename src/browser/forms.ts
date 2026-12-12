@@ -215,6 +215,15 @@ export async function readFields(page: FormRoot): Promise<FormField[]> {
         return !!label && (/^[*✱]$/.test((next?.textContent ?? "").trim()) || /^[*✱]$/.test((label.previousElementSibling?.textContent ?? "").trim()));
       });
     };
+    // An upload marked required on the group around it, not on its file box (Greenhouse: <div role="group"
+    // aria-labelledby="upload-label-resume" aria-required="true">, with the star in that label). Only a group holding
+    // this one file box speaks for it.
+    const uploadGroupRequired = (el: Element): boolean => {
+      const group = el.closest("[role='group']");
+      if (!group || group.querySelectorAll("input[type='file']").length !== 1) return false;
+      if (group.getAttribute("aria-required") === "true") return true;
+      return (group.getAttribute("aria-labelledby") ?? "").split(/\s+/).some((id) => id !== "" && markedRequired(document.getElementById(id)));
+    };
     const questionLabel = (el: Element): Element | null => {
       const input = el as HTMLInputElement;
       if (input.labels && input.labels.length > 0) return input.labels[0]!;
@@ -326,7 +335,8 @@ export async function readFields(page: FormRoot): Promise<FormField[]> {
         index,
         label: labelOf(el),
         kind: type,
-        required: input.required || el.getAttribute("aria-required") === "true" || /[*✱]\s*$/.test(rawLabel.trim()) || markedRequired(questionLabel(el)) || starBeside(el),
+        required:
+          input.required || el.getAttribute("aria-required") === "true" || /[*✱]\s*$/.test(rawLabel.trim()) || markedRequired(questionLabel(el)) || starBeside(el) || (type === "file" && uploadGroupRequired(el)),
         options: type === "select" ? Array.from((el as HTMLSelectElement).options).map((o) => clean(o.textContent)).filter(Boolean) : [],
         name: input.id || input.name || "",
         ...(hint ? { hint } : {}),
@@ -909,6 +919,7 @@ export async function refuseCookies(root: FormRoot): Promise<string> {
 /**
  * The required questions on a form that still have no answer, by their wording. Read
  * straight from the page as it stands, so it counts what the user typed by hand too.
+ * An empty upload says so, since a file is attached rather than typed.
  */
 export async function unanswered(page: FormRoot): Promise<string[]> {
   const fields = await readFields(page);
@@ -919,7 +930,7 @@ export async function unanswered(page: FormRoot): Promise<string[]> {
   // A tick-box question is answered when any one of its boxes is ticked, and unanswered as a whole when none is.
   const lists = tickLists(required);
   const inList = new Set(lists.flatMap((list) => list.boxes.map((b) => b.index)));
-  const out = required.filter((f) => gaps.has(f.index) && !inList.has(f.index)).map((f) => f.label);
+  const out = required.filter((f) => gaps.has(f.index) && !inList.has(f.index)).map((f) => (f.kind === "file" ? `${f.label} (a file to attach)` : f.label));
   for (const list of lists) if (list.boxes.every((b) => gaps.has(b.index))) out.push(list.question);
   return [...new Set(out)];
 }

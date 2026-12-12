@@ -1,7 +1,13 @@
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { createWriteStream, existsSync } from "node:fs";
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
+import os from "node:os";
 import path from "node:path";
+import { Readable, Transform } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import type { ReadableStream } from "node:stream/web";
+import { setTimeout as sleep } from "node:timers/promises";
 import { chromium, type Browser, type LaunchOptions } from "playwright-core";
 
 /**
@@ -29,13 +35,14 @@ const ownChromium = (env: NodeJS.ProcessEnv): string | null => {
   return named ? path.resolve(named) : null;
 };
 
-/** The Chromium Tukole starts: the one TUKOLE_CHROMIUM names, or Playwright's own. */
-export function chromiumPath(env: NodeJS.ProcessEnv = process.env): string {
-  return ownChromium(env) ?? chromium.executablePath();
-}
-
+/**
+ * Whether Tukole's Chromium is there to start. Playwright's own build counts only once it is marked complete: a
+ * download cut off while it unpacked (the app closed part way) leaves the program without that mark, and it would
+ * not start.
+ */
 export function chromiumInstalled(env: NodeJS.ProcessEnv = process.env): boolean {
-  return existsSync(chromiumPath(env));
+  const own = ownChromium(env);
+  return own ? existsSync(own) : chromiumBuild()?.complete === true;
 }
 
 /**
@@ -63,27 +70,71 @@ export async function launchChromium(visible = false, env: NodeJS.ProcessEnv = p
   return chromium.launch(launchOptions(visible, env));
 }
 
-/** playwright-core's own command line, for its browser installer: the copy Tukole loads, so the versions match. */
-function playwrightCli(): string {
-  const require = createRequire(import.meta.url);
-  return path.join(path.dirname(require.resolve("playwright-core/package.json")), "cli.js");
+const require = createRequire(import.meta.url);
+
+/** playwright-core's own folder: the copy Tukole loads, with its installer and its list of browser builds. */
+const PLAYWRIGHT_DIR = path.dirname(require.resolve("playwright-core/package.json"));
+
+/** playwright-core's own command line, for its browser installer. */
+const PLAYWRIGHT_CLI = path.join(PLAYWRIGHT_DIR, "cli.js");
+
+/** The parts of playwright-core's installer that say where its Chromium build comes from and where it goes. */
+interface PlaywrightInstaller {
+  registry: {
+    registry: { findExecutable(name: "chromium"): { directory?: string; executablePath(): string | undefined; downloadURLs?: string[] } | undefined };
+    registryDirectory: string;
+    browserDirectoryToMarkerFilePath(directory: string): string;
+  };
+  utils: {
+    extractZip(zip: string, options: { dir: string }): Promise<void>;
+    calculateSha1(text: string): string;
+    lock(file: string, options: { retries: { retries: number; factor: number }; lockfilePath: string; onCompromised: (err: Error) => void }): Promise<() => Promise<void>>;
+  };
+  getUserAgent(): string;
+}
+
+const playwrightInstaller = (): PlaywrightInstaller => require("playwright-core/lib/coreBundle") as PlaywrightInstaller;
+
+/** Where Playwright's Chromium build goes, and whether it is there and marked complete. */
+function chromiumBuild(): { directory: string; executable: string; marker: string; complete: boolean } | null {
+  const { registry } = playwrightInstaller();
+  const build = registry.registry.findExecutable("chromium");
+  const directory = build?.directory;
+  const executable = build?.executablePath();
+  if (!directory || !executable) return null;
+  const marker = registry.browserDirectoryToMarkerFilePath(directory);
+  return { directory, executable, marker, complete: existsSync(executable) && existsSync(marker) };
+}
+
+/** Progress bars write many times a second; a line every two seconds is enough. */
+const PROGRESS_EVERY_MS = 2000;
+
+/**
+ * Downloads Playwright's Chromium into Playwright's browsers folder, telling how it goes. Only the full Chromium is
+ * fetched: it runs hidden as well as in a window.
+ *
+ * On Node this runs Playwright's own installer with the same Node. That installer starts a second Node process of
+ * its own, which Claude Desktop's built-in Node cannot do: it is Electron, its process.execPath is the Claude app,
+ * and the app refuses to be started as Node, with or without ELECTRON_RUN_AS_NODE. So under Electron, Tukole
+ * downloads the same build from the same addresses into the same folder itself, in this process.
+ */
+export function installChromium(progress: (line: string) => void): Promise<void> {
+  return process.versions.electron ? downloadChromium(progress) : runPlaywrightInstaller(progress);
 }
 
 /** Terminal colour codes, which the installer writes even into a pipe. */
 const stripColours = (text: string): string => text.replace(/\u001b\[[0-9;]*m/g, "");
 
-/**
- * Downloads Playwright's Chromium into Playwright's browsers folder, telling how it goes. Only the full Chromium is
- * fetched (--no-shell): it runs hidden as well as in a window.
- */
-export function installChromium(progress: (line: string) => void): Promise<void> {
+/** Playwright's installer, run with the Node that runs Tukole. It also keeps two downloads from colliding. */
+function runPlaywrightInstaller(progress: (line: string) => void): Promise<void> {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [playwrightCli(), "install", "--no-shell", "chromium"], { stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(process.execPath, [PLAYWRIGHT_CLI, "install", "--no-shell", "chromium"], { stdio: ["ignore", "pipe", "pipe"] });
     let last = 0;
+    let said = "";
     const tell = (chunk: Buffer): void => {
       const line = stripColours(chunk.toString()).split(/\r|\n/).map((l) => l.trim()).filter(Boolean).at(-1);
-      // Progress bars write many times a second; a line every two seconds is enough.
-      if (line && Date.now() - last > 2000) {
+      if (line) said = line.slice(0, 300);
+      if (line && Date.now() - last > PROGRESS_EVERY_MS) {
         last = Date.now();
         progress(line.slice(0, 160));
       }
@@ -92,7 +143,127 @@ export function installChromium(progress: (line: string) => void): Promise<void>
     child.stderr.on("data", tell);
     child.on("error", reject);
     child.on("exit", (code) =>
-      code === 0 ? resolve() : reject(new BrowserMissing(`The Chromium download stopped (exit ${code}). Try again, or run: node "${playwrightCli()}" install --no-shell chromium`)),
+      code === 0
+        ? resolve()
+        : // What the installer said last goes with the error, for the server's log; the message is for the user.
+          reject(new BrowserMissing(`The download of Tukole's browser stopped before it finished. ${TRY_AGAIN}`, { cause: `Playwright's installer ended with code ${code}: ${said}` })),
     );
   });
+}
+
+/** A download is tried this many times, and given up when no byte comes for this long. */
+const DOWNLOAD_ATTEMPTS = 3;
+const STALL_MS = 60_000;
+
+/** What a failed download tells the user to do. */
+const TRY_AGAIN = "Check the internet connection and try again.";
+
+/**
+ * How long a download waits for another one into the same folder to finish: Playwright's own installer waits up to
+ * about ten minutes, with these steps.
+ */
+const LOCK_RETRIES = { retries: 20, factor: 1.27579 };
+
+const megabytes = (bytes: number): string => `${Math.round(bytes / 1_000_000)} MB`;
+
+/**
+ * Playwright's Chromium, downloaded in this process the way Playwright's installer does it: from the same
+ * addresses (PLAYWRIGHT_DOWNLOAD_HOST included), unpacked into the same folder, and marked complete and in use with
+ * the same files, so Playwright launches it and its own installer leaves it alone.
+ *
+ * It holds the same lock on the browsers folder as Playwright's installer, so it never unpacks into a folder that
+ * another download (Playwright's, or another copy of Tukole's) is writing to. Once it has the lock, a browser that
+ * the other download finished is kept as it is.
+ */
+async function downloadChromium(progress: (line: string) => void): Promise<void> {
+  const playwright = playwrightInstaller();
+  const { registry, utils } = playwright;
+  const build = chromiumBuild();
+  const urls = registry.registry.findExecutable("chromium")?.downloadURLs ?? [];
+  if (!build || urls.length === 0) throw new BrowserMissing(`Playwright has no Chromium download for this computer (${process.platform} ${process.arch}).`);
+  const { directory, executable, marker } = build;
+  let release: (() => Promise<void>) | null = null;
+  const work = await mkdtemp(path.join(os.tmpdir(), "tukole-chromium-"));
+  try {
+    await mkdir(registry.registryDirectory, { recursive: true });
+    release = await utils
+      .lock(registry.registryDirectory, {
+        retries: LOCK_RETRIES,
+        lockfilePath: path.join(registry.registryDirectory, "__dirlock"),
+        // Playwright's installer throws here, which in a server would stop it. A lock found stale only means a
+        // sleeping computer was slow to renew it, and the download goes on.
+        onCompromised: () => undefined,
+      })
+      .catch((err: unknown) => {
+        throw new BrowserMissing("Another download of the same browser is still running on this computer. Try again in a few minutes.", { cause: err });
+      });
+    if (existsSync(executable) && existsSync(marker)) return;
+    const zip = path.join(work, "chromium.zip");
+    await fetchWithRetries(urls, zip, playwright.getUserAgent(), progress);
+    progress("unpacking Chromium");
+    await rm(directory, { recursive: true, force: true });
+    try {
+      await utils.extractZip(zip, { dir: directory });
+      await chmod(executable, 0o755);
+      await writeFile(marker, "");
+    } catch (err) {
+      // Half a browser is no browser: the next try starts clean.
+      await rm(directory, { recursive: true, force: true });
+      throw err;
+    }
+    // Playwright's installer deletes the builds that no copy of playwright-core has listed here as its own.
+    const links = path.join(registry.registryDirectory, ".links");
+    await mkdir(links, { recursive: true });
+    await writeFile(path.join(links, utils.calculateSha1(PLAYWRIGHT_DIR)), PLAYWRIGHT_DIR);
+  } catch (err) {
+    if (err instanceof BrowserMissing) throw err;
+    const why = err instanceof Error ? err.message.split("\n")[0] : String(err);
+    throw new BrowserMissing(`The download of Tukole's browser did not finish (${why}). ${TRY_AGAIN}`, { cause: err });
+  } finally {
+    await release?.().catch(() => undefined);
+    await rm(work, { recursive: true, force: true });
+  }
+}
+
+/** Downloads from each address in turn, waiting a little longer before each new try so a busy server gets a rest. */
+async function fetchWithRetries(urls: string[], file: string, userAgent: string, progress: (line: string) => void): Promise<void> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await fetchToFile(urls[(attempt - 1) % urls.length]!, file, userAgent, progress);
+    } catch (err) {
+      if (attempt >= DOWNLOAD_ATTEMPTS) throw err;
+      await sleep(1000 * attempt);
+    }
+  }
+}
+
+async function fetchToFile(url: string, file: string, userAgent: string, progress: (line: string) => void): Promise<void> {
+  const stalled = new AbortController();
+  const timer = setTimeout(() => stalled.abort(new Error(`no data for ${STALL_MS / 1000} seconds`)), STALL_MS);
+  try {
+    // The file as it is, as Playwright's installer asks for it, so its stated length is the length that arrives.
+    const response = await fetch(url, { headers: { "user-agent": userAgent, "accept-encoding": "identity" }, signal: stalled.signal });
+    if (!response.ok || !response.body) {
+      await response.body?.cancel();
+      throw new Error(`the server answered ${response.status}`);
+    }
+    const total = Number(response.headers.get("content-length")) || 0;
+    let received = 0;
+    let told = 0;
+    const count = new Transform({
+      transform(chunk: Buffer, _encoding, next) {
+        received += chunk.length;
+        timer.refresh();
+        if (Date.now() - told > PROGRESS_EVERY_MS) {
+          told = Date.now();
+          progress(total > 0 ? `downloading Chromium: ${Math.floor((received * 100) / total)}% of ${megabytes(total)}` : `downloading Chromium: ${megabytes(received)}`);
+        }
+        next(null, chunk);
+      },
+    });
+    await pipeline(Readable.fromWeb(response.body as ReadableStream<Uint8Array>), count, createWriteStream(file));
+    if (total > 0 && received !== total) throw new Error(`it stopped at ${megabytes(received)} of ${megabytes(total)}`);
+  } finally {
+    clearTimeout(timer);
+  }
 }

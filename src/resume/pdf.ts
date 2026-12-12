@@ -16,7 +16,10 @@ export interface RenderedPdf {
  * the layout shows it, a list bullet reads as "• " and a wide gap within a line as a tab (pdf-text.ts).
  */
 export async function readPdf(data: Uint8Array): Promise<{ pages: number; text: string }> {
-  const { getDocument, OPS } = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  const { getDocument, GlobalWorkerOptions, OPS } = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  // Under Claude Desktop's built-in Node, an Electron process, pdf.js thinks it runs in a web page and must be told
+  // where its worker is. On plain Node it finds it by itself.
+  GlobalWorkerOptions.workerSrc ||= import.meta.resolve("pdfjs-dist/legacy/build/pdf.worker.mjs");
   // pdf.js takes ownership of the bytes it is given, so hand it a copy. Its fonts keep their names, which say bold.
   const doc = await getDocument({ data: new Uint8Array(data), useSystemFonts: true, fontExtraProperties: true, verbosity: 0 }).promise;
   try {
