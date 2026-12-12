@@ -133,7 +133,7 @@ after(async () => {
 });
 
 /** The tools that answer with data, and so send it as structured content with an output schema. */
-const DATA_TOOLS = ["ask_about_job", "check_resume", "find_jobs", "find_people", "get_job", "get_profile_facts", "list_applications", "setup", "tailor_resume"];
+const DATA_TOOLS = ["ask_about_job", "check_resume", "find_jobs", "find_people", "get_job", "get_profile_facts", "list_applications", "setup", "submit_application", "tailor_resume"];
 
 async function call(name: string, args: Record<string, unknown> = {}): Promise<{ ok: boolean; text: string; body: Record<string, any> }> {
   // The client checks each structured result against the tool's output schema, and throws when one does not match.
@@ -426,7 +426,11 @@ test("at most two applications at one company, counting the ones in the same mes
   const both = await call("submit_application", { job_ids: [3, 4], users_latest_message: "send both" });
   assert.ok(both.ok, both.text);
   assert.equal(both.body["results"].filter((r: { submitted: boolean }) => r.submitted).length, 1);
-  assert.match(both.body["results"].find((r: { submitted: boolean }) => !r.submitted)["note"], /at most 2 applications at one company/);
+  const held = both.body["results"].find((r: { submitted: boolean }) => !r.submitted);
+  assert.match(held["note"], /at most 2 applications at one company/);
+  // A mixed batch: the held one says it was not pressed and is not tracked; call() checks the text against the data.
+  assert.equal(held["button_pressed"], false);
+  assert.equal(held["in_the_tracker"], false);
   const third = await call("fill_application", { job_id: 4 });
   assert.equal(third.ok, false);
   assert.match(third.text, /at most 2/);

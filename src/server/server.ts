@@ -106,6 +106,20 @@ export interface Tukole {
 const FORM_TOOLS = new Set(["fill_application", "change_form_answer", "submit_application", "record_application"]);
 
 /** Tukole, with its folder made and its database open. Call close when done. */
+/**
+ * A tool's result as text for every client, and as data for the clients that read its output schema. The SDK turns a
+ * result off its schema into a protocol error, which would hide what was done (a form already sent): such a result
+ * still goes back whole, as text only, and the mismatch goes to the log.
+ */
+export function toolResult(name: string, result: unknown, outputSchema: { safeParse(value: unknown): { success: boolean } } | undefined, log: (text: string) => void): CallToolResult {
+  const text = JSON.stringify(result, null, 2);
+  if (outputSchema && !outputSchema.safeParse(result).success) {
+    log(`${name}: the result does not fit the tool's output schema; it was returned as text only`);
+    return { isError: true, content: [{ type: "text", text: `The result below is complete, but it does not fit this tool's declared shape, so it comes as text only:\n${text}` }] };
+  }
+  return { content: [{ type: "text", text }], ...(outputSchema ? { structuredContent: result as Record<string, unknown> } : {}) };
+}
+
 export async function createServer(options: ServerOptions): Promise<Tukole> {
   const { home, env } = options;
   await ensureHome(home);
@@ -164,8 +178,7 @@ export async function createServer(options: ServerOptions): Promise<Tukole> {
         };
         try {
           const result = FORM_TOOLS.has(name) ? await inFormTurn(() => definition.run(args, ctx)) : await definition.run(args, ctx);
-          // The same result as text for every client, and as data for the clients that read a tool's output schema.
-          return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }], ...(outputSchema ? { structuredContent: result } : {}) };
+          return toolResult(name, result, outputSchema, options.log ?? toServerLog);
         } catch (err) {
           // A refusal or a failure is a result the model reads and acts on, never a protocol error. An unexpected
           // failure is said in plain words, and its details go to the server's log.
