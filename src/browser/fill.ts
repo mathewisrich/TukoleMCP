@@ -446,7 +446,7 @@ async function fillHeld(
         const ownStatus = plan.answerKey === "authorized_to_work" ? (answers.get("work_status")?.value ?? "") : "";
         const option =
           sensitive || plan.answerKey === "employed_before"
-            ? (chooseOwnOption(plan.answerKey, field.options, answer.value) ?? (ownStatus ? chooseOwnOption("work_status", field.options, ownStatus) : null))
+            ? (chooseOwnOption(plan.answerKey, field.options, answer.value, field.label) ?? (ownStatus ? chooseOwnOption("work_status", field.options, ownStatus) : null))
             : chooseOption(field.options, answer.value);
         if (!option) {
           leave(
@@ -474,7 +474,7 @@ async function fillHeld(
           const offered = await listChoices(root, field.index);
           // A list of kinds of work status takes the user's own chosen sentence, when they have saved one.
           const status = plan.answerKey === "authorized_to_work" ? (answers.get("work_status")?.value ?? "") : "";
-          const same = chooseOwnOption(plan.answerKey, offered.choices, answer.value) ?? (status ? chooseOwnOption("work_status", offered.choices, status) : null);
+          const same = chooseOwnOption(plan.answerKey, offered.choices, answer.value, field.label) ?? (status ? chooseOwnOption("work_status", offered.choices, status) : null);
           if (same) picked = (await searchPick(root, field.index, same, { choose: ownChoice("", same) })).picked;
         }
         if (!picked) {

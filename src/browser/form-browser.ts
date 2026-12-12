@@ -641,7 +641,7 @@ export class FormBrowser {
    * the answers in `privateKeys` are left for them.
    */
   async fill(
-    job: { id: number; applyUrl: string; location?: string },
+    job: { id: number; applyUrl: string; location?: string; payCurrency?: string | null },
     answers: ReadonlyMap<string, { label: string; value: string }>,
     remembered: ReadonlyMap<string, string>,
     resumePath: string | null,
@@ -667,7 +667,7 @@ export class FormBrowser {
 
   private async fillOn(
     page: Page,
-    job: { id: number; applyUrl: string; location?: string },
+    job: { id: number; applyUrl: string; location?: string; payCurrency?: string | null },
     answers: ReadonlyMap<string, { label: string; value: string }>,
     remembered: ReadonlyMap<string, string>,
     resumePath: string | null,
@@ -758,7 +758,7 @@ export class FormBrowser {
       }
     })();
     const known = jobSystemAt(root.url(), this.options.jobSystemHosts) !== null;
-    const limits = { jobInUS: jobInUS(job.location ?? ""), privateKeys, ...(known ? {} : { unknownSite: site }) };
+    const limits = { jobInUS: jobInUS(job.location ?? "", { payCurrency: job.payCurrency ?? null }), privateKeys, ...(known ? {} : { unknownSite: site }) };
     const report = await fillForm(root, fields, answers, remembered, signal, resumePath, limits);
     // An answer can make the form show a further question. Look again, and fill only what was not there before.
     for (let pass = 0; pass < 2; pass++) {

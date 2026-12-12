@@ -46,6 +46,27 @@ function privateHeldBack(fields: SharedField[], report: readonly FilledField[], 
   });
 }
 
+/** Words that say what kind of thing is meant, never which job: "the engineer job" names a job by "engineer" alone. */
+const GENERIC_WORDS = new Set(["application", "applications", "role", "roles", "position", "job", "jobs", "form", "forms", "the", "and", "for", "with", "submit", "send", "apply", "senior", "junior", "staff", "lead", "principal", "remote", "hybrid", "full", "time", "part", "intern", "contract"]);
+const wordsOf = (text: string): string[] => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim().split(" ").filter((w) => w.length >= 3 && !GENERIC_WORDS.has(w));
+
+/**
+ * An open form, not passed, that the user's words name: by its job id ("job 1", "#1"), or by a word of its title or
+ * company that no passed job has ("Submit the engineer job" when only the designer job is passed).
+ */
+function namesAnotherForm(words: string, passed: readonly StoredJob[], others: readonly StoredJob[]): StoredJob | null {
+  if (others.length === 0) return null;
+  const said = new Set(wordsOf(words));
+  const numbers = [...words.matchAll(/(?:\bjob|\bnumber|\bno\.?|#)\s*(\d{1,6})\b/gi)].map((m) => Number(m[1]));
+  const passedIds = new Set(passed.map((job) => job.id));
+  const passedWords = new Set(passed.flatMap((job) => wordsOf(`${job.title} ${job.company}`)));
+  for (const job of others) {
+    if (numbers.includes(job.id) && !passedIds.has(job.id)) return job;
+    if (wordsOf(`${job.title} ${job.company}`).some((w) => said.has(w) && !passedWords.has(w))) return job;
+  }
+  return null;
+}
+
 /** Whether the fill put the approved resume into the form's file box: its report says "attached". */
 const attachedResume = (report: readonly { action: string; note: string }[]): boolean => report.some((f) => f.action === "filled" && /^attached /.test(f.note));
 
@@ -191,7 +212,25 @@ export const submitApplication = tool({
     const words = saysSubmit(users_latest_message, pages, jobs.map((job) => job.company));
     if (!words.ok) throw new Refusal(`Not submitted: ${words.why}.`);
     // The words decide which jobs go, not the call: "submit to Acme" sends only the job at Acme, "submit it" one job.
-    const said = namedInWords(users_latest_message, jobs.map((job) => job.company));
+    // They are read against every form open in this session, so words naming a form that was not passed stop the call.
+    const others = [...ctx.shown.keys()].filter((id) => !ids.includes(id)).flatMap((id) => ctx.store.job(id) ?? []);
+    const another = namesAnotherForm(users_latest_message, jobs, others);
+    if (another) {
+      throw new Refusal(`Not submitted: the user's message names ${another.title} at ${another.company} (job ${another.id}), which was not passed. Pass the job the message names, or ask the user which one they mean.`);
+    }
+    const said = namedInWords(users_latest_message, [...new Set([...jobs, ...others].map((job) => job.company))]);
+    // A company with two forms open is named by its company alone only when the words also say which (a word of one
+    // title) or say all of them ("both").
+    const saidWords = new Set(wordsOf(users_latest_message));
+    for (const company of said.companies) {
+      const atIt = [...jobs, ...others].filter((job) => job.company === company);
+      if (atIt.length < 2) continue;
+      const which = atIt.some((job) => wordsOf(job.title).some((w) => saidWords.has(w) && !atIt.some((o) => o !== job && wordsOf(o.title).includes(w))));
+      const all = said.count === atIt.length && atIt.every((job) => ids.includes(job.id));
+      if (!which && !all) {
+        throw new Refusal(`Not submitted: the user's message names ${company}, and ${atIt.length} forms at ${company} are open (${atIt.map((job) => `${job.title}, job ${job.id}`).join("; ")}). Ask the user which one they mean.`);
+      }
+    }
     const unnamed = said.companies.length > 0 ? jobs.filter((job) => !said.companies.includes(job.company)) : [];
     if (unnamed.length > 0) {
       throw new Refusal(

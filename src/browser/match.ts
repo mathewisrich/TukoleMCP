@@ -120,7 +120,8 @@ export function placeNamed(question: string): "us" | "none" | "other" {
     .replace(/\s+/g, " ");
   if (PLACE_WORD.test(l)) return "other";
   // Whatever follows "in", "within" or "from" must be the US or a word that is not a place ("in South Korea" is one).
-  for (const m of l.matchAll(/\b(?:in|within|inside|throughout|across|from)\s+([a-z0-9.'-]+)(?:\s+([a-z0-9.'-]+))?/g)) {
+  // "at our Toronto office" names a place as well as "in Toronto" does.
+  for (const m of l.matchAll(/\b(?:in|within|inside|throughout|across|from|at)\s+([a-z0-9.'-]+)(?:\s+([a-z0-9.'-]+))?/g)) {
     const first = m[1]!;
     const next = DETERMINER.has(first) ? (m[2] ?? "") : first;
     if (next !== "the-us" && !NOT_A_PLACE.has(next)) return "other";
@@ -135,8 +136,15 @@ const PROVINCE = /^(?:ab|bc|mb|nb|nl|ns|nt|nu|on|pe|qc|sk|yt)$/i;
 /** The US itself, as a job's location writes it. */
 const US_NAME = /^(?:the )?(?:united states(?: of america)?|u\.?s\.?a?\.?|america)$/i;
 
+/**
+ * State codes that are also countries' codes: "Toronto, CA" is Canada, "Tel Aviv, IL" Israel, "Bengaluru, KA, IN"
+ * India. One of these says the US only with a sign of it: a ZIP code, or pay in US dollars.
+ */
+const ALSO_A_COUNTRY = new Set(["AL", "AR", "AZ", "CA", "CO", "DE", "GA", "ID", "IL", "IN", "KY", "LA", "MA", "MD", "ME", "MN", "MO", "MS", "MT", "NC", "NE", "PA", "SC", "SD", "TN", "VA"]);
+
 /** Whether one place in a job's location is in the US: the US itself, or a city in a state ("Austin, TX", "Austin, Texas"). */
-function placeInUS(place: string): boolean {
+function placeInUS(place: string, usSign: boolean): boolean {
+  const zip = /\b\d{5}(?:-\d{4})?\b/.test(place);
   const parts = place
     .replace(/\b(?:remote|hybrid|on-?site|in[- ]office|based|anywhere in)\b/gi, " ")
     .replace(/\b\d{5}(?:-\d{4})?\b/g, " ")
@@ -148,7 +156,8 @@ function placeInUS(place: string): boolean {
   if (US_NAME.test(last)) return true;
   if (parts.length < 2 || parts.some((p) => PROVINCE.test(p))) return false;
   // A state written short, as US locations write it ("TX"), or in full; Georgia is also a country, so only "GA" says it.
-  if (/^[A-Z]{2}$/.test(last)) return STATES[last] !== undefined;
+  // "City, Region, IN" is a country's code after a region: a US place says "City, ST, US".
+  if (/^[A-Z]{2}$/.test(last)) return STATES[last] !== undefined && (!ALSO_A_COUNTRY.has(last) || (parts.length === 2 && (zip || usSign)));
   return last.toLowerCase() !== "georgia" && Object.values(STATES).some((s) => s.toLowerCase() === last.toLowerCase());
 }
 
@@ -157,9 +166,10 @@ function placeInUS(place: string): boolean {
  * or any place not known to be in the US is not. Only then does a work-authorization question that names no place
  * take the user's saved answers, which are about the US.
  */
-export function jobInUS(location: string): boolean {
+export function jobInUS(location: string, signs: { payCurrency?: string | null } = {}): boolean {
   const places = location.split(/\s*(?:;|\||\/|•|\n|\bor\b|\band\b)\s*/i).map((p) => p.trim()).filter(Boolean);
-  return places.length > 0 && places.every(placeInUS);
+  const usSign = signs.payCurrency === "USD";
+  return places.length > 0 && places.every((place) => placeInUS(place, usSign));
 }
 
 /**
@@ -357,7 +367,11 @@ const norm = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]+/g,
  * "I am not a protected veteran"), so each kind of answer has its own rule,
  * and a choice is taken only when exactly one fits.
  */
-export function chooseOwnOption(answerKey: string, options: readonly string[], answer: string): string | null {
+/** Words a longer Yes or No choice may add besides the question's own: "Yes, I am ...", "No, I do not ...". */
+const YES_FILLER: ReadonlySet<string> = new Set(["i", "m", "am", "will", "would", "do", "can", "be", "to", "the", "a", "an", "in", "so"]);
+const NO_FILLER: ReadonlySet<string> = new Set([...YES_FILLER, "not", "don", "t", "won"]);
+
+export function chooseOwnOption(answerKey: string, options: readonly string[], answer: string, question = ""): string | null {
   const wanted = norm(answer);
   if (wanted === "") return null;
   const only = (fits: (option: string) => boolean): string | null => {
@@ -418,7 +432,16 @@ export function chooseOwnOption(answerKey: string, options: readonly string[], a
   }
   // Yes or no: "Yes" also fits "Yes, I am authorized to work", but never a choice whose further words claim a status the
   // user's Yes or No did not say ("Yes, I am a U.S. citizen or permanent resident", "No, I hold a green card").
-  if (wanted === "yes" || wanted === "no") return only((o) => o === wanted || (o.startsWith(`${wanted} `) && !CLAIMS_STATUS.test(o.slice(wanted.length))));
+  if (wanted === "yes" || wanted === "no") {
+    // Every choice that starts with the word counts, a blocked one too, so a second Yes is never hidden. A longer one
+    // is taken only when it is the only one and adds nothing but the question's own words.
+    const starting = options.filter((o) => norm(o).startsWith(`${wanted} `));
+    if (starting.length !== 1) return null;
+    const asked = new Set(norm(question).split(" "));
+    const filler = wanted === "no" ? NO_FILLER : YES_FILLER;
+    const rest = norm(starting[0]!).slice(wanted.length).trim().split(" ");
+    return rest.every((word) => asked.has(word) || filler.has(word)) && !CLAIMS_STATUS.test(` ${rest.join(" ")}`) ? starting[0]! : null;
+  }
   return null;
 }
 

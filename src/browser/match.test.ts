@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { chooseOption, chooseOwnOption, isPrivateQuestion, PERSON_CHECK_LEFT, planField, resumeField, type FormField } from "./match.ts";
+import { chooseOption, chooseOwnOption, isPrivateQuestion, jobInUS, PERSON_CHECK_LEFT, planField, resumeField, type FormField } from "./match.ts";
 
 const field = (label: string, kind = "text", options: string[] = []): FormField => ({ index: 0, label, kind, required: false, options });
 /** A job in the US: a work-authorization question that names no place is then about the US. */
@@ -53,7 +53,7 @@ test("gender and veteran status use the user's own answers; other personal quest
 });
 
 test("a choice is taken for the user's own answer only when exactly one says the same", () => {
-  assert.equal(chooseOwnOption("authorized_to_work", ["Yes, I am authorized", "No"], "Yes"), "Yes, I am authorized");
+  assert.equal(chooseOwnOption("authorized_to_work", ["Yes, I am authorized", "No"], "Yes", "Are you authorized to work in the United States?"), "Yes, I am authorized");
   assert.equal(chooseOwnOption("requires_sponsorship", ["Yes", "No"], "yes"), "Yes");
   assert.equal(chooseOwnOption("requires_sponsorship", ["Yes, now", "Yes, in the future", "No"], "Yes"), null);
   assert.equal(chooseOwnOption("veteran", ["I am a protected veteran", "I am not a protected veteran", "I don't wish to answer"], "No"), "I am not a protected veteran");
@@ -430,4 +430,31 @@ test("a robot check is never planned, whatever its box", () => {
   // "Human resources" is not a check that a person is there.
   const hr = planField(field("Human resources contact email", "text"), US_JOB);
   assert.notEqual(hr.action === "leave" ? hr.reason : null, PERSON_CHECK_LEFT);
+});
+
+test("a state code that is also a country's code says the US only with a sign of it", () => {
+  for (const place of ["Bengaluru, KA, IN", "Berlin, BE, DE", "Toronto, CA", "Tel Aviv, IL", "Toronto, ON", "London, UK"]) assert.equal(jobInUS(place), false, place);
+  for (const place of ["Austin, TX", "New York, NY", "Seattle, WA", "Austin, TX, US", "San Francisco, CA 94105", "Chicago, IL, United States"]) assert.equal(jobInUS(place), true, place);
+  // "San Francisco, CA" alone could be Canada's code: pay in US dollars settles it.
+  assert.equal(jobInUS("San Francisco, CA"), false);
+  assert.equal(jobInUS("San Francisco, CA", { payCurrency: "USD" }), true);
+  assert.equal(jobInUS("Toronto, CA", { payCurrency: "CAD" }), false);
+});
+
+test("a longer Yes or No choice is taken only when it is the only one and repeats the question", () => {
+  const q = "Are you legally authorized to work in the United States?";
+  assert.equal(chooseOwnOption("authorized_to_work", ["Yes, I am authorized to work in the United States", "No"], "Yes", q), "Yes, I am authorized to work in the United States");
+  for (const options of [
+    ["Yes, I am authorized to work in the U.S. for any employer", "Yes, but I will require sponsorship now or in the future", "No"],
+    ["Yes - citizen", "Yes - permanent resident", "Yes - other", "No"],
+    ["Yes, without restrictions", "No"],
+    ["Yes, I hold an Employment Authorization Document", "No"],
+  ]) assert.equal(chooseOwnOption("authorized_to_work", options, "Yes", q), null, options.join(" | "));
+  assert.equal(chooseOwnOption("requires_sponsorship", ["Yes", "No, I am a U.S. citizen or permanent resident", "No, I have permanent work authorization"], "No", "Will you require sponsorship?"), null);
+  // Without the question, only a plain Yes or No is taken.
+  assert.equal(chooseOwnOption("authorized_to_work", ["Yes, I am authorized to work in the United States", "No"], "Yes"), null);
+});
+
+test("a work-authorization question about another office names a place", () => {
+  assert.equal(planField(field("Are you authorized to work at our Toronto office?", "select", ["Yes", "No"]), US_JOB).action, "leave");
 });
