@@ -7,7 +7,7 @@ import type { BrowserStatus } from "../../browser/download.ts";
 import { CHROMIUM_SIZE } from "../../browser/launch.ts";
 import { readPdf } from "../../resume/pdf.ts";
 import { PROTECTED_ANSWER_KEYS, shareableResume, touchesProtectedTopic } from "../../safety/privacy.ts";
-import { isEmptyProfile, parseFacts, templateTail, type Profile } from "../../store/facts.ts";
+import { formAnswersLines, isEmptyProfile, parseFacts, templateTail, type Profile } from "../../store/facts.ts";
 import { proposeFacts } from "../../store/facts-import.ts";
 import { checkImportFile } from "../../store/import-file.ts";
 import { saysApprove } from "../../safety/submit-words.ts";
@@ -288,19 +288,20 @@ export const importProfile = tool({
 /** The kind of a proposal whose lines were never shown in the chat. */
 const UNSHOWN = "facts-unshown";
 
-/** A proposal's text without any "form answers" section, and how many lines were left out. */
-function withoutFormAnswers(text: string): { text: string; dropped: number } {
-  const kept: string[] = [];
-  let skipping = false;
+/**
+ * A proposal's text without its form answers, and how many of their lines were left out. Which lines those are is
+ * decided by the facts file's own reader (formAnswersLines), so what is left out here is exactly what Tukole would
+ * read as form answers, whatever level or wording the heading has.
+ */
+export function withoutFormAnswers(text: string): { text: string; dropped: number } {
+  const answers = new Map(formAnswersLines(text).map((l) => [l.line, l.heading]));
   let dropped = 0;
-  for (const line of text.split("\n")) {
-    if (/^##\s/.test(line)) skipping = /^##\s+(?:private\s*[:\-–]\s*|\[private\]\s*)?form answers\s*#*\s*$/i.test(line.trim());
-    if (skipping) {
-      if (line.trim() !== "" && !/^##\s/.test(line)) dropped++;
-      continue;
-    }
-    kept.push(line);
-  }
+  const kept = text.split(/\r?\n/).filter((line, i) => {
+    const heading = answers.get(i + 1);
+    if (heading === undefined) return true;
+    if (!heading && line.trim() !== "") dropped++;
+    return false;
+  });
   return { text: kept.join("\n"), dropped };
 }
 
@@ -343,7 +344,9 @@ export const approveProfileImport = tool({
     if (backup) await copyFile(ctx.home.factsFile, backup);
     const replace = isEmptyProfile(before) && before.answers.size === 0 && before.blocked.length === 0;
     const next = replace
-      ? `${content.trimEnd()}\n\n${/form answers/i.test(content) ? "" : templateTail()}`
+      ? // The import's own answers were left out above, so the starter's answers part comes back. A role titled "Form
+        // Answers Specialist" is a role and does not stand for it.
+        `${content.trimEnd()}\n\n${formAnswersLines(content).length > 0 ? "" : templateTail()}`
       : `${current.trimEnd()}\n\n<!-- Added from an import on ${now.toISOString().slice(0, 10)} (proposal ${proposal_id}) -->\n${content.replace(/^# .*\n/, "").replace(/^\s*<!--[\s\S]*?-->\s*/m, "").replace(/<!-- tukole:facts v1 -->\n?/, "")}`;
     await writeFile(ctx.home.factsFile, next.replace(/\n{3,}/g, "\n\n"));
     ctx.store.markProposalApplied(proposal_id, now);

@@ -20,9 +20,16 @@ import { withoutAccents } from "../strings.ts";
  *   ## Anything else                one fact per line
  *
  * A fact is a line that starts with "- ". Plain paragraphs are notes to the
- * reader and are not facts. Anything under a heading with "private" in it, and
- * any line that starts with "- [private]", stays on this machine: it is never in
- * a tool result, so it never reaches a model.
+ * reader and are not facts, except under "Do not contact", where each line is a
+ * company. Anything under a heading with "private" in it, and any line marked
+ * "[private]", stays on this machine: it is never in a tool result, so it never
+ * reaches a model.
+ *
+ * A heading is read at any level ("#" to "######"), and as the ways people write
+ * one by hand: a whole line in bold, and, when it says private, a line underlined
+ * with "---", "##" with no space, or a short or colon-ended line ("Private notes:").
+ * A private heading holds everything down to the next heading of the same or a
+ * higher level, and a bullet indented under a private bullet is private too.
  */
 
 export const FACTS_TEMPLATE = `# My facts
@@ -113,6 +120,8 @@ export interface Profile {
   privateAnswers: Set<string>;
   /** Companies Tukole finds nobody at and drafts nothing for: the current employer and the "Do not contact" list. */
   blocked: string[];
+  /** The companies typed under "Do not contact", with or without a dash. */
+  doNotContact: string[];
   /** How many lines are marked private (form answers not counted). */
   privateCount: number;
   /** Lines Tukole could not read as meant, said plainly so the user can fix them. */
@@ -121,13 +130,24 @@ export interface Profile {
 
 type Kind = "contact" | "work" | "project" | "education" | "skills" | "additional" | "blocked" | "answers" | "other";
 
+/** A role, project or school heading. It names a job or a place, so the words after its prefix decide nothing else. */
+const NAMED_KINDS: readonly (readonly [Kind, RegExp])[] = [
+  ["work", /^(work|experience|job|role|employment)\s*:/i],
+  ["project", /^projects?\s*:/i],
+  ["education", /^education\s*:/i],
+];
+const isNamed = (kind: Kind): boolean => kind === "work" || kind === "project" || kind === "education";
+
+/**
+ * What a heading holds, decided by its prefix first. "Work: Form Answers Specialist | Initech" is a job. Any other
+ * heading that says "form answers", or "answers" with "form" or "application", is the user's saved form answers, however
+ * it is typed: "Private: form answers", "Form answers:", "My form answers", "Form answers (private)", "Application answers".
+ * The approve tool leaves the same sections out of an import (formAnswersLines).
+ */
 function kindOf(heading: string): Kind {
   const h = heading.trim();
-  // Only the heading itself, "Private: form answers": a role titled "Form Answers Specialist" is a job.
-  if (/^(?:private\s*[:\-–]\s*|\[private\]\s*)?form answers$/i.test(h)) return "answers";
-  if (/^(work|experience|job|role|employment)\s*:/i.test(h)) return "work";
-  if (/^projects?\s*:/i.test(h)) return "project";
-  if (/^education\s*:/i.test(h)) return "education";
+  for (const [kind, pattern] of NAMED_KINDS) if (pattern.test(h)) return kind;
+  if (/\bform\s+answers\b/i.test(h) || (/\banswers\b/i.test(h) && /\b(?:forms?|applications?)\b/i.test(h))) return "answers";
   if (/^(contact|about me|basics)\b/i.test(h)) return "contact";
   if (/^(technical\s+)?skills\b/i.test(h)) return "skills";
   if (/^additional\b/i.test(h)) return "additional";
@@ -183,8 +203,9 @@ const BULLET = /^ {0,2}[-*•]\s+(.*)$/;
 /**
  * The private mark, the ways people write it: "[private]" or "(private)" anywhere in the line, with spaces inside
  * or bold around it, or "private:" at the start. "My salary is 85k [private]" is as private as "[private] My salary".
+ * Some editors save the brackets escaped, "\[private\]": that is the mark too.
  */
-const MARK = String.raw`[*_]{0,2}[\[(]\s*private\s*[\])][*_]{0,2}`;
+const MARK = String.raw`[*_]{0,2}\\?[\[(]\s*private\s*\\?[\])][*_]{0,2}`;
 const PRIVATE_MARK = new RegExp(MARK, "i");
 const PRIVATE_MARKS = new RegExp(String.raw`\s*${MARK}\s*`, "gi");
 const PRIVATE_LEAD = /^[*_]{0,2}private[*_]{0,2}\s*[:–-]\s*/i;
@@ -216,21 +237,247 @@ function keyValue(text: string): { label: string; value: string } | null {
 
 const parts = (heading: string): string[] => heading.replace(/^[^:]*:/, "").split("|").map((p) => p.trim());
 
-interface Section {
+interface Item {
+  text: string;
+  isPrivate: boolean;
+  line: number;
+  ownId: string | null;
+}
+
+interface RawSection {
   heading: string;
   kind: Kind;
   isPrivate: boolean;
   line: number;
+  /** 1 to 6, as the number of "#" says. */
+  level: number;
+  items: Item[];
+}
+
+interface Section extends RawSection {
   id: string;
-  items: { text: string; isPrivate: boolean; line: number; ownId: string | null }[];
+}
+
+/**
+ * Whether a heading makes what is under it private. A job, school or project heading names a place ("Private Duty
+ * Nurse", "Private University"): it is private only when marked. Any other heading with the word "private" in it is
+ * private, whatever follows the word.
+ */
+const headingIsPrivate = (title: string, kind: Kind): boolean => (isNamed(kind) ? PRIVATE_MARK.test(title) || PRIVATE_LEAD.test(title) : /\bprivate\b/i.test(title));
+
+/** A heading that reads like the user's form answers but is not read as them ("My answers", "Private answers"). */
+const looksLikeAnswers = (title: string): boolean => /\banswers?\b/i.test(title) && !/\binterview/i.test(title);
+
+/** One line of the file as Tukole reads it. */
+type Line =
+  | { role: "blank" }
+  | { role: "heading"; level: number; title: string }
+  | { role: "underline" }
+  | { role: "bullet"; indent: number; text: string }
+  | { role: "text"; text: string };
+
+/** "## Title", "#Title", "## Title ##". Seven "#" is not a heading. */
+const ATX = /^ {0,3}(#{1,6})(?!#)([ \t]*)(.*?)[ \t]*#*[ \t]*$/;
+/** The line under an underlined heading: "===" for one "#", "---" for two. */
+const UNDERLINE = /^ {0,3}(={3,}|-{3,})[ \t]*$/;
+/** A whole line in bold, read as a heading: "**Private notes**", "__Notes:__". */
+const BOLD_LINE = /^ {0,3}(\*\*|__)(?=\S)(.+?)(?<=\S)\1[ \t]*:?[ \t]*$/;
+/** A whole line in italics. */
+const ITALIC_LINE = /^ {0,3}([*_])(?=\S)(.+?)(?<=\S)\1[ \t]*:?[ \t]*$/;
+/** Levels below Markdown's six: a bold line, then a plain line that says private. */
+const BOLD_LEVEL = 7;
+const PLAIN_LEVEL = 8;
+
+/** Each line's text with comments taken out. Comments are notes to the reader, never facts. */
+function visibleText(markdown: string): string[] {
+  let inComment = false;
+  return markdown.split(/\r?\n/).map((raw) => {
+    let text = raw;
+    if (inComment) {
+      const end = text.indexOf("-->");
+      if (end < 0) return "";
+      inComment = false;
+      text = text.slice(end + 3);
+    }
+    text = text.replace(/<!--[\s\S]*?-->/g, "");
+    const open = text.indexOf("<!--");
+    if (open >= 0) {
+      inComment = true;
+      text = text.slice(0, open);
+    }
+    return text;
+  });
+}
+
+function classify(texts: readonly string[]): Line[] {
+  const lines: Line[] = [];
+  for (let i = 0; i < texts.length; i++) {
+    const text = texts[i]!;
+    if (text.trim() === "") {
+      lines.push({ role: "blank" });
+      continue;
+    }
+    const atx = ATX.exec(text);
+    // Without the space Markdown reads no heading ("#1 in sales"), so "##Private notes" is read as one only when it
+    // says private: reading it can then only keep more on this computer.
+    if (atx && atx[3] !== "" && (atx[2] !== "" || headingIsPrivate(atx[3]!, kindOf(atx[3]!)))) {
+      lines.push({ role: "heading", level: atx[1]!.length, title: atx[3]! });
+      continue;
+    }
+    const bullet = BULLET.exec(text);
+    if (bullet) {
+      lines.push({ role: "bullet", indent: text.length - text.trimStart().length, text: bullet[1]! });
+      continue;
+    }
+    // An underlined heading, "Private notes" over "-----", is read when it says private. A rule under any other line
+    // changes nothing, as before, and neither does one under a line that carries the mark: "[private] Soylent Co"
+    // over "---" is a marked line followed by a rule, so the company stays on the Do not contact list.
+    const under = UNDERLINE.exec(texts[i + 1] ?? "");
+    const title = text.trim();
+    if (under && !/^ {4}/.test(text) && !PRIVATE_MARK.test(title) && headingIsPrivate(title, kindOf(title))) {
+      lines.push({ role: "heading", level: under[1]!.startsWith("=") ? 1 : 2, title }, { role: "underline" });
+      i++;
+      continue;
+    }
+    lines.push({ role: "text", text });
+  }
+  return lines;
+}
+
+const normal = (text: string): string => text.replace(/\s+/g, " ").trim().toLowerCase();
+/** The starter file's own lines under a heading, so they are never read as the user's. */
+function starterLines(heading: string): Set<string> {
+  const lines = FACTS_TEMPLATE.split("\n");
+  const out = new Set<string>();
+  for (const line of lines.slice(lines.indexOf(`## ${heading}`) + 1)) {
+    if (line.startsWith("## ")) break;
+    if (line.trim() !== "") out.add(normal(line));
+  }
+  return out;
+}
+const STARTER_DO_NOT_CONTACT = starterLines("Do not contact");
+
+/** A plain line under "Do not contact": a company, unless it is the starter file's own words or has no letter in it. */
+function companyLine(text: string): Item | null {
+  if (STARTER_DO_NOT_CONTACT.has(normal(text))) return null;
+  let name = text.trim().replace(/^\d+[.)]\s+/, "").replace(/^(\*\*|__)(.+)\1$/, "$2");
+  const isPrivate = PRIVATE_LEAD.test(name) || PRIVATE_MARK.test(name);
+  name = name.replace(PRIVATE_LEAD, "").replace(PRIVATE_MARKS, " ").trim();
+  return /[\p{L}\p{N}]/u.test(name) ? { text: name, isPrivate, line: 0, ownId: null } : null;
+}
+
+interface Walk {
+  sections: RawSection[];
+  /** For each line, from 0: the index of the section it is in, or null before the first. */
+  sectionOf: (number | null)[];
+  /** The lines, from 0, that are headings or a heading's underline. */
+  headingLines: Set<number>;
+  notes: string[];
+}
+
+/**
+ * Reads the file's lines into sections. A "##" heading, a role, project, school, contact, skills, "Do not contact" or
+ * form answers heading at any level, or another heading at the level of the section it follows starts a section. A
+ * deeper heading ("### Highlights" under a job) keeps the section it is in. Privacy runs by level: a private heading
+ * holds everything down to the next heading of the same or a higher level, whichever section it falls in.
+ */
+function walk(markdown: string): Walk {
+  const lines = classify(visibleText(markdown));
+  const sections: RawSection[] = [];
+  const sectionOf: (number | null)[] = [];
+  const headingLines = new Set<number>();
+  const notes: string[] = [];
+  let current: RawSection | null = null;
+  let privatePart: { level: number; line: number; noted: boolean } | null = null;
+  /** The bullets above this one in an indented list, to say whether one it sits under is private. */
+  let parents: { indent: number; isPrivate: boolean }[] = [];
+
+  const heading = (level: number, title: string, line: number): void => {
+    if (privatePart && level <= privatePart.level) privatePart = null;
+    const kind = level <= 6 ? kindOf(title) : "other";
+    const isPrivate = level <= 6 ? headingIsPrivate(title, kind) : SAYS_PRIVATE.test(title) || PRIVATE_MARK.test(title);
+    if (isPrivate && !privatePart) privatePart = { level, line, noted: false };
+    parents = [];
+    // Said by line number only: a heading may say what the user keeps private.
+    const answersLike = !isNamed(kindOf(title)) && (kindOf(title) === "answers" || looksLikeAnswers(title));
+    if (answersLike && kind !== "answers") {
+      notes.push(
+        `line ${line}: this heading is not read as your form answers, so Tukole does not type the lines under it into forms; name it "## Private: form answers" to have them used` +
+          (privatePart ? "" : ". Until then the chat app can see them"),
+      );
+    }
+    if (level > 6) return;
+    const starts = kind !== "other" || level === 2 || (current !== null && level > 1 && level <= current.level);
+    if (!starts) return;
+    if (privatePart && privatePart.level === 1 && privatePart.line !== line && !privatePart.noted) {
+      privatePart.noted = true;
+      notes.push(`line ${privatePart.line}: this heading has one "#" and says private, so everything below it stays on this computer, the "##" parts under it too, down to the next heading with one "#"`);
+    }
+    current = { heading: title, kind, isPrivate: privatePart !== null, line, level, items: [] };
+    sections.push(current);
+  };
+
+  lines.forEach((l, i) => {
+    const line = i + 1;
+    if (l.role === "heading") {
+      heading(l.level, l.title, line);
+      headingLines.add(i);
+    } else if (l.role === "underline") {
+      headingLines.add(i);
+    } else if (l.role === "bullet" && current) {
+      while (parents.length > 0 && parents.at(-1)!.indent >= l.indent) parents.pop();
+      let item = l.text.trim();
+      const isPrivate = PRIVATE_LEAD.test(item) || PRIVATE_MARK.test(item) || privatePart !== null || (parents.at(-1)?.isPrivate ?? false);
+      parents.push({ indent: l.indent, isPrivate });
+      item = item.replace(PRIVATE_LEAD, "").replace(PRIVATE_MARKS, " ").trim();
+      // The word without the mark: say so by line number only, so the user can mark it before the model sees it.
+      // Form answers and the "Do not contact" list never reach the model, so they need no mark.
+      const shown = current.kind !== "answers" && current.kind !== "blocked";
+      if (shown && !isPrivate && !current.isPrivate && SAYS_PRIVATE.test(item)) {
+        notes.push(`line ${line}: has the word "private" but no mark, so the chat app can see it; start it with "[private]" to keep it on this computer`);
+      }
+      const own = OWN_ID.exec(item);
+      if (own) item = item.slice(0, own.index).trim();
+      if (item !== "") current.items.push({ text: item, isPrivate, line, ownId: own?.[1] ?? null });
+    } else if (l.role === "text") {
+      // "One per line", as the starter file says: a company typed without a dash is still on the list.
+      if (current?.kind === "blocked") {
+        const company = companyLine(l.text);
+        if (company) current.items.push({ ...company, isPrivate: company.isPrivate || privatePart !== null, line });
+      } else {
+        const text = l.text.trim();
+        const bold = BOLD_LINE.exec(text);
+        // "_Private notes_": "_" is a word character, so the word is looked for with the emphasis marks taken off.
+        const saysPrivate = SAYS_PRIVATE.test(text.replace(/[*_]+/g, " ")) || PRIVATE_MARK.test(text);
+        if (bold) {
+          heading(BOLD_LEVEL, bold[2]!.replace(/:\s*$/, ""), line);
+          headingLines.add(i);
+        } else if (saysPrivate && (text.endsWith(":") || ITALIC_LINE.test(text) || text.split(/\s+/).length <= 4)) {
+          // "Private notes:", "_Private_", "Keep these private": a plain line that names a private part is read as its
+          // heading. Any other plain line is a note to the reader, as before.
+          heading(PLAIN_LEVEL, text.replace(/^[*_]+(?=\S)|(?<=\S)[*_]+(?=:?\s*$)/g, ""), line);
+          headingLines.add(i);
+        }
+      }
+    }
+    sectionOf.push(current ? sections.length - 1 : null);
+  });
+  return { sections, sectionOf, headingLines, notes };
+}
+
+/**
+ * The lines of a facts file that are the user's form answers: each answers heading and every line under it, from 1,
+ * read the same way parseFacts reads them. approve_profile_import leaves them out of an import.
+ */
+export function formAnswersLines(markdown: string): { line: number; heading: boolean }[] {
+  const { sections, sectionOf, headingLines } = walk(markdown);
+  return sectionOf.flatMap((s, i) => (s !== null && sections[s]!.kind === "answers" ? [{ line: i + 1, heading: headingLines.has(i) }] : []));
 }
 
 /** Reads the facts file. Never throws on a badly written line: it is skipped and named in `notes`. */
 export function parseFacts(markdown: string): Profile {
-  const sections: Section[] = [];
-  const notes: string[] = [];
-  let inComment = false;
-  let current: Section | null = null;
+  const read = walk(markdown);
+  const notes = read.notes;
   const usedIds = new Set<string>();
   const uniqueId = (base: string): string => {
     let id = base;
@@ -238,54 +485,17 @@ export function parseFacts(markdown: string): Profile {
     usedIds.add(id);
     return id;
   };
-  markdown.split(/\r?\n/).forEach((raw, i) => {
-    const line = i + 1;
-    let text = raw;
-    if (inComment) {
-      const end = text.indexOf("-->");
-      if (end < 0) return;
-      inComment = false;
-      text = text.slice(end + 3);
-    }
-    // Comments are notes to the reader, never facts.
-    text = text.replace(/<!--[\s\S]*?-->/g, "");
-    const open = text.indexOf("<!--");
-    if (open >= 0) {
-      inComment = true;
-      text = text.slice(0, open);
-    }
-    const heading = /^##\s+(.+?)\s*#*\s*$/.exec(text);
-    if (heading) {
-      const title = heading[1]!;
-      const kind = kindOf(title);
-      const base = kind === "work" || kind === "project" ? slug(parts(title)[kind === "work" ? 1 : 0] || parts(title)[0] || title) : slug(title);
-      // A job, school or project heading names a place ("Private Duty Nurse", "Private University"): it is private only
-      // when marked. Any other heading with the word "private" in it is private, whatever follows the word.
-      const named = kind === "work" || kind === "education" || kind === "project";
-      const isPrivate = named ? PRIVATE_MARK.test(title) || PRIVATE_LEAD.test(title) : /\bprivate\b/i.test(title);
-      current = { heading: title, kind, isPrivate, line, id: uniqueId(base), items: [] };
-      sections.push(current);
-      return;
-    }
-    const bullet = BULLET.exec(text);
-    if (!bullet || !current) return;
-    let item = bullet[1]!.trim();
-    const isPrivate = PRIVATE_LEAD.test(item) || PRIVATE_MARK.test(item);
-    item = item.replace(PRIVATE_LEAD, "").replace(PRIVATE_MARKS, " ").trim();
-    // The word without the mark: say so by line number only, so the user can mark it before the model sees it.
-    if (!isPrivate && !current.isPrivate && SAYS_PRIVATE.test(item)) {
-      notes.push(`line ${line}: has the word "private" but no mark, so the chat app can see it; start it with "[private]" to keep it on this computer`);
-    }
-    const own = OWN_ID.exec(item);
-    if (own) item = item.slice(0, own.index).trim();
-    if (item === "") return;
-    current.items.push({ text: item, isPrivate, line, ownId: own?.[1] ?? null });
+  const sections: Section[] = read.sections.map((s) => {
+    const title = s.heading;
+    const base = s.kind === "work" || s.kind === "project" ? slug(parts(title)[s.kind === "work" ? 1 : 0] || parts(title)[0] || title) : slug(title);
+    return { ...s, id: uniqueId(base) };
   });
 
   const contact: Record<string, string> = {};
   const answers = new Map<string, { label: string; value: string }>();
   const facts: Fact[] = [];
   const blocked: string[] = [];
+  const doNotContact: string[] = [];
   const master: MasterResume = { basics: { name: "", contacts: [] }, education: [], experience: [], projects: [], skills: [], additional: [] };
   let privateCount = 0;
   const privateAnswers = new Set<string>();
@@ -326,15 +536,18 @@ export function parseFacts(markdown: string): Profile {
         }
         const key = keyFor(ANSWER_KEYS, kv.label);
         if (!key) {
-          if (kv.value !== "") notes.push(`line ${it.line}: Tukole does not know which form question "${kv.label}" answers, so it is not used`);
+          // By line number only: what the user typed here never reaches a model, in a note either.
+          if (kv.value !== "") notes.push(`line ${it.line}: Tukole does not know which form question this line answers, so it is not used`);
           continue;
         }
-        setAnswer(key, kv.label, kv.value, s.isPrivate || it.isPrivate);
+        // The form answers never go to a model, whatever their heading says, so every one of them is held back.
+        setAnswer(key, kv.label, kv.value, true);
       }
       continue;
     }
     if (s.kind === "blocked") {
       for (const it of s.items) blocked.push(it.text);
+      doNotContact.push(...s.items.map((it) => it.text));
       continue;
     }
     if (s.kind === "skills") {
@@ -418,12 +631,32 @@ export function parseFacts(markdown: string): Profile {
   const employer = answers.get("current_company")?.value;
   if (employer) blocked.push(employer);
 
-  return { contact, master, facts, answers, privateAnswers, blocked: [...new Set(blocked.map((b) => b.trim()).filter(Boolean))], privateCount, notes };
+  return {
+    contact,
+    master,
+    facts,
+    answers,
+    privateAnswers,
+    blocked: [...new Set(blocked.map((b) => b.trim()).filter(Boolean))],
+    doNotContact,
+    privateCount,
+    notes,
+  };
 }
 
-/** True when the file says nothing about the user yet: the template, untouched. */
+/**
+ * True when the file says nothing about the user yet: the template, untouched. A "Do not contact" list or an
+ * "Additional" line is something the user typed, so a file holding only that is not empty, and an import never
+ * replaces it.
+ */
 export function isEmptyProfile(profile: Profile): boolean {
-  return profile.facts.length === 0 && Object.keys(profile.contact).length === 0 && profile.master.skills.length === 0;
+  return (
+    profile.facts.length === 0 &&
+    Object.keys(profile.contact).length === 0 &&
+    profile.master.skills.length === 0 &&
+    profile.master.additional.length === 0 &&
+    profile.doNotContact.length === 0
+  );
 }
 
 /** The facts a chat model may see: not marked private and not about a private answer. */
