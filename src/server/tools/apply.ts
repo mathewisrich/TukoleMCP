@@ -72,8 +72,11 @@ function sayShort(word: string, titleWord: string): boolean {
   return common >= 6;
 }
 
-/** The nouns an order ends on: "submit it", "the Acme application". Reading stops there unless "to Acme" and the like follow. */
-const ORDER_NOUNS = new Set(["it", "them", "both", "all", "everything", "one", "ones", "application", "applications", "app", "apps", "form", "forms"]);
+/**
+ * The nouns an order ends on: "submit it", "the Acme application". Reading stops there unless "to Acme" and the like
+ * follow. "both", "all" and "everything" are not among them: in "both Stripe applications" a name follows.
+ */
+const ORDER_NOUNS = new Set(["it", "them", "one", "ones", "application", "applications", "app", "apps", "form", "forms"]);
 const NAMING = new Set(["to", "at", "for", "with", "from", "on", "in"]);
 
 /**

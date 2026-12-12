@@ -508,7 +508,7 @@ export function readQuery(text: string): QueryFilters {
         out.minPay = value;
         if (currency) out.payCurrency = currency;
         // A range: the top is not a filter. Tukole keeps jobs by the least they pay, and says so.
-        if (m[2] !== undefined) notes.push(`Read "${m[0].trim()}" as pay of at least ${m[1]}k: Tukole filters on the least a job pays, so the top of the range was not used.`);
+        if (m[2] !== undefined) notes.push(`Read "${m[0].trim()}": I kept jobs whose posted pay reaches ${m[1]}k (some start lower), and did not use ${m[2]}k as a cap.`);
       }
       break;
     }

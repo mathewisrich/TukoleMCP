@@ -69,11 +69,11 @@ const THING = String.raw`(?:one|ones|application|applications|app|apps|form|form
 /** What may be sent: "it", "both", "job 3", "1 and 3", "all three", "the first two", "the Delta AI one". */
 /** A company of one of the jobs being sent, put in place of its name before the order is read. */
 const COMPANY = "the-named-company";
-const OBJECT = String.raw`(?:(?:number|no\.?) ?${NUMS}|(?:the|my) (?:one|application|app|job|role|form) (?:for|at|to|with) ${COMPANY}|it|them|this|that|these|those|both|all|everything|each(?: one)?|(?:this|that) one|them (?:all|both)|both of them|all of them|(?:all|these|those|the) ${NUM}|(?:jobs? )?${NUMS}|(?:the|my) (?:first|last|top|second|third|other) ${NUM}|(?:the|my|this|that|these|those) (?:${NAME_WORD} ){0,3}${THING})`;
+const OBJECT = String.raw`(?:(?:number|no\.?) ?${NUMS}|(?:the|my) (?:one|application|app|job|role|form) (?:for|at|to|with) ${COMPANY}|it|them|this|that|these|those|both|all|everything|each(?: one)?|(?:this|that) one|them (?:all|both)|both of them|all of them|(?:all|these|those|the) ${NUM}|(?:jobs? )?${NUMS}|(?:the|my) (?:first|last|top|second|third|other) ${NUM}|(?:the|my|this|that|these|those|both|both (?:of )?(?:the|my)|all|all (?:of )?(?:the|my)|all ${NUM}) (?:${NAME_WORD} ){0,3}${THING})`;
 /** What may follow the instruction: "now", "please", "thanks", "for me", then only punctuation or an emoji. */
 /** Signs that may end a yes: plain punctuation and a few happy ones. "submit it ❌" is not a yes. */
 const GOOD_END = String.raw`(?:[\s.!,]|:\)|:D|(?:👍|✅|✔|🙏|🙂|😊|😀|😃|🎉|👌|🚀|💯|🔥)[\u{1F3FB}-\u{1F3FF}\u{FE0F}]*)*`;
-const CLOSERS = String.raw`(?:[\s,]+(?:now|right now|right away|please|pls|plz|thanks|thank you|thx|ty|for me|asap|i'?m ready|i am ready|wish me luck|fingers crossed|appreciate it|cheers|mate|buddy|bro|man|claude|hope i get it))*${GOOD_END}`;
+const CLOSERS = String.raw`(?:[\s,]+(?:now|right now|right away|please|pls|plz|thanks|thank you|thx|ty|for me|asap|i'?m ready|i am ready|wish me luck|fingers crossed|appreciate it|cheers|mate|buddy|bro|man|claude|hope i get it|lol|haha|immediately|quickly|like i said|as i said|as discussed))*${GOOD_END}`;
 /**
  * The instruction itself, whole: the verb, what to send, and nothing after it but a closer. "send it to me",
  * "submit it eventually" and "apply the edits" are not it.

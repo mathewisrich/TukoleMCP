@@ -515,7 +515,7 @@ test("a pay range in the words is read whole: its bottom is the floor, its top i
     const read = readQuery(query);
     assert.equal(read.minPay, 80_000, query);
     assert.equal(read.words, "data analyst", query);
-    assert.match(read.notes?.[0] ?? "", /top of the range was not used/, query);
+    assert.match(read.notes?.[0] ?? "", /posted pay reaches 80k .*did not use 110k as a cap/, query);
   }
   assert.equal(verdict("data analyst $120k-$140k", analyst), "reject");
 });

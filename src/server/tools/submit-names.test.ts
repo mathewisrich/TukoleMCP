@@ -25,4 +25,8 @@ test("a company is said whole and an id after job or # is an id, while a title m
   assert.equal(wordNotPassed("Submit the machine engineer one", one), null);
   assert.equal(wordNotPassed("Submit the Software Engineer 2 application", [job(5, "Software Engineer 2", "Beta")]), null);
   assert.equal(wordNotPassed("Submit these 2 applications", [job(5, "Designer", "Beta"), job(6, "Writer", "Beta")]), null);
+  // "both" and "all" lead a name; they do not end the order.
+  const two = [job(2, "Software Engineer", "Beta Labs"), job(3, "Designer", "Acme")];
+  for (const words of ["Submit all the Stripe applications", "Submit both Stripe applications", "Submit both of the Stripe ones"]) assert.equal(wordNotPassed(words, two), "stripe", words);
+  assert.equal(wordNotPassed("Submit both", two), null);
 });
