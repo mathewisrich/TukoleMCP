@@ -538,11 +538,12 @@ Parameters:
 <details>
 <summary><code>list_applications</code></summary>
 
-The user's application tracker: each application's company, title, date, how it went in and the resume sent, plus the companies at the limit. Tukole's rule is at most 2 applications at one company.
+The user's application tracker: each application's company, title, date, how it went in and the resume sent, plus the companies at the limit. Tukole's rule is at most 2 applications at one company. For a question about numbers (how many are waiting, how many went in this month), pass summary_only: the counts come back without each application.
 
 Parameters:
 
 - `company` (string, optional): Only applications at companies whose name contains this.
+- `summary_only` (boolean, optional): Counts only: how many are listed and how many are at each stage, without each application or any company's name.
 
 </details>
 

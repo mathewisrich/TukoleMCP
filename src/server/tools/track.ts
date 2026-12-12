@@ -9,15 +9,22 @@ import { tool } from "./tool.ts";
 export const listApplications = tool({
   name: "list_applications",
   title: "List applications",
-  description: `The user's application tracker: each application's company, title, date, how it went in and the resume sent, plus the companies at the limit. Tukole's rule is at most ${MAX_PER_COMPANY} applications at one company.`,
-  inputSchema: z.object({ company: z.string().max(80).optional().describe("Only applications at companies whose name contains this.") }),
+  description:
+    `The user's application tracker: each application's company, title, date, how it went in and the resume sent, plus the companies at the limit. Tukole's rule is at most ${MAX_PER_COMPANY} applications at one company. ` +
+    "For a question about numbers (how many are waiting, how many went in this month), pass summary_only: the counts come back without each application.",
+  inputSchema: z.object({
+    company: z.string().max(80).optional().describe("Only applications at companies whose name contains this."),
+    summary_only: z.boolean().optional().describe("Counts only: how many are listed and how many are at each stage, without each application or any company's name."),
+  }),
   outputSchema: z.object({
     total: z.number().int().describe("Every application in the tracker, whatever company was asked for."),
-    companies_at_the_limit: z.array(z.string()).describe(`Companies with ${MAX_PER_COMPANY} applications already, each with its count.`),
-    applications: z.array(ApplicationBriefSchema),
+    listed: z.number().int().describe("The applications that match the company asked for; all of them when none was."),
+    stages: z.record(z.string(), z.number().int()).describe('How many of the listed applications are at each stage ("applied", "sent, not confirmed", ...).'),
+    companies_at_the_limit: z.array(z.string()).optional().describe(`Companies with ${MAX_PER_COMPANY} applications already, each with its count. Left out with summary_only.`),
+    applications: z.array(ApplicationBriefSchema).optional().describe("Each listed application. Left out with summary_only."),
   }),
   annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-  async run({ company }, ctx) {
+  async run({ company, summary_only }, ctx) {
     const all = ctx.store.applications();
     // Counted the way the rule counts: "Acme Pay" and "Acme Pay, Inc." are one company.
     const perCompany = new Map<string, { name: string; n: number }>();
@@ -26,8 +33,12 @@ export const listApplications = tool({
       perCompany.set(key, { name: perCompany.get(key)?.name ?? a.company, n: (perCompany.get(key)?.n ?? 0) + 1 });
     }
     const listed = all.filter((a) => !company || a.company.toLowerCase().includes(company.trim().toLowerCase()) || companyKey(a.company).includes(companyKey(company)));
+    const stages: Record<string, number> = {};
+    for (const a of listed) stages[a.stage] = (stages[a.stage] ?? 0) + 1;
+    const counts = { total: all.length, listed: listed.length, stages };
+    if (summary_only) return counts;
     return {
-      total: all.length,
+      ...counts,
       companies_at_the_limit: [...perCompany.values()].filter((c) => c.n >= MAX_PER_COMPANY).map((c) => `${c.name} (${c.n})`),
       applications: listed.map(applicationBrief),
     };
