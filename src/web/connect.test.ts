@@ -88,6 +88,7 @@ test("the connection goes to the address the checked lookup gave, and answers as
 
 test("a checked request is refused at the lookup and not tried again", async (t) => {
   const asked = resolveTo(t, "192.168.1.20");
-  await assert.rejects(request("https://careers.rebind.test/job/1", AbortSignal.timeout(5_000), { checkAddresses: { allowLocal: false } }), /only public https pages/);
-  assert.deepEqual(asked, ["careers.rebind.test"]);
+  // A .test name is refused by its name before any lookup, so this one ends in .example.
+  await assert.rejects(request("https://careers.rebind.example/job/1", AbortSignal.timeout(5_000), { checkAddresses: { allowLocal: false } }), /only public https pages/);
+  assert.deepEqual(asked, ["careers.rebind.example"]);
 });

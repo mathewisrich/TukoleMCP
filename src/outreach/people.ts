@@ -3,7 +3,7 @@ import { htmlToText } from "../jobs/text.ts";
 import { companyDomain, emailsAt, guessEmail, inferPattern, isRoleAddress, linksInText, nameNear, type PatternFinding } from "./email-pattern.ts";
 import { mentionsCompany, profileHits, type ProfileHit } from "./profiles.ts";
 import type { SearchResult, WebSearchFn } from "../web/search.ts";
-import { FORBIDDEN_HOST } from "../safety/addresses.ts";
+import { FORBIDDEN_HOST, hostOf } from "../safety/addresses.ts";
 
 /**
  * Finding the people behind a job: recruiters and hiring managers, through
@@ -117,7 +117,7 @@ export async function findPeople(
   const pages = results
     .filter((r) => {
       try {
-        return !FORBIDDEN_HOST.test(new URL(r.url).hostname);
+        return !FORBIDDEN_HOST.test(hostOf(r.url));
       } catch {
         return false;
       }

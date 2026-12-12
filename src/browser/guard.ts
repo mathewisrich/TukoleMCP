@@ -1,5 +1,5 @@
 import type { BrowserContext, Route } from "playwright-core";
-import { FORBIDDEN_HOST, isLocalHost, RECORDER_HOST, siteOf, WORKDAY_HOST } from "../safety/addresses.ts";
+import { FORBIDDEN_HOST, hostOf, isLocalHost, RECORDER_HOST, siteOf, WORKDAY_HOST } from "../safety/addresses.ts";
 
 /**
  * What Tukole's browser refuses to load, whatever a page asks for. Install it on a browser context before its first
@@ -19,7 +19,11 @@ import { FORBIDDEN_HOST, isLocalHost, RECORDER_HOST, siteOf, WORKDAY_HOST } from
  */
 export async function guardContext(context: BrowserContext, allowLocal: boolean): Promise<void> {
   await context.route(
-    (url) => FORBIDDEN_HOST.test(url.hostname) || WORKDAY_HOST.test(url.hostname) || (!allowLocal && /^https?:$/.test(url.protocol) && isLocalHost(url.hostname)),
+    (url) => {
+      // Read as the address checks read it, so "www.linkedin.com." or "localhost." is not let through.
+      const host = hostOf(url);
+      return FORBIDDEN_HOST.test(host) || WORKDAY_HOST.test(host) || (!allowLocal && /^https?:$/.test(url.protocol) && isLocalHost(host));
+    },
     (route) => route.abort("blockedbyclient"),
   );
   await blockRecorders(context);
@@ -33,14 +37,14 @@ export async function guardContext(context: BrowserContext, allowLocal: boolean)
  */
 async function blockRecorders(context: BrowserContext): Promise<void> {
   await context.route(
-    (url) => RECORDER_HOST.test(url.hostname),
+    (url) => RECORDER_HOST.test(hostOf(url)),
     (route: Route) => {
       const request = route.request();
       let own = false;
       try {
         const frame = request.frame();
-        const top = new URL(frame.page().mainFrame().url()).hostname;
-        own = (request.isNavigationRequest() && frame.parentFrame() === null) || (top !== "" && siteOf(top) === siteOf(new URL(request.url()).hostname));
+        const top = hostOf(frame.page().mainFrame().url());
+        own = (request.isNavigationRequest() && frame.parentFrame() === null) || (top !== "" && siteOf(top) === siteOf(hostOf(request.url())));
       } catch {
         // A request with no page to tell it by stays stopped.
       }

@@ -4,7 +4,9 @@ import https from "node:https";
 import { BlockList, isIP, type LookupFunction } from "node:net";
 import { pipeline, Readable } from "node:stream";
 import zlib from "node:zlib";
-import { NotReadable } from "../safety/addresses.ts";
+import { hostOf, isPublicAddress, NotReadable } from "../safety/addresses.ts";
+
+export { isPublicAddress };
 
 /**
  * Requests to addresses that may lead anywhere (a link the user gives, a page found on the web) connect only to
@@ -14,32 +16,15 @@ import { NotReadable } from "../safety/addresses.ts";
  *
  * Tukole's browser is not covered here: Chromium resolves names itself, so its pages are checked by name only
  * (see the browser's request blocking). Pinning its connections would need a proxy of its own.
+ *
+ * The private ranges are kept in one list, with the checks on names (safety/addresses.ts), so the two agree.
  */
 
-/** Addresses that are not on the public internet: this machine, private networks, and ranges set aside. */
-const NOT_PUBLIC = new BlockList();
-for (const [network, prefix] of [
-  ["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10], ["127.0.0.0", 8], ["169.254.0.0", 16], ["172.16.0.0", 12],
-  ["192.0.0.0", 24], ["192.0.2.0", 24], ["192.88.99.0", 24], ["192.168.0.0", 16], ["198.18.0.0", 15], ["198.51.100.0", 24],
-  ["203.0.113.0", 24], ["224.0.0.0", 4], ["240.0.0.0", 4],
-] as const) NOT_PUBLIC.addSubnet(network, prefix, "ipv4");
-// IPv6: unspecified and loopback (::/96 holds both), NAT64 and 6to4 (they carry an IPv4 address inside), the IETF
-// and documentation ranges, unique local, link-local and site-local, and multicast. An IPv4 address written as
-// IPv6 (::ffff:10.0.0.1) is checked against the IPv4 ranges by BlockList itself.
-for (const [network, prefix] of [
-  ["::", 96], ["64:ff9b::", 96], ["64:ff9b:1::", 48], ["100::", 64], ["2001::", 23], ["2001:db8::", 32], ["2002::", 16],
-  ["fc00::", 7], ["fe80::", 10], ["fec0::", 10], ["ff00::", 8],
-] as const) NOT_PUBLIC.addSubnet(network, prefix, "ipv6");
 const LOOPBACK = new BlockList();
 LOOPBACK.addSubnet("127.0.0.0", 8, "ipv4");
 LOOPBACK.addAddress("::1", "ipv6");
 
 const familyOf = (address: string): "ipv4" | "ipv6" => (isIP(address) === 6 ? "ipv6" : "ipv4");
-
-/** Whether an IP address is on the public internet. */
-export function isPublicAddress(address: string): boolean {
-  return isIP(address) !== 0 && !NOT_PUBLIC.check(address, familyOf(address));
-}
 
 /** A public address, or this machine's own when local pages are allowed (only the tests allow them). */
 function allowed(address: string, allowLocal: boolean): boolean {
@@ -100,7 +85,7 @@ function toResponse(answer: IncomingMessage): Response {
  */
 export function pinnedFetch(url: string, init: PinnedInit, allowLocal: boolean): Promise<Response> {
   const target = new URL(url);
-  const host = target.hostname.replace(/^\[|\]$/g, "");
+  const host = hostOf(target).replace(/^\[|\]$/g, "");
   if (isIP(host) && !allowed(host, allowLocal)) return Promise.reject(refused(host));
   const client = target.protocol === "http:" ? http : https;
   return new Promise((resolve, reject) => {

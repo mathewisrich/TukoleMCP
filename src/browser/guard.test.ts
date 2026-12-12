@@ -113,7 +113,8 @@ test("pages Tukole never opens stay blocked, and so does this machine's network 
   try {
     await guardContext(context, false);
     const page = await context.newPage();
-    for (const url of ["https://www.linkedin.com/jobs/view/1", "https://acme.wd5.myworkdayjobs.com/careers", `${base}/careers`]) {
+    const port = new URL(base).port;
+    for (const url of ["https://www.linkedin.com/jobs/view/1", "https://acme.wd5.myworkdayjobs.com/careers", `${base}/careers`, `http://localhost.:${port}/careers`, "http://router.lan/"]) {
       const opened = await page.goto(url).then(() => "opened", () => "blocked");
       assert.equal(opened, "blocked", url);
     }
@@ -121,4 +122,26 @@ test("pages Tukole never opens stay blocked, and so does this machine's network 
   } finally {
     await context.close();
   }
+});
+
+/** The hosts the guard stops, read from the rules it installs; no browser is needed. */
+async function stoppedBy(allowLocal: boolean): Promise<(url: string) => boolean> {
+  const rules: ((url: URL) => boolean)[] = [];
+  const context = { route: async (match: (url: URL) => boolean) => void rules.push(match) } as unknown as BrowserContext;
+  await guardContext(context, allowLocal);
+  return (url) => rules.some((match) => match(new URL(url)));
+}
+
+test("the guard reads a host as the address checks do: a trailing dot or a country's ending does not get past it", async () => {
+  const stopped = await stoppedBy(false);
+  for (const url of [
+    "https://www.linkedin.com./jobs/view/1", "https://lnkd.in/abc", "https://www.indeed.co.uk/viewjob?jk=1", "https://www.glassdoor.ca/job-listing/x",
+    "https://www.ziprecruiter.ie/jobs/x", "https://wd5.myworkdayjobs.com./x", "https://static.hotjar.com./script.js",
+    "http://localhost.:8080/", "http://router.lan/", "http://nas.home.arpa/", "http://box.test/", "http://100.64.0.1/", "http://198.18.0.1/", "http://127.0.0.1.nip.io/",
+  ]) assert.equal(stopped(url), true, url);
+  for (const url of ["https://jobs.ashbyhq.com/acme", "https://boards.greenhouse.io/acme", "https://8.8.8.8/", "https://10.example.com/"]) assert.equal(stopped(url), false, url);
+  // With local pages allowed, as in the tests, this machine opens; the sites Tukole never opens still do not.
+  const testing = await stoppedBy(true);
+  assert.equal(testing("http://localhost.:8080/"), false);
+  assert.equal(testing("https://www.linkedin.com./jobs/view/1"), true);
 });
