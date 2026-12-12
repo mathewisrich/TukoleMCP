@@ -64,3 +64,12 @@ test("postings that ask for citizenship or a green card, and postings that use E
   assert.deepEqual(extractFacts("We welcome applicants of every citizenship. We verify references.").flags, []);
   assert.deepEqual(extractFacts("Our customers include permanent residents abroad and US citizens travelling.").flags, []);
 });
+
+test("pay is the salary range, never equity, a bonus or what a product saves", () => {
+  const salary = { min: 150000, max: 180000, currency: "USD" };
+  assert.deepEqual(extractFacts("Equity $80,000-$120,000 over four years. Salary $150,000-$180,000.").pay, salary);
+  assert.deepEqual(extractFacts("Salary $150,000-$180,000. Equity $80,000-$120,000 over four years.").pay, salary);
+  assert.deepEqual(extractFacts("Base salary $150,000 - $180,000 plus bonus and equity.").pay, salary);
+  assert.equal(extractFacts("Our product saves clients $40,000-$60,000 per year.").pay, null);
+  assert.equal(extractFacts("$150,000-$180,000 in equity over four years.").pay, null);
+});

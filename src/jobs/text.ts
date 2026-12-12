@@ -718,14 +718,28 @@ function amount(raw: string): number {
   return Number(t.replace(/[.,]\d{1,2}$/, "").replace(/[.,]/g, ""));
 }
 
+/** Words before a range that say it is the base pay: "Salary", "Base pay range", "Compensation: ". */
+const SAYS_SALARY = /\b(?:salary|salaries|base|pay|compensation|comp|annual|annually|wage|ote|on-target earnings)\b/i;
+/** Words that make a range something other than the base pay: equity, a bonus, what a product saves, money raised. */
+const NOT_SALARY = /\b(?:equity|stock|rsus?|options?|shares|bonus(?:es)?|signing|sign-on|commission|saves?|saving|savings|revenue|arr|funding|raised|valuation|budget|clients?|customers?|grants?|stipend|relocation|tuition|reimburse\w*|401\(?k\)?|matching)\b/i;
+
 /**
- * The first yearly pay range written in a text with a currency beside it. The currency is the one its marks name; a
- * bare "$" is US dollars. Two different currencies other than US dollars beside one range say nothing for sure.
+ * The yearly pay range written in a text with a currency beside it. A range the words before it call the salary or
+ * base pay comes first ("Equity $80,000-$120,000. Salary $150,000-$180,000." is 150 to 180k); one about equity, a
+ * bonus, savings or money raised is never pay ("saves clients $40,000-$60,000 per year"); otherwise the first. The
+ * currency is the one its marks name; a bare "$" is US dollars. Two different currencies other than US dollars beside
+ * one range say nothing for sure.
  */
 function payIn(text: string): PostingFacts["pay"] {
   let seen = 0;
+  let plain: PostingFacts["pay"] = null;
   for (const m of text.matchAll(PAY_RANGE)) {
-    if (++seen > 5) break;
+    if (++seen > 8) break;
+    // The words of the same sentence just before the range, and just after it ("$80,000-$120,000 in equity").
+    const before = text.slice(Math.max(0, m.index - 80), m.index).split(/[.!?\n;]\s/).pop() ?? "";
+    const following = text.slice(m.index + m[0].length, m.index + m[0].length + 40).split(/[.!?\n;]/)[0] ?? "";
+    const salary = SAYS_SALARY.test(before) && !NOT_SALARY.test(before);
+    if (!salary && (NOT_SALARY.test(before) || NOT_SALARY.test(following))) continue;
     // A code written just after the range, in brackets or not: "$120,000 - $150,000 (CAD)".
     const after = new RegExp(`^\\s*\\(?\\s*(${CURRENCY_MARK})`, "i").exec(text.slice(m.index + m[0].length, m.index + m[0].length + 12))?.[1] ?? "";
     const codes = new Set([...m[0].matchAll(MARK_IN), ...(after ? [[after]] : [])].map((k) => currencyOf(k[0]!)).filter((c): c is string => c !== null));
@@ -736,9 +750,11 @@ function payIn(text: string): PostingFacts["pay"] {
     const min = amount(m[1]!);
     const max = amount(m[2]!);
     const [low, high] = YEARLY_BOUNDS[currency] ?? USUAL_BOUNDS;
-    if (min >= low && max >= min && max <= high) return { min, max, currency };
+    if (!(min >= low && max >= min && max <= high)) continue;
+    if (salary) return { min, max, currency };
+    plain ??= { min, max, currency };
   }
-  return null;
+  return plain;
 }
 
 export function extractFacts(text: string, hadHiddenText = false): PostingFacts {
