@@ -80,6 +80,24 @@ const OWN_STATEMENT =
   /\b(?:i am|i'm|i’m|im|i identify as|identify as)\s+(?:an?\s+)?(?:[\w-]+\s+){0,2}?(?:man|woman|male|female|non-?binary|transgender|white|caucasian|asian|black|african american|hispanic|latin[oaxe]|indigenous|native american|middle eastern|pacific islander|veteran|disabled|citizen|permanent resident)\b|\bserved in the (?:u\.?\s?s\.?\s)?(?:army|navy|air force|marines?|marine corps|coast guard|national guard|space force|military|armed forces|reserves?)\b/i;
 
 /**
+ * A status fact said in words the protected-topic test does not know: a visa class ("I'm on a TN"), DACA, a petition,
+ * a lawful resident or US national, pronouns ("She/her"), time in the forces ("I was in the Marines"), a wheelchair.
+ */
+const STATUS_FACT = new RegExp(
+  [
+    String.raw`\b(?:on|have|hold|holding|under|with) an? (?:TN|H-?1B|H-?4|L-?1[AB]?|O-?1|E-?3|F-?1|J-?1|EAD|OPT|CPT)\b|\bDACA\b|\bTPS\b`,
+    String.raw`\bpetition\b|\blawful(?:ly)? (?:permanent )?resident\b|\bresident alien\b|\b(?:u\.?\s?s\.?|us|american|united states) national\b`,
+    String.raw`^(?:she|he|they|ze|xe)\s*/\s*(?:her|him|them|hir|zir|xem)\b`,
+    String.raw`\b(?:i was|i've been|i’ve been|i have been|i spent [\w-]+ years?) in the (?:u\.?\s?s\.?\s)?(?:army|navy|air force|marines?|marine corps|coast guard|national guard|space force|military|armed forces|reserves?)\b`,
+    String.raw`\b(?:i use|i need|i rely on|i'm in|i am in) (?:a |an )?(?:wheelchair|screen reader|hearing aids?|service (?:dog|animal))\b`,
+  ].join("|"),
+  "i",
+);
+/** Ordinary phrases with a protected topic's word in them: "veteran engineer", "race bikes", "visa-free", "black-box". */
+const NOT_A_STATUS =
+  /\bveteran of (?:the )?(?:[\w-]+ ){0,3}(?:industry|space|field|world|scene|team|market)\b|\b[\w-]+-year veteran\b|\bveteran (?:engineer|developer|designer|leader|manager|founder|programmer|marketer|operator|investor|recruiter|researcher)s?\b|\brac(?:e|ed|ing) (?:bikes?|cars?|horses?|boats?|conditions?)\b|\bvisa-free\b|\bgithub sponsors?\b|\bopen[- ]source sponsorship\b|\b(?:black|white|grey|gray)-box\b/gi;
+
+/**
  * Whether an answer given in the chat itself says something private: what the protected-topic test catches
  * (citizenship, a visa, sponsorship, veteran status, a disability), a short answer that is itself a private choice
  * ("Female", "Asian"), or a statement about oneself in those words. Such an answer is never typed or picked from the
@@ -87,7 +105,9 @@ const OWN_STATEMENT =
  */
 export function privateAnswer(answer: string): boolean {
   const said = answer.replace(PAY_WORDS, " ").replace(/\s+/g, " ").trim();
-  return touchesProtectedTopic(said) || (said.length <= 40 && isPrivateChoice(said)) || OWN_STATEMENT.test(said);
+  if (STATUS_FACT.test(said)) return true;
+  const plain = said.replace(NOT_A_STATUS, " ").replace(/\s+/g, " ").trim();
+  return OWN_STATEMENT.test(plain) || touchesProtectedTopic(plain) || (plain.length <= 40 && plain !== "" && isPrivateChoice(plain));
 }
 
 /**

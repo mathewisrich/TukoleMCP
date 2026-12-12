@@ -83,3 +83,13 @@ test("the application is found without reading its body", () => {
   assert.equal(pickApplication([beacon, w({}, "other")]), undefined);
   assert.equal(pickApplication([beacon])?.name, "beacon");
 });
+
+test("an answer from the chat that states a status is held back, and an ordinary phrase with such a word is not", async () => {
+  const { privateAnswer } = await import("./form-browser.ts");
+  for (const said of ["I'm on a TN", "I am a US national", "I need my employer to file a petition for me", "I'm a lawful resident", "She/her", "I was in the Marines for four years", "I use a wheelchair", "DACA recipient", "I am a woman"]) {
+    assert.equal(privateAnswer(said), true, said);
+  }
+  for (const said of ["Ten-year veteran engineer", "I am a veteran of the payments industry", "Black-box and white-box testing", "Open source sponsorship via GitHub Sponsors", "I optimized the visa-free travel checker", "I race bikes on weekends", "Nashville, TN"]) {
+    assert.equal(privateAnswer(said), false, said);
+  }
+});
