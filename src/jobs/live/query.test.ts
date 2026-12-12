@@ -507,3 +507,15 @@ test("the readings that already worked still do (bridge 26)", () => {
   assert.equal(makePlan({ query: "remote financial analyst" }).understood.remote, true);
   assert.equal(makePlan({ query: "financial analyst" }).plan.notes.length, 0);
 });
+
+test("a pay range in the words is read whole: its bottom is the floor, its top is never a word to find", () => {
+  const analyst = candidate({ title: "Data Analyst", pay: { min: 90_000, max: 105_000, currency: "USD" }, description: "Analyze data for the team." });
+  for (const query of ["data analyst $80k-$110k", "data analyst $80k to $110k", "data analyst $80,000 to $110,000"]) {
+    assert.equal(verdict(query, analyst), "accept", query);
+    const read = readQuery(query);
+    assert.equal(read.minPay, 80_000, query);
+    assert.equal(read.words, "data analyst", query);
+    assert.match(read.notes?.[0] ?? "", /top of the range was not used/, query);
+  }
+  assert.equal(verdict("data analyst $120k-$140k", analyst), "reject");
+});

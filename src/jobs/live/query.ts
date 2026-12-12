@@ -402,6 +402,15 @@ const MARK_AFTER = `(?:\\s?(?:${CURRENCY_MARK}))?`;
  * A pay floor: "$180k+", "over £80k", "€70,000", "at least 90k EUR", "150k+", "at least 60000", "60,000+". The
  * currency is the one written beside the amount; with none, or only "$", it is US dollars.
  */
+/**
+ * A pay range in a query ("$80k-$110k", "$80k to $110k", "$80,000 to $110,000"): read whole, so the top is never left
+ * as a word to search for. Only its bottom is used, as the floor.
+ */
+const PAY_RANGE_ASKED: readonly RegExp[] = [
+  new RegExp(`(?:(?:${CURRENCY_MARK})\\s?){1,2}(\\d{2,3}(?:\\.\\d)?)\\s?k${MARK_AFTER}\\s*(?:-|–|—|to)\\s*(?:(?:${CURRENCY_MARK})\\s?){0,2}(\\d{2,3}(?:\\.\\d)?)\\s?k\\b${MARK_AFTER}`, "i"),
+  new RegExp(`(?:(?:${CURRENCY_MARK})\\s?){1,2}(\\d{2,3})[,.]000${MARK_AFTER}\\s*(?:-|–|—|to)\\s*(?:(?:${CURRENCY_MARK})\\s?){0,2}(\\d{2,3})[,.]000\\b${MARK_AFTER}`, "i"),
+];
+
 const PAY_FLOOR: readonly RegExp[] = [
   new RegExp(`(?:\\b(?:${FLOOR_WORDS}|from)\\s*)?(?:(?:${CURRENCY_MARK})\\s?){1,2}(\\d{2,3}(?:\\.\\d)?)\\s?k\\b${MARK_AFTER}\\s*${OR_MORE}?`, "i"),
   new RegExp(`(?:\\b(?:${FLOOR_WORDS}|from)\\s*)?(?:(?:${CURRENCY_MARK})\\s?){1,2}(\\d{2,3})[,.]000\\b${MARK_AFTER}\\s*${OR_MORE}?`, "i"),
@@ -489,7 +498,7 @@ export function readQuery(text: string): QueryFilters {
       break;
     }
   }
-  for (const pattern of PAY_FLOOR) {
+  for (const pattern of [...PAY_RANGE_ASKED, ...PAY_FLOOR]) {
     const m = take(pattern);
     if (m) {
       const value = Math.round(Number(m[1]) * 1000);
@@ -498,6 +507,8 @@ export function readQuery(text: string): QueryFilters {
       if (value >= 30_000 && value <= 2_000_000) {
         out.minPay = value;
         if (currency) out.payCurrency = currency;
+        // A range: the top is not a filter. Tukole keeps jobs by the least they pay, and says so.
+        if (m[2] !== undefined) notes.push(`Read "${m[0].trim()}" as pay of at least ${m[1]}k: Tukole filters on the least a job pays, so the top of the range was not used.`);
       }
       break;
     }
