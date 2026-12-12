@@ -4,6 +4,9 @@
 
 Tukole is an [MCP](https://modelcontextprotocol.io) server that runs on your own computer. Ask Claude, Cursor, VS Code or ChatGPT for jobs in plain words, and Tukole reads them live from the companies' own job boards. It tailors your resume using only facts you wrote, fills application forms in a browser of its own, and sends a form only when you tell it to.
 
+> [!IMPORTANT]
+> This page describes the code on `main`, which is ahead of the latest release. npm has version 0.1.0 only, so the 0.2.0 install commands, `tukole-mcp init` and the Claude Desktop extension below will work once 0.2.0 is published. Until then, put 0.1.0 in place of 0.2.0 in the config.
+
 [![npm](https://img.shields.io/npm/v/tukole-mcp)](https://www.npmjs.com/package/tukole-mcp)
 [![CI](https://github.com/mathewisrich/TukoleMCP/actions/workflows/ci.yml/badge.svg)](https://github.com/mathewisrich/TukoleMCP/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
