@@ -123,7 +123,8 @@ type Kind = "contact" | "work" | "project" | "education" | "skills" | "additiona
 
 function kindOf(heading: string): Kind {
   const h = heading.trim();
-  if (/form answers/i.test(h)) return "answers";
+  // Only the heading itself, "Private: form answers": a role titled "Form Answers Specialist" is a job.
+  if (/^(?:private\s*[:\-–]\s*|\[private\]\s*)?form answers$/i.test(h)) return "answers";
   if (/^(work|experience|job|role|employment)\s*:/i.test(h)) return "work";
   if (/^projects?\s*:/i.test(h)) return "project";
   if (/^education\s*:/i.test(h)) return "education";

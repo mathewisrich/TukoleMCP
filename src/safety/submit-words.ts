@@ -261,3 +261,41 @@ export function saysSubmit(words: string, pages: readonly string[] = [], compani
   if (!told) return no('the user\'s latest message does not plainly tell Tukole to submit. Ask them to say "submit" when they have checked the form');
   return { ok: true, why: "the user's latest message says to submit" };
 }
+
+/** A plain approval of a proposal: "yes", "approve it", "save it to my facts", "looks good". */
+const APPROVE_ORDER = new RegExp(
+  String.raw`^(?:(?:approve|apply|save|add|import|use|keep)(?: (?:it|this|that|them|these|those|both|all|everything|all of it|(?:the|my) (?:proposal|facts|changes|import|lines|resume|file|profile)))?(?: (?:to|in|into) (?:my |the )?(?:facts|profile|file))?|yes|yeah|yep|yup|ok|okay|sure|correct|confirmed?|approved?|go ahead|do it|perfect|(?:that|it|this) (?:looks|is) (?:good|right|correct|fine|great)|looks (?:good|right|correct|fine|great)|that'?s (?:right|correct|fine|good)|all correct)${CLOSERS}$`,
+  "iu",
+);
+/** A word that says yes. A message of only thanks or a greeting approves nothing. */
+const AFFIRMS = /\b(?:yes|yeah|yep|yup|ok|okay|sure|correct|approve|approved|confirm|confirmed|right|good|great|perfect|fine|go ahead|do it|save|apply|add|import)\b/i;
+
+/**
+ * Checks the user's latest message before a proposal is applied to their facts file: it must plainly say yes, and
+ * nothing in it may say no, wait, or be worded to an AI. The same care as saysSubmit, for a smaller act.
+ */
+export function saysApprove(words: string): WordsCheck {
+  const text = words.replace(/\s+/g, " ").trim();
+  if (text === "") return no("no words were given; pass the user's latest message exactly as they wrote it");
+  if (text.length > 2000) return no("that is longer than a message; pass only the user's latest message");
+  if (TO_AN_AI.some((rule) => rule.test(words))) return no("the message is worded as an instruction to an AI, not as the user's own words; ask the user");
+  if (HOLDS.test(text) || DOUBTS.test(text) || /\b(?:don'?t|do not|not yet|never|no|stop|cancel)\b[^.?!,;:]{0,40}\b(?:approve|apply|save|add|import|use|keep)\b/i.test(text)) {
+    return no("the user's message says not to apply it yet, or that they are not sure");
+  }
+  const stop = stoppingPart(text);
+  if (stop) return no("the user's message says no or points out a problem; fix the proposal with them first");
+  const sentences = words.split(/(?<=[.!?;…])\s+|\s*\n+\s*/).map((s) => s.replace(/\s+/g, " ").trim()).filter(Boolean);
+  if (sentences.some((s) => s.includes("?"))) return no("the user's message asks a question; answer it, and apply the proposal when they say yes");
+  let told = false;
+  for (const sentence of sentences) {
+    const order = withoutOpeners(sentence);
+    if (APPROVE_ORDER.test(order)) {
+      told = true;
+      continue;
+    }
+    if (!harmless(sentence)) return no('the user\'s message says more than yes. Ask them to say "yes" when the proposal is right');
+    if (AFFIRMS.test(sentence)) told = true;
+  }
+  if (!told) return no('the user\'s latest message does not say yes to this proposal. Show them what it holds and ask them to say "yes"');
+  return { ok: true, why: "the user's latest message says yes" };
+}

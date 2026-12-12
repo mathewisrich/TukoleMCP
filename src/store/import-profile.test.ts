@@ -45,7 +45,7 @@ test("an import shows what to check before the user approves, and the facts file
   const file = await readFile(String(proposed["saved_to"]), "utf8");
   assert.match(file, /## Work: Sales Representative \| Harbor Timber, Wetherby \| 2015 to 2019 \| \n<!-- Check: Tukole could not tell/);
 
-  const applied = await approveProfileImport.run({ proposal_id: proposed["proposal_id"] as number }, ctx);
+  const applied = await approveProfileImport.run({ proposal_id: proposed["proposal_id"] as number, users_latest_message: "looks good, save it" }, ctx);
   assert.equal(applied["applied"], true);
   // The note is a comment: it is not a fact and not a line to fix. The words stay as the resume wrote them.
   const facts = parseFacts(await readFile(ctx.home.factsFile, "utf8"));
@@ -93,7 +93,7 @@ test("a resume copied out of a PDF viewer is imported with each job's bullets, i
   assert.deepEqual(proposed["to_check"], [
     'Work: Tukole could not tell where the job title ends and the company begins in "Software Engineer, Platform Team Sample Data Systems", so it kept them together as the company.',
   ]);
-  const applied = await approveProfileImport.run({ proposal_id: proposed["proposal_id"] as number }, ctx);
+  const applied = await approveProfileImport.run({ proposal_id: proposed["proposal_id"] as number, users_latest_message: "yes, save it" }, ctx);
   assert.equal(applied["applied"], true);
   const { master } = parseFacts(await readFile(ctx.home.factsFile, "utf8"));
   assert.deepEqual(

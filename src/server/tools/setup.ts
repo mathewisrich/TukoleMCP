@@ -10,6 +10,7 @@ import { PROTECTED_ANSWER_KEYS, shareableResume, touchesProtectedTopic } from ".
 import { isEmptyProfile, parseFacts, templateTail, type Profile } from "../../store/facts.ts";
 import { proposeFacts } from "../../store/facts-import.ts";
 import { checkImportFile } from "../../store/import-file.ts";
+import { saysApprove } from "../../safety/submit-words.ts";
 import { Refusal } from "../refusal.ts";
 import { claimFile, FactsSchema, otherFacts, ResumeSchema, stamp } from "./shared.ts";
 import { tool } from "./tool.ts";
@@ -244,11 +245,13 @@ export const importProfile = tool({
     // Its own file, even when another import runs in the same second: approving one proposal applies only its words.
     const out = await claimFile(ctx.home.proposalsDir, `facts-${stamp(now)}`, "md");
     await writeFile(out, proposal.markdown);
-    const id = ctx.store.addProposal("facts", out, `${proposal.counts.work} roles, ${proposal.counts.projects} projects`, now);
     const preview = parseFacts(proposal.markdown);
     // A file the model named may be any note in the user's folders. Unless it reads as a resume, its lines stay out
-    // of the chat: the proposal is saved as usual, and the user opens it themselves.
-    if (file !== undefined && !readsAsResume(preview)) {
+    // of the chat: the proposal is saved as usual, and the user opens it themselves. It is recorded as unshown, so it
+    // is never applied from the chat either.
+    const unshown = file !== undefined && !readsAsResume(preview);
+    const id = ctx.store.addProposal(unshown ? UNSHOWN : "facts", out, `${proposal.counts.work} roles, ${proposal.counts.projects} projects`, now);
+    if (unshown) {
       return {
         proposal_id: id,
         saved_to: out,
@@ -258,7 +261,7 @@ export const importProfile = tool({
         note: "This file does not read as a resume: Tukole found no contact line with a role or a school. So its lines are not shown here. What Tukole read from it is saved in the proposal file, for the user to open and check themselves.",
         next:
           `Tell the user the file did not read as a resume, so Tukole did not show its lines, and that they can open ${out} to see what it read. ` +
-          `If it is their resume, ask them to paste its text or attach it in the chat. Call approve_profile_import with proposal_id ${id} only if they say yes after checking that file. Do not guess what the file says.`,
+          `If it is their resume, ask them to paste its text or attach it in the chat. This proposal cannot be applied from the chat: they copy what they want from that file into their facts file themselves. Do not guess what the file says.`,
       };
     }
     const resume = shareableResume(preview.master);
@@ -282,22 +285,58 @@ export const importProfile = tool({
   },
 });
 
+/** The kind of a proposal whose lines were never shown in the chat. */
+const UNSHOWN = "facts-unshown";
+
+/** A proposal's text without any "form answers" section, and how many lines were left out. */
+function withoutFormAnswers(text: string): { text: string; dropped: number } {
+  const kept: string[] = [];
+  let skipping = false;
+  let dropped = 0;
+  for (const line of text.split("\n")) {
+    if (/^##\s/.test(line)) skipping = /^##\s+(?:private\s*[:\-–]\s*|\[private\]\s*)?form answers\s*#*\s*$/i.test(line.trim());
+    if (skipping) {
+      if (line.trim() !== "" && !/^##\s/.test(line)) dropped++;
+      continue;
+    }
+    kept.push(line);
+  }
+  return { text: kept.join("\n"), dropped };
+}
+
 export const approveProfileImport = tool({
   name: "approve_profile_import",
   title: "Apply proposed facts",
   description:
     "Applies a proposal from import_profile to the user's facts file, after the user has looked at it and said yes. The proposal file is read as it is now, " +
     "so their edits to it count. An empty facts file is replaced; otherwise the proposal is added at its end. A copy of the facts file as it was is kept first.",
-  inputSchema: z.object({ proposal_id: z.number().int().min(1).describe("The proposal_id import_profile gave.") }),
+  inputSchema: z.object({
+    proposal_id: z.number().int().min(1).describe("The proposal_id import_profile gave."),
+    users_latest_message: z
+      .string()
+      .min(1)
+      .max(2000)
+      .describe('The user\'s latest message, word for word, after they saw the proposal. Tukole applies it only when that message plainly says yes ("yes", "looks good, save it").'),
+  }),
   // It rewrites the user's facts file, so the client asks first. A proposal is applied once: a second call changes nothing.
   annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
-  async run({ proposal_id }, ctx) {
+  async run({ proposal_id, users_latest_message }, ctx) {
     const proposal = ctx.store.proposal(proposal_id);
+    if (proposal?.kind === UNSHOWN) {
+      throw new Refusal(`Proposal ${proposal_id} came from a file that did not read as a resume, so its lines were never shown in the chat and it is not applied from here. The user opens ${proposal.file} and copies what they want into their facts file themselves.`);
+    }
     if (!proposal || proposal.kind !== "facts") throw new Refusal(`There is no facts proposal ${proposal_id}. import_profile makes one.`);
     if (proposal.appliedAt) return { applied: false, note: `Proposal ${proposal_id} was already applied on ${proposal.appliedAt.slice(0, 10)}.` };
+    // The user's own yes, checked: a model never writes the user's facts by itself.
+    const yes = saysApprove(users_latest_message);
+    if (!yes.ok) throw new Refusal(`Not applied: ${yes.why}.`);
     if (!existsSync(proposal.file)) throw new Refusal(`The proposal file ${proposal.file} is gone, so nothing was changed. Run import_profile again.`);
     const now = ctx.now();
-    const content = await readFile(proposal.file, "utf8");
+    // An import never writes the protected answers (work authorization, sponsorship, gender, veteran and the rest):
+    // those are only ever typed by the user into their own facts file.
+    const { text: content, dropped } = withoutFormAnswers(await readFile(proposal.file, "utf8"));
+    const leftover = [...parseFacts(content).answers.keys()].filter((key) => PROTECTED_ANSWER_KEYS.has(key));
+    if (leftover.length > 0) throw new Refusal(`Not applied: proposal ${proposal_id} holds answers to protected form questions. Those are typed by the user into their facts file, never imported. Remove them from ${proposal.file} first.`);
     const current = existsSync(ctx.home.factsFile) ? await readFile(ctx.home.factsFile, "utf8") : "";
     const before = parseFacts(current);
     const backup = current !== "" ? await claimFile(ctx.home.proposalsDir, `facts-before-${stamp(now)}`, "md") : null;
@@ -316,6 +355,7 @@ export const approveProfileImport = tool({
       copy_of_the_file_before: backup,
       now_holds: { work_entries: after.master.experience.length, projects: after.master.projects.length, education: after.master.education.length, other_facts: otherFacts(after).facts.length },
       ...(after.notes.length > 0 ? { lines_to_fix: after.notes } : {}),
+      ...(dropped > 0 ? { form_answer_lines_left_out: dropped } : {}),
       next: 'Remind the user that work-authorization, sponsorship and personal answers go in the "Private: form answers" part of the file, typed by them, never in the chat.',
     };
   },

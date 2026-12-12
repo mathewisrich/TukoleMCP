@@ -47,7 +47,7 @@ test("two imports in the same second each keep their own file, and approving the
   assert.match(await readFile(String(first["saved_to"]), "utf8"), /Peoria, IL/);
   assert.match(await readFile(String(second["saved_to"]), "utf8"), /Morton, IL/);
 
-  await approveProfileImport.run({ proposal_id: first["proposal_id"] as number }, ctx);
+  await approveProfileImport.run({ proposal_id: first["proposal_id"] as number, users_latest_message: "yes" }, ctx);
   const facts = parseFacts(await readFile(ctx.home.factsFile, "utf8"));
   assert.deepEqual(
     facts.master.experience.map((e) => e.location),
@@ -59,8 +59,8 @@ test("a second approval in the same second keeps the first copy of the facts fil
   const before = await readFile(ctx.home.factsFile, "utf8");
   const third = await importProfile.run({ text: resume("Normal") }, ctx);
   const fourth = await importProfile.run({ text: resume("Bloomington") }, ctx);
-  const a = await approveProfileImport.run({ proposal_id: third["proposal_id"] as number }, ctx);
-  const b = await approveProfileImport.run({ proposal_id: fourth["proposal_id"] as number }, ctx);
+  const a = await approveProfileImport.run({ proposal_id: third["proposal_id"] as number, users_latest_message: "yes" }, ctx);
+  const b = await approveProfileImport.run({ proposal_id: fourth["proposal_id"] as number, users_latest_message: "yes" }, ctx);
   assert.notEqual(a["copy_of_the_file_before"], b["copy_of_the_file_before"]);
   // The first copy still holds the file as it was before either approval.
   assert.equal(await readFile(String(a["copy_of_the_file_before"]), "utf8"), before);
