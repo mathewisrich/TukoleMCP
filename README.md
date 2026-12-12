@@ -269,22 +269,22 @@ Tukole has 19 tools. Read-only tools change nothing in your folder, except that 
 <details>
 <summary><code>setup</code></summary>
 
-Makes the user's Tukole folder (~/Documents/Tukole, or TUKOLE_HOME) if it is not there, and says what is in it: how much of their facts file is filled in, whether Tukole's own browser is installed, and whether a web search key is set. Use it first with a new user, or when they ask how Tukole is set up. With install_browser: true it also downloads Tukole's own Chromium (about 380 MB on disk, once), which resumes and forms need. It never reads or shows private answers.
+A first-run check. Makes the user's Tukole folder (~/Documents/Tukole, or TUKOLE_HOME) if it is not there, and says in plain words what is ready, what is missing, and the one next step: how much of their facts file is filled in, whether Tukole's own browser is installed, and whether a web search key is set. Use it first with a new user, or when they ask how Tukole is set up. Tell the user the ready, missing and next_step parts in your own short words. With install_browser: true it also starts downloading Tukole's own Chromium in the background (about 380 MB on disk, once, about a minute), which resumes and forms need; ask the user first. It answers at once: call setup again a minute later to see that the download is done. It never reads or shows private answers.
 
 Parameters:
 
-- `install_browser` (boolean, optional): true: download Tukole's Chromium now if it is missing (about 380 MB on disk, one time).
+- `install_browser` (boolean, optional): true: start downloading Tukole's Chromium in the background if it is missing (about 380 MB on disk, one time, about a minute). Only after the user says yes.
 
 </details>
 
 <details>
 <summary><code>import_profile</code></summary>
 
-Reads the user's resume or portfolio (text, or a .pdf, .md or .txt file on this machine) and proposes their facts file from it. Every proposed line is copied from that text; nothing is added. Lines about work authorization, visas or personal questions are marked private. A file is read only from the user's Tukole folder, Documents, Desktop or Downloads, or elsewhere when users_message names it; never a hidden file, anything under ~/.ssh, ~/.aws, ~/.config or ~/Library, or a file over 15 MB (1 MB for text). Nothing in their facts file changes: the proposal is saved as its own file, shown here, and applied only when the user approves it (approve_profile_import).
+Reads the user's resume or portfolio (text, or a .pdf, .md or .txt file on this machine) and proposes their facts file from it. Every proposed line is copied from that text; nothing is added. Lines about work authorization, visas or personal questions are marked private. A file is read only from the user's Tukole folder, Documents, Desktop or Downloads, or elsewhere when users_message names it; never a hidden file, anything under ~/.ssh, ~/.aws, ~/.config or ~/Library, or a file over 15 MB (1 MB for text). Nothing in their facts file changes: the proposal is saved as its own file, shown here, and applied only when the user approves it (approve_profile_import). A file that does not read as a resume (a contact line and a role or school) is saved the same way but not shown: the user opens the proposal file themselves.
 
 Parameters:
 
-- `text` (string, optional): The resume or portfolio text, exactly as the user gave it. Give this or file, not both.
+- `text` (string, optional): The resume or portfolio text, exactly as the user gave it: pasted, or the text of a file they attached in the chat, word for word. When they correct a line Tukole asked about, that line in their words. Give this or file, not both.
 - `file` (string, optional): A path on this machine to a .pdf, .md or .txt resume, when the user names one. Give this or text, not both.
 - `users_message` (string, optional): The user's own message naming the file, word for word. Needed only for a file outside their Tukole folder, Documents, Desktop and Downloads.
 
@@ -298,6 +298,7 @@ Applies a proposal from import_profile to the user's facts file, after the user 
 Parameters:
 
 - `proposal_id` (integer, required): The proposal_id import_profile gave.
+- `users_latest_message` (string, required): The user's latest message, word for word, after they saw the proposal. Tukole applies it only when that message plainly says yes ("yes", "looks good, save it").
 
 </details>
 
