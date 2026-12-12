@@ -1,4 +1,4 @@
-<p align="center"><img src="assets/icon.svg" width="112" height="112" alt="Tukole logo: a black T and a white square on orange"></p>
+<img src="assets/banner.png" width="100%" alt="Tukole logo: a black T and a white square on orange, on a black band">
 
 <h1 align="center">Tukole MCP</h1>
 
