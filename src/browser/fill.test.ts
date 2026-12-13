@@ -306,6 +306,56 @@ test("an application form's own send button is never taken for the way into it",
     assert.equal((await findWayIn(page, applyWords))?.words, "Apply for this job");
     await page.setContent(`<form><label for="n">Name</label><input id="n"><label for="e">Email</label><input id="e"><button>Apply now</button></form><a href="https://example.invalid/jobs/1/apply">Apply now</a>`);
     assert.equal((await findWayIn(page, applyWords))?.href, "https://example.invalid/jobs/1/apply");
+    // A renamed Teamtailor apply button, and not a share button beside it.
+    await page.setContent(`<button class="z-career-floating-job-apply-button">Drive for 725</button><button>Share page</button>`);
+    assert.equal((await findWayIn(page, applyWords))?.words, "Drive for 725");
+    await page.setContent(`<button class="z-career-floating-job-apply-button">Apply with LinkedIn</button>`);
+    assert.equal(await findWayIn(page, applyWords), null);
+    // "Send søknad" and "Send application" inside a form that already has answers are the submit, never the way in.
+    const filled = `<form action="https://example.invalid/apply" method="post">
+      <label for="n">Name</label><input id="n" value="Taylor Example">
+      <label for="e">Email</label><input id="e" type="email" value="taylor@example.invalid">
+      <button type="button">LABEL</button></form>`;
+    await page.setContent(filled.replace("LABEL", "Send søknad"));
+    assert.equal(await findWayIn(page, applyWords), null);
+    await page.setContent(filled.replace("LABEL", "Send application"));
+    assert.equal(await findWayIn(page, applyWords), null);
+    await page.setContent(`<form action="https://example.invalid/send" method="post"><label for="e">Email</label><input id="e" type="email"><button type="button">Send søknad</button></form>`);
+    assert.equal(await findWayIn(page, applyWords), null);
+    await page.setContent(`<form action="https://example.invalid/send" method="post"><label for="e">Email</label><input id="e" type="email"><button type="button" class="z-career-floating-job-apply-button">Send</button></form>`);
+    assert.equal(await findWayIn(page, applyWords), null);
+    await page.setContent(`<button type="button">Send søknad</button>`);
+    assert.equal((await findWayIn(page, applyWords))?.words, "Send søknad");
+    await page.setContent(filled.replace("LABEL", "Send søknad").replace('type="button"', 'type="button" class="z-career-floating-job-apply-button"'));
+    assert.equal(await findWayIn(page, applyWords), null);
+    await page.setContent(`<form action="https://example.invalid/send" method="post"><label for="e">E-mail</label><input id="e" type="email"><button type="button">Postuler</button></form>`);
+    assert.equal(await findWayIn(page, applyWords), null);
+    await page.setContent(`<div><label for="a">Fornavn</label><input id="a"><label for="b">Etternavn</label><input id="b"><button type="button">Send søknad!</button></div>`);
+    assert.equal(await findWayIn(page, applyWords), null);
+    await page.setContent(`<div><label for="p">Prénom</label><input id="p"><label for="n2">Nom de famille</label><input id="n2"><button type="button">Postuler</button></div>`);
+    assert.equal(await findWayIn(page, applyWords), null);
+    await page.setContent(`<button type="button">Postuler</button>`);
+    assert.equal((await findWayIn(page, applyWords))?.words, "Postuler");
+  } finally {
+    await browser.close();
+  }
+});
+
+test("a link to this posting's own apply page is the way in, in any language", { skip: NO_BROWSER }, async () => {
+  const browser = await launchChromium();
+  try {
+    const page = await browser.newPage();
+    await page.route("https://jobs.example.invalid/**", (route) => {
+      const path = new URL(route.request().url()).pathname;
+      const body = path === "/job/1"
+        ? `<a href="/job/1/apply">Jetzt los</a><a href="/job/2/apply">Andere Stelle</a>`
+        : `<a href="/job/2/apply">Jetzt los</a>`;
+      return route.fulfill({ status: 200, contentType: "text/html", body });
+    });
+    await page.goto("https://jobs.example.invalid/job/1");
+    assert.equal((await findWayIn(page, applyWords))?.href, "https://jobs.example.invalid/job/1/apply");
+    await page.goto("https://jobs.example.invalid/job/9");
+    assert.equal(await findWayIn(page, applyWords), null);
   } finally {
     await browser.close();
   }
@@ -365,6 +415,16 @@ test("first fill replaces a site's geo-IP prefill in location and address while 
     assert.equal(await page.inputValue("#fn"), "Preset First", "non-geo prefill untouched");
     assert.equal(await page.inputValue("#loc"), "Austin, TX", "geo-IP location replaced");
     assert.equal(await page.inputValue("#addr"), "100 Example Street", "geo-IP address replaced");
+    // No street address saved: a city the site guessed becomes the saved location, and an invented street is cleared.
+    await page.setContent(`<form action="https://example.invalid/apply" method="post">
+      <label for="city">Address</label><input id="city" value="Cleveland, United States of America">
+      <label for="street">Address</label><input id="street" value="999 GeoIP Ave">
+    </form>`);
+    const guessed = await fillForm(page, await readFields(page), ANSWERS, new Map());
+    assert.equal(await page.inputValue("#city"), "Austin, TX");
+    assert.equal(guessed.find((r) => r.label === "Address" && r.answerKey === "location")?.note, "your saved location; the site had guessed a place");
+    assert.equal(await page.inputValue("#street"), "");
+    assert.match(guessed.find((r) => r.note.includes("cleared"))?.note ?? "", /cleared/);
   } finally {
     await browser.close();
   }

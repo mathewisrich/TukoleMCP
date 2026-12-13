@@ -467,6 +467,23 @@ async function fillHeld(
     const answer = answers.get(plan.answerKey);
     if (!answer || answer.value === "") {
       if (field.kind === "prefilled") {
+        // Workable types a city from this computer's connection into Address. That is not the user's.
+        // A city-shaped guess is replaced with the saved location. A street the site invented is cleared.
+        // Any other prefilled box is left as it is.
+        if (plan.answerKey === "home_address" || plan.answerKey === "location") {
+          const current = ((await valuesOf(root, [field.index]).catch(() => null))?.get(field.index) ?? "").trim();
+          const place = plan.answerKey === "home_address" && !/^\d/.test(current) ? (answers.get("location")?.value.trim() ?? "") : "";
+          if (place) {
+            await typeInto(field, place);
+            filled({ ...base, action: "filled", answerKey: "location", note: "your saved location; the site had guessed a place" }, field, typedWant(field, place), true);
+            continue;
+          }
+          if (current !== "") {
+            await clearBox(root, field.index);
+            leave("the site guessed this from where this computer is; cleared, since you have not saved it", plan.answerKey);
+            continue;
+          }
+        }
         leave("already has something typed in; left as it is", plan.answerKey);
         continue;
       }

@@ -710,7 +710,13 @@ export function looksLikeApplication(fields: readonly FormField[]): boolean {
 export function applyWords(text: string): number {
   const t = text.replace(/\s+/g, " ").trim().toLowerCase();
   if (t === "" || t.length > 45) return 0;
-  if (/\b(submit|send)\b/.test(t) || /apply with (linkedin|indeed|seek|google)|easy apply|apply (later|filters?|coupon|code)|applied/.test(t)) return 0;
+  // Another site's button, or one that does not open this form.
+  if (/indeed|linkedin|whatsapp|xing|\bseek\b|\bgoogle\b|easy apply|apply (later|filters?|coupon|code)|\bapplied\b/.test(t)) return 0;
+  // These open the form on boards that are not in English. "Send søknad" is that button, not the send of a filled form.
+  if (/^send (?:en )?s[øo]knad!?$/.test(t)) return 4;
+  if (/^(?:solliciteren|solliciteer|postuler|postulez)$/.test(t)) return 4;
+  if (/^(?:bewerben|jetzt bewerben|auf diese stelle bewerben)$/.test(t)) return 4;
+  if (/\b(submit|send)\b/.test(t)) return 0;
   if (/^apply (for|to) (this|the) (role|job|position|opening)\b/.test(t)) return 5;
   if (/^(apply now|apply here|apply today|apply for this|apply online|start (your |my )?application|begin application|apply manually|apply on company (web)?site)\b/.test(t)) return 4;
   if (/^apply\b/.test(t) && t.split(" ").length <= 4) return 3;

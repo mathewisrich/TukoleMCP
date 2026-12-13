@@ -1094,7 +1094,8 @@ export async function findWayIn(page: FormRoot, score: (words: string) => number
       for (let c = el; c; c = hostUp(c)) if (c.matches(sel)) return c;
       return null;
     };
-    const out: { words: string; href: string | null; at: number }[] = [];
+    const out: { words: string; href: string | null; at: number; opens: boolean; inForm: boolean; amongAnswers: boolean; isTab: boolean }[] = [];
+    const here = (location.href.split(/[?#]/)[0] ?? "").replace(/\/+$/, "");
     const all = deepAll(document, "a[href], button, [role='button'], [role='tab'], input[type='button']");
     all.forEach((el, at) => {
       const box = (el as HTMLElement).getBoundingClientRect();
@@ -1123,16 +1124,53 @@ export async function findWayIn(page: FormRoot, score: (words: string) => number
       const words = ((el as HTMLElement).innerText || el.getAttribute("aria-label") || (el as HTMLInputElement).value || "").replace(/\s+/g, " ").trim();
       if (words === "" || words.length > 60) return;
       el.setAttribute("data-tukole-way", String(at));
-      out.push({ words, href: el instanceof HTMLAnchorElement ? el.href : null, at });
+      const href = el instanceof HTMLAnchorElement ? el.href : null;
+      const bare = href ? href.split(/[?#]/)[0]!.replace(/\/+$/, "") : "";
+      // Teamtailor marks its apply button with this class even when the site renamed it ("Drive for 725").
+      // A link to this posting's own /apply page is the form, whatever language the words are in.
+      const opens = /\bjob-apply\b/.test(String(el.className)) || (bare !== "" && here !== "" && bare === `${here}/apply`);
+      const holding = (el as HTMLButtonElement).form ?? closestDeep(el, "form");
+      const formAsks = holding
+        ? deepAll(holding, "input, textarea, select").filter(
+            (box) => box.tagName !== "INPUT" || !["hidden", "submit", "button", "image", "reset"].includes((box as HTMLInputElement).type),
+          )
+        : [];
+      const inForm = formAsks.length >= 1;
+      const isTab = el.getAttribute("role") === "tab";
+      const answerBox = (box: Element): boolean => {
+        if (box.tagName === "INPUT") {
+          const kind = ((box as HTMLInputElement).type || "text").toLowerCase();
+          if (["hidden", "submit", "button", "image", "reset", "checkbox", "radio"].includes(kind)) return false;
+        } else if (box.tagName !== "TEXTAREA" && box.tagName !== "SELECT") return false;
+        const rect = (box as HTMLElement).getBoundingClientRect();
+        const shown = getComputedStyle(box);
+        return rect.width >= 1 && rect.height >= 1 && shown.visibility !== "hidden" && shown.display !== "none";
+      };
+      // A button sitting with the answers (a real form, or a div a page uses instead of one) sends them.
+      let amongAnswers = false;
+      if (!(el instanceof HTMLAnchorElement) && !isTab) {
+        for (let node: Element | null = hostUp(el); node && node !== document.body && node !== document.documentElement; node = hostUp(node)) {
+          if (deepAll(node, "input, textarea, select").filter(answerBox).length >= 2) {
+            amongAnswers = true;
+            break;
+          }
+        }
+      }
+      out.push({ words, href, at, opens, inForm, amongAnswers, isTab });
     });
     return out;
   });
+  const notThisForm = (words: string): boolean => /indeed|linkedin|whatsapp|xing|\bseek\b|\bgoogle\b|easy apply|\b(log ?in|sign in|submit|send|share)\b/i.test(words);
   let best: { words: string; href: string | null; at: number; points: number } | null = null;
   for (const one of seen) {
     // A link that only jumps down the same page, or runs a script, is pressed, not followed.
     const href = one.href && /^https:\/\//i.test(one.href) && !one.href.includes("#") ? one.href : null;
-    const points = score(one.words) + (href && /\bapply\b|application/i.test(href) ? 1 : 0);
-    if (score(one.words) > 0 && (!best || points > best.points)) best = { ...one, href, points };
+    const wordScore = score(one.words);
+    // A button inside a form that already asks for an answer, or in a block that already shows two answers, sends that form. A link can still be the way in.
+    const sendsThisForm = !one.isTab && one.href === null && (one.inForm || one.amongAnswers);
+    const byShape = wordScore === 0 && one.opens && !notThisForm(one.words) && !sendsThisForm;
+    const points = wordScore + (href && /\bapply\b|application/i.test(href) ? 1 : 0) + (byShape ? 3 : 0);
+    if (!sendsThisForm && (wordScore > 0 || byShape) && (!best || points > best.points)) best = { ...one, href, points };
   }
   return best ? { words: best.words, href: best.href, mark: String(best.at) } : null;
 }
@@ -1233,7 +1271,7 @@ export async function sendButton(root: FormRoot): Promise<Locator | null> {
 }
 
 /** A cookie banner's button that refuses everything it can. */
-const COOKIE_REFUSE = /^(decline all( non-necessary( cookies)?)?|reject all( non-necessary( cookies)?)?|decline|reject|refuse all|refuse|deny all|deny|allow necessary only|only necessary|necessary only|strictly necessary only|use necessary cookies only|accept necessary( cookies)?( only)?|accept only necessary( cookies)?|agree to (?:only )?necessary(?: cookies)?(?: only)?|reject non-essential( cookies)?|decline optional cookies|reject optional cookies|continue without accepting)$/i;
+const COOKIE_REFUSE = /^(decline all( non-necessary( cookies)?)?|reject all( non-necessary( cookies)?)?|decline|reject|refuse all|refuse|deny all|deny|allow necessary only|only necessary|necessary only|strictly necessary only|use necessary cookies only|accept necessary( cookies)?( only)?|accept only necessary( cookies)?|agree to (?:only )?necessary(?: cookies)?(?: only)?|reject non-essential( cookies)?|decline optional cookies|reject optional cookies|continue without accepting|refuser les cookies facultatifs|tout refuser|avslå alle ikke-nødvendige informasjonskapsler|notwendigen zustimmen|nur notwendige(?: cookies)?|alle ablehnen)$/i;
 /** In a banner with no refuse button: the button that opens its choices, and the one that saves them untouched. */
 const COOKIE_CHOOSE = /^(manage preferences|manage cookies|manage settings|cookie settings|cookies settings|customi[sz]e|show purposes|preferences)$/i;
 const COOKIE_SAVE = /^(allow selection|save (my )?(preferences|choices|settings)|confirm (my )?choices|save and close|save)$/i;
@@ -1271,7 +1309,7 @@ async function pressCookieButton(page: Page, words: RegExp): Promise<string> {
           const inBanner = (el: Element): boolean => {
             for (let node: Element | null = hostUp(el), depth = 0; node && depth < 8; node = hostUp(node), depth++) {
               if (/cookie|consent|gdpr|tracking technolog/i.test(`${node.id} ${String(node.className)} ${node.getAttribute("aria-label") ?? ""}`)) return true;
-              if (/\bcookies?\b/i.test((node.textContent ?? "").slice(0, 3000)) && deepAll(node, "input:not([type='checkbox']), textarea, select").length === 0) return true;
+              if (/\bcookies?\b|informasjonskapsler/i.test((node.textContent ?? "").slice(0, 3000)) && deepAll(node, "input:not([type='checkbox']), textarea, select").length === 0) return true;
             }
             return false;
           };

@@ -281,6 +281,23 @@ test("batch 1b: Teamtailor cookie decline, BambooHR file-input label, Personio h
   }
 });
 
+test("a French, Norwegian or German cookie banner is refused", { skip: NO_BROWSER }, async () => {
+  const { refuseCookies } = await import("./forms.ts");
+  const browser = await launchChromium();
+  try {
+    const page = await browser.newPage();
+    await page.route("**/*", (route) => route.abort());
+    await page.setContent(`<dialog open aria-label="Cookies"><p>Ce site utilise des cookies.</p><button type="button" onclick="this.closest('dialog').removeAttribute('open')">Refuser les cookies facultatifs</button></dialog>`);
+    assert.equal(await refuseCookies(page), "Refuser les cookies facultatifs");
+    await page.setContent(`<dialog open aria-label="Informasjonskapsler"><p>Denne nettsiden bruker informasjonskapsler.</p><button type="button" onclick="this.closest('dialog').removeAttribute('open')">Avslå alle ikke-nødvendige informasjonskapsler</button></dialog>`);
+    assert.equal(await refuseCookies(page), "Avslå alle ikke-nødvendige informasjonskapsler");
+    await page.setContent(`<dialog open><p>Wir verwenden Cookies.</p><button type="button" onclick="this.closest('dialog').removeAttribute('open')">Notwendigen zustimmen</button></dialog>`);
+    assert.equal(await refuseCookies(page), "Notwendigen zustimmen");
+  } finally {
+    await browser.close();
+  }
+});
+
 test("leading stars, role=group aria-labelledby, CookieScript necessary button, Breezy h3 questions and Rippling PhoneInput combobox", { skip: NO_BROWSER }, async () => {
   const { refuseCookies } = await import("./forms.ts");
   const browser = await launchChromium();

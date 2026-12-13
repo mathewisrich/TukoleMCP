@@ -4,6 +4,12 @@ Every release is listed here, newest first. The format follows [Keep a Changelog
 
 ## [Unreleased]
 
+### Forms
+
+- An Apply button in Dutch (Solliciteren), French (Postuler), German (Bewerben, Auf diese Stelle bewerben) or Norwegian (Send søknad) is followed when it sits outside the form. A button inside a form that already asks for an answer, or in a block that already shows two answers, is the submit and is not followed, in any language. A Teamtailor button the page marks as the apply button is followed even when the site renamed it. A link to this posting's own /apply page is followed. Apply with Indeed, LinkedIn or WhatsApp is still not.
+- Cookie banners that say "Refuser les cookies facultatifs", "Avslå alle ikke-nødvendige informasjonskapsler" or "Notwendigen zustimmen" are declined.
+- An address box a site filled with a city is replaced with your saved location when you have not saved a street address. A street the site guessed is cleared when you have not saved an address.
+
 ## [0.3.0] - 2026-12-13
 
 ### Forms

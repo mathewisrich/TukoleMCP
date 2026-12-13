@@ -157,10 +157,20 @@ test("a real application form is told apart from a newsletter box", async () => 
   assert.equal(looksLikeApplication([f("Company name"), f("Work email")]), false);
   assert.ok(applyWords("Apply for this role") > applyWords("Apply"));
   assert.ok(applyWords("Apply now") > 0);
+  assert.ok(applyWords("Apply for This Job") > 0);
   assert.equal(applyWords("Submit application"), 0);
   assert.equal(applyWords("Apply with LinkedIn"), 0);
+  assert.equal(applyWords("Apply with Seek"), 0);
   assert.equal(applyWords("See all jobs"), 0);
   assert.equal(applyWords("Apply filters"), 0);
+  assert.ok(applyWords("Solliciteren") > 0);
+  assert.equal(applyWords("Solliciteren met Indeed"), 0);
+  assert.ok(applyWords("Postuler") > 0);
+  assert.ok(applyWords("Bewerben") > 0);
+  assert.ok(applyWords("Auf diese Stelle bewerben") > 0);
+  assert.equal(applyWords("Mit WhatsApp bewerben"), 0);
+  assert.ok(applyWords("Send søknad!") > 0);
+  assert.equal(applyWords("Drive for 725"), 0);
 });
 
 test("a saved detail is tried in a search-and-pick box, and a city is matched by its state", async () => {
