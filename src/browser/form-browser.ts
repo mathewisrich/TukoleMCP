@@ -1032,12 +1032,16 @@ export class FormBrowser {
     }
     this.stateCounter++;
     if (!found) {
-      const note = account ? ACCOUNT_NOTE :
-        sendButton !== null && followed.length === 0
-          ? `no application form was found on the page, and its "${sendButton}" button sends a form, so it was not pressed`
-          : (followed.length > 0 ? `followed ${followed.map((w) => `"${w}"`).join(", then ")} and still found no application form` : "no application form and no Apply button were found on the page") +
-            (sendButton ? `; the page's "${sendButton}" button sends a form, so it was not pressed` : "");
       const checks = await personChecks(page).catch(() => []);
+      const waiting = mustClear(checks);
+      const note = account
+        ? ACCOUNT_NOTE
+        : waiting.length > 0
+          ? "the site shows a robot check that only you can clear; fill again with visible: true to clear it in Tukole's window"
+          : sendButton !== null && followed.length === 0
+            ? `no application form was found on the page, and its "${sendButton}" button sends a form, so it was not pressed`
+            : (followed.length > 0 ? `followed ${followed.map((w) => `"${w}"`).join(", then ")} and still found no application form` : "no application form and no Apply button were found on the page") +
+              (sendButton ? `; the page's "${sendButton}" button sends a form, so it was not pressed` : "");
       const url = page.url();
       await page.close().catch(() => undefined);
       return { found: false, url, report: [], checks, followed, note, state: this.stateCounter, ...held() };

@@ -18,6 +18,11 @@ test("each kind of person check is told apart by its frame", () => {
   assert.deepEqual(classifyFrame("https://www.google.com/recaptcha/api2/bframe?k=abc", true), { kind: "recaptcha", shows: "puzzle" });
   assert.deepEqual(classifyFrame("https://newassets.hcaptcha.com/captcha/v1/abc/static/hcaptcha.html#frame=checkbox", true), { kind: "hcaptcha", shows: "checkbox" });
   assert.deepEqual(classifyFrame("https://challenges.cloudflare.com/cdn-cgi/challenge-platform/turnstile", false), { kind: "turnstile", shows: "invisible" });
+  assert.deepEqual(classifyFrame("https://example.com/cdn-cgi/challenge-platform/h/b/orchestrate/chl_page/v1", true), { kind: "cloudflare", shows: "puzzle" });
+  assert.deepEqual(classifyFrame("https://geo.captcha-delivery.com/interstitial/?initialCid=abc", true), { kind: "datadome", shows: "puzzle" });
+  assert.equal(classifyFrame("https://geo.captcha-delivery.com/interstitial/?initialCid=abc", false), null);
+  assert.deepEqual(classifyFrame("https://captcha.px-cdn.net/abc/captcha.html", true), { kind: "perimeterx", shows: "puzzle" });
+  assert.deepEqual(classifyFrame("https://123.edge.sdk.awswaf.com/captcha.html", true), { kind: "awswaf", shows: "puzzle" });
   assert.equal(classifyFrame("https://boards.greenhouse.io/embed/job_app?for=acme", true), null);
 });
 
@@ -53,6 +58,44 @@ test("on a real page: a visible box is found, the hidden puzzle is not, and a cl
       (document.querySelector("textarea[name='g-recaptcha-response']") as HTMLTextAreaElement).value = "token-from-the-site";
     });
     assert.deepEqual(mustClear(await personChecks(page)), []);
+  } finally {
+    await browser.close();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test("on local pages: DataDome, Cloudflare Just a moment, PerimeterX and AWS WAF walls are detected without touching them", { skip: NO_BROWSER }, async () => {
+  const pages: Record<string, string> = {
+    "/datadome": `<!doctype html><html><body><iframe src="/captcha-delivery.com/interstitial/?cid=1" width="400" height="400"></iframe></body></html>`,
+    "/captcha-delivery.com/interstitial/": `<!doctype html><html><body><p>Slide right to verify</p></body></html>`,
+    "/cloudflare": `<!doctype html><html><head><title>Just a moment...</title></head><body><form id="challenge-form"><div id="challenge-stage">Verify you are human</div></form></body></html>`,
+    "/cloudflare-normal": `<!doctype html><html><head><title>Careers</title><script src="/cdn-cgi/challenge-platform/scripts/jsd/main.js"></script></head><body><h1>Software Engineer</h1></body></html>`,
+    "/quiet-scripts": `<!doctype html><html><head><title>Apply</title><script src="/captcha-delivery.com/tags.js"></script><script src="/perimeterx/px.js"></script><script src="/px-captcha/main.js"></script><script src="/awswaf.com/challenge.js"></script></head><body><div id="px-captcha" style="display:none">Hidden</div><form><label for="n">Name</label><input id="n"></form></body></html>`,
+    "/perimeterx": `<!doctype html><html><body><div id="px-captcha" style="width:200px;height:60px">Press & Hold</div></body></html>`,
+    "/awswaf": `<!doctype html><html><body><aws-waf-captcha style="display:block;width:300px;height:150px">Puzzle</aws-waf-captcha></body></html>`,
+  };
+  const server = createServer((req, res) => {
+    const url = req.url ?? "/";
+    const html = Object.entries(pages).sort((a, b) => b[0].length - a[0].length).find(([k]) => url.startsWith(k))?.[1] ?? "";
+    res.writeHead(200, { "content-type": "text/html" }).end(html);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const browser = await launchChromium();
+  try {
+    const page = await browser.newPage();
+    const port = (server.address() as AddressInfo).port;
+    for (const [path, kind] of [["/datadome", "datadome"], ["/cloudflare", "cloudflare"], ["/perimeterx", "perimeterx"], ["/awswaf", "awswaf"]] as const) {
+      await page.goto(`http://127.0.0.1:${port}${path}`);
+      await page.waitForLoadState("load");
+      const checks = mustClear(await personChecks(page));
+      assert.equal(checks.length, 1, path);
+      assert.equal(checks[0]!.kind, kind, path);
+    }
+    for (const quiet of ["/cloudflare-normal", "/quiet-scripts"]) {
+      await page.goto(`http://127.0.0.1:${port}${quiet}`);
+      await page.waitForLoadState("load");
+      assert.deepEqual(mustClear(await personChecks(page)), [], quiet);
+    }
   } finally {
     await browser.close();
     await new Promise<void>((resolve) => server.close(() => resolve()));

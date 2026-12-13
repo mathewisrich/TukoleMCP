@@ -347,7 +347,10 @@ before(async () => {
       : url.startsWith("/nowhere") ? NOWHERE : url.startsWith("/origins") ? ORIGINS : url.startsWith("/quiet") ? QUIET
       : url.startsWith("/success-stories") ? "<html><body><p>Our people</p></body></html>"
       : url.startsWith("/tango") ? BIG_DATA : url.startsWith("/upload-") ? UPLOAD(url.slice("/upload-".length))
-      : url.startsWith("/redraw-read") ? REDRAW("read") : url.startsWith("/redraw-hidden") ? REDRAW("hidden") : url.startsWith("/sierra") ? SENDS_ON_CHANGE : null;
+      : url.startsWith("/redraw-read") ? REDRAW("read") : url.startsWith("/redraw-hidden") ? REDRAW("hidden") : url.startsWith("/sierra") ? SENDS_ON_CHANGE
+      : url.startsWith("/botwall") ? `<!doctype html><html><head><title>Just a moment...</title></head><body><form id="challenge-form"><div id="challenge-stage">Verify you are human</div></form></body></html>`
+      : url.startsWith("/quiet-scripts") ? `<!doctype html><html><head><title>Application</title><script src="/captcha-delivery.com/tags.js"></script><script src="/perimeterx/px.js"></script><script src="/px-captcha/main.js"></script></head><body><form><label for="qn">Full Name</label><input id="qn" name="name" required><button type="submit">Submit application</button></form></body></html>`
+      : null;
     if (page === null) return void res.writeHead(404).end();
     res.writeHead(200, { "content-type": "text/html" }).end(page);
   });
@@ -384,6 +387,8 @@ before(async () => {
       listing("Upload Clerk", `${base}/upload-200`, "Uniform Uploads"),
       listing("Upload Clerk", `${base}/upload-422`, "Victor Uploads"),
       listing("Upload Clerk", `${base}/upload-500`, "Whiskey Uploads"),
+      listing("Botwall Clerk", `${base}/botwall`, "Xray Botwall"),
+      listing("Quiet Scripts Clerk", `${base}/quiet-scripts`, "Yankee Quiet Protection"),
     ],
     postings: { [`${base}/job`]: "We build models in Python. Requirements: Python, Go.", [`${base}/robot`]: "We build models." },
   };
@@ -805,4 +810,23 @@ test("a form whose body cannot be read is still judged by its own request: taken
   assert.equal(lost["stage"], "sent, not confirmed");
   assert.match(String(lost["note"]), /server error/);
   assert.equal(posts.filter((p) => p.path.startsWith("/send-up-")).length, 3);
+});
+
+test("a bot wall on the page is reported as a robot check the user must clear, never no form found", { skip: NO_BROWSER, timeout: 120_000 }, async () => {
+  const found = await call("find_jobs", { companies: ["Xray Botwall"] });
+  const jobId = found.body["jobs"][0]["id"] as number;
+  const filled = await call("fill_application", { job_id: jobId });
+  assert.ok(filled.ok, filled.text);
+  assert.equal(filled.body["form_found"], false, filled.text);
+  assert.match(filled.body["note"], /robot check/);
+  assert.doesNotMatch(filled.body["note"], /no (application )?form/i);
+  assert.doesNotMatch(filled.body["next"], /form was not found/i);
+  assert.match(filled.body["checks_the_user_must_clear"]?.[0] ?? "", /Cloudflare/);
+
+  const quietFound = await call("find_jobs", { companies: ["Yankee Quiet Protection"] });
+  const quietId = quietFound.body["jobs"][0]["id"] as number;
+  const quietFilled = await call("fill_application", { job_id: quietId });
+  assert.ok(quietFilled.ok, quietFilled.text);
+  assert.equal(quietFilled.body["form_found"], true, quietFilled.text);
+  assert.deepEqual(quietFilled.body["checks_the_user_must_clear"], [], quietFilled.text);
 });

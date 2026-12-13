@@ -354,8 +354,12 @@ export const fillApplication = tool({
     if (!out.found) {
       return {
         job: `${job.title} at ${job.company}`, form_found: false, note: out.note, page: out.url, picture_of_the_page: null, picture_note: "The page was closed without saving a picture.", submitted: false,
+        ...(waiting.length > 0 ? { checks_the_user_must_clear: waiting.map(describeCheck) } : {}),
         ...(out.held ? { sends_stopped_while_filling: out.held } : {}),
-        next: "Tell the user the form was not found, and give them the link to apply on the site.",
+        next:
+          waiting.length > 0
+            ? "Tell the user the site shows a robot check they must clear themselves (fill again with visible: true to clear it in Tukole's window), or give them the link to apply on the site."
+            : "Tell the user the form was not found, and give them the link to apply on the site.",
       };
     }
     return {

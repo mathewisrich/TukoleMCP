@@ -8,7 +8,7 @@ import type { Page } from "playwright-core";
  * solves, skips or works around one, and nothing here clicks.
  */
 
-export type PersonCheckKind = "recaptcha" | "hcaptcha" | "turnstile" | "arkose";
+export type PersonCheckKind = "recaptcha" | "hcaptcha" | "turnstile" | "arkose" | "datadome" | "cloudflare" | "perimeterx" | "awswaf";
 
 export interface PersonCheck {
   kind: PersonCheckKind;
@@ -18,7 +18,16 @@ export interface PersonCheck {
   cleared: boolean;
 }
 
-const NAMES: Record<PersonCheckKind, string> = { recaptcha: "reCAPTCHA", hcaptcha: "hCaptcha", turnstile: "Cloudflare Turnstile", arkose: "Arkose" };
+const NAMES: Record<PersonCheckKind, string> = {
+  recaptcha: "reCAPTCHA",
+  hcaptcha: "hCaptcha",
+  turnstile: "Cloudflare Turnstile",
+  arkose: "Arkose",
+  datadome: "DataDome",
+  cloudflare: "Cloudflare",
+  perimeterx: "PerimeterX",
+  awswaf: "AWS WAF",
+};
 
 /** What one frame of the page is, from its address and whether it is drawn. Null when it is not a person check. */
 export function classifyFrame(url: string, visible: boolean): Omit<PersonCheck, "cleared"> | null {
@@ -32,7 +41,11 @@ export function classifyFrame(url: string, visible: boolean): Omit<PersonCheck, 
     return /size=invisible/i.test(url) || !visible ? { kind: "hcaptcha", shows: "invisible" } : { kind: "hcaptcha", shows: "checkbox" };
   }
   if (/challenges\.cloudflare\.com/i.test(url)) return { kind: "turnstile", shows: visible ? "checkbox" : "invisible" };
+  if (/\/cdn-cgi\/challenge-platform\//i.test(url)) return visible ? { kind: "cloudflare", shows: "puzzle" } : null;
   if (/arkoselabs|funcaptcha/i.test(url)) return visible ? { kind: "arkose", shows: "puzzle" } : null;
+  if (/captcha-delivery\.com/i.test(url)) return visible ? { kind: "datadome", shows: "puzzle" } : null;
+  if (/(?:^|\.)px-cdn\.net|perimeterx|px-captcha/i.test(url)) return visible ? { kind: "perimeterx", shows: "puzzle" } : null;
+  if (/awswaf\.com/i.test(url)) return visible ? { kind: "awswaf", shows: "puzzle" } : null;
   return null;
 }
 
@@ -77,10 +90,28 @@ export async function personChecks(page: Page): Promise<PersonCheck[]> {
       .evaluate(() => {
         const value = (selector: string): boolean => Array.from(document.querySelectorAll(selector)).some((el) => ((el as HTMLInputElement).value ?? "").trim() !== "");
         const has = (selector: string): boolean => document.querySelector(selector) !== null;
+        const shown = (selector: string): boolean =>
+          Array.from(document.querySelectorAll(selector)).some((el) => {
+            const cs = getComputedStyle(el);
+            if (cs.display === "none" || cs.visibility === "hidden" || el.hasAttribute("hidden")) return false;
+            const rect = el.getBoundingClientRect();
+            return rect.width > 0 && rect.height > 0;
+          });
         return {
           recaptcha: { markup: has(".g-recaptcha, script[src*='recaptcha/api.js'], script[src*='recaptcha/enterprise.js'], .grecaptcha-badge"), token: value("textarea[name='g-recaptcha-response']") },
           hcaptcha: { markup: has(".h-captcha, script[src*='hcaptcha.com']"), token: value("textarea[name='h-captcha-response']") },
           turnstile: { markup: has(".cf-turnstile, script[src*='challenges.cloudflare.com']"), token: value("input[name='cf-turnstile-response']") },
+          walls: {
+            // Only visible on-screen challenges count; quiet DataDome/PerimeterX/AWS WAF script tags on normal pages do not.
+            datadome: shown("iframe[src*='captcha-delivery.com'], #datadome"),
+            cloudflare:
+              (/^just a moment/i.test(document.title.trim()) &&
+                (has("form#challenge-form") || shown("#cf-challenge-running, #challenge-stage, .cf-browser-verification"))) ||
+              has("form#challenge-form[action*='__cf_chl']") ||
+              shown("#cf-challenge-running, #challenge-stage"),
+            perimeterx: shown("#px-captcha, [class*='px-captcha']"),
+            awswaf: shown("aws-waf-captcha, #amzn-captcha-verify-button, iframe[src*='awswaf.com']"),
+          },
         };
       })
       .catch(() => null);
@@ -89,6 +120,9 @@ export async function personChecks(page: Page): Promise<PersonCheck[]> {
       if (marks[kind].token) cleared.add(kind);
       // Markup with no frame drawn yet: the site will check when the form is sent.
       if (marks[kind].markup) found.push({ kind, shows: "invisible" });
+    }
+    for (const kind of ["datadome", "cloudflare", "perimeterx", "awswaf"] as const) {
+      if (marks.walls[kind]) found.push({ kind, shows: "puzzle" });
     }
   }
   return mergeChecks(found, cleared);
