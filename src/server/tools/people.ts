@@ -57,7 +57,8 @@ export const findPeople = tool({
     notes: z.array(z.string()),
     how: z.string(),
   }),
-  annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+  // Optionally fetches and stores a missing posting and runs external search queries (not strictly idempotent across repeats).
+  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
   async run({ company, role, job_id, company_domain }, ctx) {
     const profile = await ctx.profile();
     if (isBlockedCompany(company, profile.blocked)) throw new Refusal(`${company} is the user's current employer or on their "Do not contact" list, so Tukole does not look up people there.`);
@@ -95,8 +96,8 @@ export const draftOutreach = tool({
     channel: z.enum(["email", "linkedin note", "linkedin message"]).optional().describe("Where the user will send it. Default email."),
     draft: z.string().max(3000).optional().describe("A message you wrote, to be checked."),
   }),
-  // It only writes back advice and checks. Given a job_id, it reads that job's posting the first time and keeps the text.
-  annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+  // Given a job_id, it may fetch and save that job's missing posting in SQLite.
+  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
   async run({ person_name, person_title, person_company, job_id, channel, draft }, ctx) {
     const person = { name: person_name, ...(person_title !== undefined ? { title: person_title } : {}), company: person_company };
     const profile = await ctx.profile();

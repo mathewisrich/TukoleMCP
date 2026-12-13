@@ -168,10 +168,31 @@ test("the tools, with submit marked destructive", async () => {
     "submit_application", "tailor_resume",
   ]);
   const byName = new Map(tools.map((t) => [t.name, t]));
-  // Only these two change something the user cannot take back, so the app asks before each call.
-  assert.deepEqual(tools.filter((t) => t.annotations?.destructiveHint).map((t) => t.name).sort(), ["approve_profile_import", "submit_application"]);
-  // Nothing that writes for the user or reaches out is marked read-only, and no tool sends a message.
-  for (const name of ["submit_application", "fill_application", "change_form_answer", "record_application", "mark_not_sent", "approve_resume"]) assert.equal(byName.get(name)!.annotations?.readOnlyHint, false, name);
+  // Only submit_application presses Submit; other destructive tools overwrite local records, caches or unsent drafts.
+  const expected: Record<string, { readOnlyHint: boolean; destructiveHint: boolean; idempotentHint: boolean; openWorldHint: boolean }> = {
+    setup: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    import_profile: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    approve_profile_import: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+    get_profile_facts: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    find_jobs: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
+    get_job: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
+    ask_about_job: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    save_job: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+    tailor_resume: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    check_resume: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    render_resume_pdf: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    approve_resume: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+    fill_application: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
+    change_form_answer: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
+    submit_application: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
+    find_people: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    draft_outreach: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    list_applications: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    record_application: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+    mark_not_sent: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+  };
+  assert.deepEqual(Object.keys(expected).sort(), names);
+  for (const t of tools) assert.deepEqual(t.annotations, expected[t.name], `${t.name}: annotations`);
   assert.equal(names.some((n) => /send|email|message|post/.test(n)), false);
   assert.match(byName.get("submit_application")!.description!, /latest message/);
   assert.match(client.getInstructions() ?? "", /nothing running in the background/);
@@ -179,25 +200,39 @@ test("the tools, with submit marked destructive", async () => {
 
 test("every tool has a title, a description for each field, and all four hints", async () => {
   const { tools } = await client.listTools();
-  for (const t of tools) {
-    assert.ok(t.title && t.title.length > 3, `${t.name}: title`);
-    for (const [field, schema] of Object.entries(t.inputSchema.properties ?? {})) assert.ok((schema as { description?: string }).description, `${t.name}.${field}: description`);
-    for (const hint of ["readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"] as const) assert.equal(typeof t.annotations?.[hint], "boolean", `${t.name}: ${hint}`);
+  const { unavailable } = await import("./unavailable.ts");
+  const fallback = await connectClient(unavailable("test"));
+  try {
+    const fallbackByName = new Map((await fallback.listTools()).tools.map((t) => [t.name, t]));
+    for (const t of tools) {
+      assert.ok(t.title && t.title.length > 3, `${t.name}: title`);
+      for (const [field, schema] of Object.entries(t.inputSchema.properties ?? {})) assert.ok((schema as { description?: string }).description, `${t.name}.${field}: description`);
+      for (const hint of ["readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"] as const) assert.equal(typeof t.annotations?.[hint], "boolean", `${t.name}: ${hint}`);
+      const fb = fallbackByName.get(t.name);
+      assert.ok(fb, `${t.name} missing from unavailable()`);
+      assert.equal(fb.title, t.title, `${t.name}: unavailable title`);
+      assert.deepEqual(fb.annotations, t.annotations, `${t.name}: unavailable annotations`);
+    }
+  } finally {
+    await fallback.close();
   }
 });
 
 test("the hints say what each tool really does", async () => {
   const { tools } = await client.listTools();
-  const hinted = (hint: "readOnlyHint" | "openWorldHint" | "idempotentHint"): string[] => tools.filter((t) => t.annotations?.[hint]).map((t) => t.name).sort();
-  // find_jobs and get_job add the jobs they find to the user's folder, so neither is read-only; both only add.
-  assert.deepEqual(hinted("readOnlyHint"), ["ask_about_job", "check_resume", "draft_outreach", "find_people", "get_profile_facts", "list_applications", "tailor_resume"]);
-  for (const name of ["find_jobs", "get_job"]) assert.equal(tools.find((t) => t.name === name)!.annotations?.destructiveHint, false, name);
+  const hinted = (hint: "readOnlyHint" | "destructiveHint" | "openWorldHint" | "idempotentHint"): string[] => tools.filter((t) => t.annotations?.[hint]).map((t) => t.name).sort();
+  assert.deepEqual(hinted("readOnlyHint"), ["list_applications"]);
+  assert.deepEqual(hinted("destructiveHint"), [
+    "approve_profile_import", "approve_resume", "change_form_answer", "fill_application", "find_jobs", "get_job", "mark_not_sent", "record_application", "save_job", "submit_application",
+  ]);
   // Each of these may reach a job board, a web page, a form, web search or the browser download.
   assert.deepEqual(hinted("openWorldHint"), [
     "ask_about_job", "change_form_answer", "draft_outreach", "fill_application", "find_jobs", "find_people", "get_job", "render_resume_pdf", "setup", "submit_application", "tailor_resume",
   ]);
-  // A new proposal, PDF, fill or search each time; and a form, once sent, is not a call to repeat.
-  assert.deepEqual(tools.filter((t) => !t.annotations?.idempotentHint).map((t) => t.name).sort(), ["fill_application", "find_jobs", "import_profile", "render_resume_pdf", "submit_application"]);
+  // Calls that create new rows/files, refresh timestamps, repeat external queries, or replace stateful outputs stay non-idempotent.
+  assert.deepEqual(tools.filter((t) => !t.annotations?.idempotentHint).map((t) => t.name).sort(), [
+    "approve_resume", "change_form_answer", "fill_application", "find_jobs", "find_people", "get_job", "import_profile", "record_application", "render_resume_pdf", "submit_application",
+  ]);
 });
 
 test("tool inputs are flat: strings, numbers, booleans, enums and lists of those, with no unions", async () => {
@@ -664,4 +699,147 @@ test("a resume's picture and a page with no form go into the chat as images; a f
   assert.deepEqual(inlinePictures({ picture: notPng }), [], "not a PNG");
   assert.deepEqual(inlinePictures({ picture: join(dir, "missing.png") }), [], "gone");
   assert.deepEqual(inlinePictures({ picture: null }), []);
+});
+
+test("declared annotations reflect real file writes, overwrites and repeat calls", async () => {
+  let clock = new Date("2026-12-13T10:00:00Z");
+  const isoDir = await mkdtemp(path.join(tmpdir(), "tukole-hints-"));
+  const isoHome = homePaths(path.join(isoDir, "Tukole"));
+  const isoBrowser = new FakeBrowser();
+  isoBrowser.installed = true;
+  let postingReads = 0;
+  let searchCalls = 0;
+  let version = 1;
+
+  const probeJobs = sampleJobs(clock);
+  probeJobs.jobs[0]!.description = "Initial Go role.";
+  const liveFinder = offlineFinder(probeJobs, () => clock);
+
+  const iso = await createServer({
+    home: isoHome,
+    env: {},
+    now: () => clock,
+    browser: isoBrowser as unknown as FormBrowser,
+    findLive: async (req, signal) => {
+      const res = await liveFinder(req, signal);
+      if (version > 1 && res.jobs[0]) res.jobs[0] = { ...res.jobs[0], description: `Live refresh v${version}`, why: [`v${version}`] };
+      return res;
+    },
+    readPosting: async (job) => {
+      postingReads++;
+      return { text: `Posting for ${job.company} ${job.id}: Requirements include Go and SQL.`, hadHiddenText: false };
+    },
+    readLink: async () => ({
+      title: `Role v${version}`, company: "Probe Co", location: "Remote", remote: true,
+      url: "https://boards.greenhouse.io/probeco/jobs/101", applyUrl: "https://boards.greenhouse.io/probeco/jobs/101#app",
+      postedAt: null, payMin: null, payMax: null, payCurrency: null, yearsRequired: null, flags: [], source: { kind: "board", ats: "greenhouse", token: "probeco", externalId: "101" },
+      score: null, why: [`v${version}`], description: `Alias fetch v${version}`,
+    }),
+    people: {
+      webSearch: async () => {
+        searchCalls++;
+        return { provider: "recorded", results: [{ title: "Pat Lee - Recruiter - Probe Co | LinkedIn", url: "https://www.linkedin.com/in/pat-lee" }] };
+      },
+      fetchText: async () => null,
+    },
+  });
+  const isoClient = await connectClient(iso);
+  try {
+    await writeFile(isoHome.factsFile, SAMPLE_FACTS);
+    const seedJob = (n: number) =>
+      iso.store.upsertJob({
+        title: `Open Role ${n}`, company: "Probe Co", location: "Remote", remote: true,
+        url: `https://boards.greenhouse.io/probeco/jobs/${200 + n}`, applyUrl: `https://boards.greenhouse.io/probeco/jobs/${200 + n}`,
+        postedAt: null, payMin: null, payMax: null, payCurrency: null, yearsRequired: null, flags: [], source: { kind: "link" }, score: null, why: [],
+      }, clock).id;
+
+    // list_applications does not recreate deleted facts.md or touch applications (readOnlyHint: true).
+    await rm(isoHome.factsFile);
+    assert.equal((await isoClient.callTool({ name: "list_applications", arguments: {} })).isError ?? false, false);
+    assert.equal(existsSync(isoHome.factsFile), false);
+
+    // get_profile_facts and check_resume both recreate deleted facts.md via ctx.profile() (readOnlyHint: false).
+    await isoClient.callTool({ name: "get_profile_facts", arguments: {} });
+    assert.equal(existsSync(isoHome.factsFile), true);
+    await rm(isoHome.factsFile);
+    await isoClient.callTool({ name: "check_resume", arguments: { bullets: ["acme-pay-1: Built a Go service."] } });
+    assert.equal(existsSync(isoHome.factsFile), true);
+    await writeFile(isoHome.factsFile, SAMPLE_FACTS);
+
+    // ask_about_job, tailor_resume, find_people, and draft_outreach persist missing descriptions in SQLite (readOnlyHint: false).
+    const jAsk = seedJob(1);
+    const jTailor = seedJob(2);
+    const jPeople = seedJob(3);
+    const jDraft = seedJob(4);
+    await isoClient.callTool({ name: "ask_about_job", arguments: { job_id: jAsk, question: "requirements" } });
+    await isoClient.callTool({ name: "tailor_resume", arguments: { job_id: jTailor } });
+    await isoClient.callTool({ name: "find_people", arguments: { company: "Probe Co", job_id: jPeople } });
+    await isoClient.callTool({ name: "draft_outreach", arguments: { person_name: "Pat Lee", person_company: "Probe Co", job_id: jDraft } });
+    assert.equal(postingReads, 4);
+    for (const id of [jAsk, jTailor, jPeople, jDraft]) assert.match(iso.store.job(id)?.description ?? "", /Requirements include Go/);
+
+    // find_people repeats webSearch on identical repeated calls (idempotentHint: false; 2 queries per call).
+    const beforeSearches = searchCalls;
+    await isoClient.callTool({ name: "find_people", arguments: { company: "Probe Co" } });
+    await isoClient.callTool({ name: "find_people", arguments: { company: "Probe Co" } });
+    assert.equal(searchCalls - beforeSearches, 4);
+
+    // find_jobs and get_job (via URL alias) overwrite stored details on repeat (destructiveHint: true, idempotentHint: false).
+    await isoClient.callTool({ name: "find_jobs", arguments: { query: "", limit: 5 } });
+    version = 2;
+    clock = new Date("2026-12-13T10:05:00Z");
+    await isoClient.callTool({ name: "find_jobs", arguments: { query: "", limit: 5 } });
+    assert.match(iso.store.jobByUrl(probeJobs.jobs[0]!.url)?.description ?? "", /Live refresh v2/);
+    await isoClient.callTool({ name: "get_job", arguments: { url: "https://boards.greenhouse.io/probeco/jobs/101?view=detail" } });
+    version = 3;
+    clock = new Date("2026-12-13T10:10:00Z");
+    await isoClient.callTool({ name: "get_job", arguments: { url: "https://boards.greenhouse.io/probeco/jobs/101?view=detail" } });
+    const job101 = iso.store.jobByUrl("https://boards.greenhouse.io/probeco/jobs/101");
+    assert.equal(job101?.title, "Role v3");
+    assert.equal(job101?.description, "Alias fetch v3");
+    assert.deepEqual(job101?.why, ["v3"]);
+
+    // save_job replaces status (destructiveHint: true).
+    await isoClient.callTool({ name: "save_job", arguments: { job_id: jAsk, status: "saved" } });
+    await isoClient.callTool({ name: "save_job", arguments: { job_id: jAsk, status: "skipped" } });
+    assert.equal(iso.store.job(jAsk)?.status, "skipped");
+
+    // approve_resume replaces earlier approval and advances approved_at on repeat (destructiveHint: true, idempotentHint: false).
+    const fileA = path.join(isoHome.resumesDir, "a.pdf");
+    const fileB = path.join(isoHome.resumesDir, "b.pdf");
+    await writeFile(fileA, "%PDF-1.4\n");
+    await writeFile(fileB, "%PDF-1.4\n");
+    const rA = iso.store.addResume({ jobId: jTailor, file: fileA, preview: null, pages: 1, lines: [], leftOut: [], madeAt: clock.toISOString() });
+    const rB = iso.store.addResume({ jobId: jTailor, file: fileB, preview: null, pages: 1, lines: [], leftOut: [], madeAt: clock.toISOString() });
+    await isoClient.callTool({ name: "approve_resume", arguments: { resume_id: rA.id } });
+    clock = new Date("2026-12-13T10:15:00Z");
+    await isoClient.callTool({ name: "approve_resume", arguments: { resume_id: rB.id } });
+    clock = new Date("2026-12-13T10:20:00Z");
+    await isoClient.callTool({ name: "approve_resume", arguments: { resume_id: rB.id } });
+    assert.equal(iso.store.approvedResume(jTailor)?.id, rB.id);
+    assert.equal(iso.store.approvedResume(jTailor)?.approvedAt, "2026-12-13T10:20:00.000Z");
+
+    // fill_application and change_form_answer replace remembered answers and emit a new picture on repeat (destructiveHint: true, idempotentHint: false).
+    await isoClient.callTool({ name: "fill_application", arguments: { job_id: jTailor } });
+    const picsBefore = readdirSync(isoHome.formsDir).length;
+    await isoClient.callTool({ name: "change_form_answer", arguments: { job_id: jTailor, question: "How did you hear about us?", answer: "Friend" } });
+    await isoClient.callTool({ name: "change_form_answer", arguments: { job_id: jTailor, question: "How did you hear about us?", answer: "Blog" } });
+    assert.deepEqual(iso.store.formAnswers().map((a) => a.answer), ["Blog"]);
+    assert.equal(readdirSync(isoHome.formsDir).length, picsBefore + 2);
+
+    // record_application flips linked job status and duplicates a whitespace-only manual title on repeat (destructiveHint: true, idempotentHint: false).
+    await isoClient.callTool({ name: "record_application", arguments: { job_id: jDraft } });
+    assert.equal(iso.store.job(jDraft)?.status, "applied");
+    await isoClient.callTool({ name: "record_application", arguments: { company: "BlankTitle Co", title: " " } });
+    await isoClient.callTool({ name: "record_application", arguments: { company: "BlankTitle Co", title: " " } });
+    assert.equal(iso.store.applications().filter((a) => a.company === "BlankTitle Co").length, 2);
+
+    // mark_not_sent updates stage and resets linked job back to saved (destructiveHint: true).
+    await isoClient.callTool({ name: "mark_not_sent", arguments: { job_id: jDraft, users_latest_message: "It did not go through" } });
+    assert.equal(iso.store.job(jDraft)?.status, "saved");
+  } finally {
+    await isoClient.close();
+    await iso.close();
+    await rm(isoDir, { recursive: true, force: true });
+  }
 });

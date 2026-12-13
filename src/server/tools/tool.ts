@@ -50,7 +50,7 @@ export interface Confirm {
  * no client has to fall back on its own guess.
  */
 export interface ToolHints {
-  /** It changes nothing in the user's folder or anywhere else, beyond keeping a posting it reads with its job. */
+  /** It changes nothing in the user's folder or anywhere else. */
   readOnlyHint: boolean;
   /** It can send something or overwrite the user's data. When false, any change it makes only adds. */
   destructiveHint: boolean;

@@ -296,7 +296,7 @@ Then use `node` as the command and the full path to `dist/main.js` as its argume
 <!-- tools:start -->
 <!-- Written by `npm run docs` from the server's own tool list. Edit the tools in src/server/tools/, not here. -->
 
-Tukole has 20 tools. Read-only tools change nothing in your folder, except that a posting read for the first time is kept with its job so it is not fetched again. The other tools change your folder only as their description says: `find_jobs` and `get_job` add the jobs they find, so each keeps its id, and change nothing else. Destructive tools send or overwrite something, and most clients ask you before they run them. "Uses the web" means the tool reads job boards, web pages or forms, or downloads Tukole's browser the first time it is needed. The tools that answer with data (`setup`, `get_profile_facts`, `find_jobs`, `get_job`, `ask_about_job`, `tailor_resume`, `check_resume`, `submit_application`, `find_people`, `list_applications`, `mark_not_sent`) also send that answer as fields a client can read, not only as text.
+Tukole has 20 tools. Read-only tools change nothing in your folder. Non-destructive tools change your folder only as their description says (such as reading missing postings or adding new files). Destructive tools send or overwrite something in a form, job record, or tracker, and most clients ask you before they run them. "Uses the web" means the tool reads job boards, web pages or forms, or downloads Tukole's browser the first time it is needed. The tools that answer with data (`setup`, `get_profile_facts`, `find_jobs`, `get_job`, `ask_about_job`, `tailor_resume`, `check_resume`, `submit_application`, `find_people`, `list_applications`, `mark_not_sent`) also send that answer as fields a client can read, not only as text.
 
 ### Setup and your facts
 
@@ -305,7 +305,7 @@ Tukole has 20 tools. Read-only tools change nothing in your folder, except that 
 | `setup` | Set up Tukole | no | yes |
 | `import_profile` | Propose facts from a resume | no | no |
 | `approve_profile_import` | Apply proposed facts | no, destructive | no |
-| `get_profile_facts` | Get the user's facts | yes | no |
+| `get_profile_facts` | Get the user's facts | no | no |
 
 <details>
 <summary><code>setup</code></summary>
@@ -359,10 +359,10 @@ Parameters:
 
 | Tool | What it does | Read-only | Uses the web |
 |---|---|---|---|
-| `find_jobs` | Find jobs | no | yes |
-| `get_job` | Get one job | no | yes |
-| `ask_about_job` | Ask about a job | yes | yes |
-| `save_job` | Save or skip a job | no | no |
+| `find_jobs` | Find jobs | no, destructive | yes |
+| `get_job` | Get one job | no, destructive | yes |
+| `ask_about_job` | Ask about a job | no | yes |
+| `save_job` | Save or skip a job | no, destructive | no |
 
 <details>
 <summary><code>find_jobs</code></summary>
@@ -433,10 +433,10 @@ Parameters:
 
 | Tool | What it does | Read-only | Uses the web |
 |---|---|---|---|
-| `tailor_resume` | Get what a tailored resume needs | yes | yes |
-| `check_resume` | Fact-check resume lines | yes | no |
+| `tailor_resume` | Get what a tailored resume needs | no | yes |
+| `check_resume` | Fact-check resume lines | no | no |
 | `render_resume_pdf` | Make the resume PDF | no | yes |
-| `approve_resume` | Approve a resume | no | no |
+| `approve_resume` | Approve a resume | no, destructive | no |
 
 <details>
 <summary><code>tailor_resume</code></summary>
@@ -488,8 +488,8 @@ Parameters:
 
 | Tool | What it does | Read-only | Uses the web |
 |---|---|---|---|
-| `fill_application` | Fill an application form | no | yes |
-| `change_form_answer` | Change one answer on a form | no | yes |
+| `fill_application` | Fill an application form | no, destructive | yes |
+| `change_form_answer` | Change one answer on a form | no, destructive | yes |
 | `submit_application` | Submit applications | no, destructive | yes |
 
 <details>
@@ -534,8 +534,8 @@ Parameters:
 
 | Tool | What it does | Read-only | Uses the web |
 |---|---|---|---|
-| `find_people` | Find people at a company | yes | yes |
-| `draft_outreach` | Help write a message | yes | yes |
+| `find_people` | Find people at a company | no | yes |
+| `draft_outreach` | Help write a message | no | yes |
 
 <details>
 <summary><code>find_people</code></summary>
@@ -572,8 +572,8 @@ Parameters:
 | Tool | What it does | Read-only | Uses the web |
 |---|---|---|---|
 | `list_applications` | List applications | yes | no |
-| `record_application` | Record an application | no | no |
-| `mark_not_sent` | Mark an application not sent | no | no |
+| `record_application` | Record an application | no, destructive | no |
+| `mark_not_sent` | Mark an application not sent | no, destructive | no |
 
 <details>
 <summary><code>list_applications</code></summary>

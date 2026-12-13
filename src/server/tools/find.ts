@@ -74,8 +74,8 @@ export const findJobs = tool({
       }),
     ),
   }),
-  // It adds what it finds to the jobs in the user's folder, so each keeps its id; it never changes or removes their own data.
-  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+  // Inserts newly found jobs and refreshes existing board rows (posting text, link, rank reasons and seen time).
+  annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
   async run(args, ctx) {
     const now = ctx.now();
     if (args.saved_after !== undefined && !args.saved_only) throw new Refusal("saved_after goes with saved_only: true. Nothing was searched.");
@@ -163,7 +163,7 @@ export const saveJob = tool({
     job_id: z.number().int().min(1).describe("The job's id, from find_jobs or get_job."),
     status: z.enum(["saved", "skipped", "new"]).describe("saved, skipped, or new to undo either."),
   }),
-  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
   async run({ job_id, status }, ctx) {
     const job = needJob(ctx, job_id);
     if (job.status === "applied") return { changed: false, note: "This job is already applied to; it stays in the tracker." };

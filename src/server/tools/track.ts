@@ -59,7 +59,8 @@ export const recordApplication = tool({
     title: z.string().min(1).max(200).optional().describe("The job's title, for a job that is not in the user's folder."),
     url: z.string().max(2000).optional().describe("A link to the job, if the user has one."),
   }),
-  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  // Updates linked job status to applied; a blank-padded manual title is not deduplicated.
+  annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
   async run({ job_id, company, title, url }, ctx) {
     const job = job_id !== undefined ? needJob(ctx, job_id) : null;
     if (!job && (!company || !title)) throw new Refusal("Give job_id, or company and title.");
@@ -94,7 +95,8 @@ export const markNotSent = tool({
     note: z.string(),
     application: ApplicationBriefSchema.optional(),
   }),
-  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  // Updates the application's stage and resets a linked job's status to saved.
+  annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
   async run({ application_id, job_id, users_latest_message }, ctx) {
     if ((application_id === undefined) === (job_id === undefined)) throw new Refusal("Give application_id or job_id, one of them.");
     const all = ctx.store.applications();

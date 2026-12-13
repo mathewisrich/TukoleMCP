@@ -57,8 +57,8 @@ export const tailorResume = tool({
     rules_for_each_line: z.array(z.string()),
     next: z.string(),
   }),
-  // Reads the posting from its board the first time and keeps the text with the job; it changes nothing else.
-  annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+  // Reads local facts and, when a posting has not been fetched yet, fetches and saves it to the job row.
+  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
   async run({ job_id }, ctx) {
     const profile = await ctx.profile();
     const bulletCount = [...profile.master.experience, ...profile.master.projects].reduce((n, e) => n + e.bullets.length, 0);
@@ -111,7 +111,8 @@ export const checkResume = tool({
     ),
     next: z.string(),
   }),
-  annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  // Its profile check recreates missing starter files if deleted after server startup.
+  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   async run({ bullets }, ctx) {
     const result = await checkLines(await ctx.profile(), parseLines(bullets));
     return {
@@ -182,7 +183,8 @@ export const approveResume = tool({
   title: "Approve a resume",
   description: "Marks a resume made by render_resume_pdf as the one to send for its job, on the user's word after they looked at it. fill_application attaches it to that job's form. An earlier approved one for the same job is kept as a file but no longer used.",
   inputSchema: z.object({ resume_id: z.number().int().min(1).describe("The resume_id render_resume_pdf gave.") }),
-  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  // Replaces the active approved resume pointer for this job and updates approved_at on repeat calls.
+  annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
   async run({ resume_id }, ctx) {
     const r = ctx.store.resume(resume_id);
     if (!r) throw new Refusal(`There is no resume ${resume_id}. render_resume_pdf makes one and gives its resume_id.`);

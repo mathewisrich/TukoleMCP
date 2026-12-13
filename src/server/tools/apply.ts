@@ -329,8 +329,8 @@ export const fillApplication = tool({
     job_id: z.number().int().min(1).describe("The job whose form to fill."),
     visible: z.boolean().optional().describe("true: open the form in a window the user can see, for example to clear an \"I am not a robot\" box themselves."),
   }),
-  // It types into a form on the company's site but never sends it; it keeps a record and a picture of the filled form.
-  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+  // It types into a form on the company's site (replacing prefilled address/location fields) without sending, and updates the form record.
+  annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
   async run({ job_id, visible }, ctx) {
     const job = needJob(ctx, job_id);
     const limit = companyLimit(ctx.store.applications(), { id: job.id, company: job.company, title: job.title });
@@ -429,8 +429,8 @@ export const changeFormAnswer = tool({
     answer: z.string().min(1).max(4000).describe("The user's answer, in their words."),
     remember: z.boolean().optional().describe("false: use it on this form only. Default true: the same question on later forms gets this answer."),
   }),
-  // It replaces one answer in the open form, which is never sent here, and the remembered answer to that question.
-  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+  // It replaces one answer in the open form (never sent here), may replace the remembered answer, and writes another form picture.
+  annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
   async run({ job_id, question, answer, remember }, ctx) {
     const job = needJob(ctx, job_id);
     const pay = PAY_WORDS.test(question) && !privateAsk(question);

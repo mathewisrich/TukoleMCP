@@ -97,9 +97,9 @@ function renderTools(tools: Tool[]): string {
     START,
     "<!-- Written by `npm run docs` from the server's own tool list. Edit the tools in src/server/tools/, not here. -->",
     "",
-    `Tukole has ${tools.length} tools. Read-only tools change nothing in your folder, except that a posting read for the first time is kept with its job so it is not fetched again. ` +
-      "The other tools change your folder only as their description says: `find_jobs` and `get_job` add the jobs they find, so each keeps its id, and change nothing else. " +
-      `Destructive tools send or overwrite something, and most clients ask you before they run them. "Uses the web" means the tool reads job boards, web pages or forms, or downloads Tukole's browser the first time it is needed. ` +
+    `Tukole has ${tools.length} tools. Read-only tools change nothing in your folder. ` +
+      "Non-destructive tools change your folder only as their description says (such as reading missing postings or adding new files). " +
+      `Destructive tools send or overwrite something in a form, job record, or tracker, and most clients ask you before they run them. "Uses the web" means the tool reads job boards, web pages or forms, or downloads Tukole's browser the first time it is needed. ` +
       `The tools that answer with data (${tools.filter((t) => t.outputSchema).map((t) => `\`${t.name}\``).join(", ")}) also send that answer as fields a client can read, not only as text.`,
   ];
   for (const [group, names] of GROUPS) {

@@ -386,7 +386,8 @@ export const getProfileFacts = tool({
     lines_to_fix: z.array(z.string()).optional(),
     note: z.string().optional(),
   }),
-  annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  // Recreates the Tukole folder or facts file if deleted after server startup.
+  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   async run({ topic, include_resume }, ctx) {
     const profile = await ctx.profile();
     const other = otherFacts(profile);
