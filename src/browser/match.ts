@@ -70,7 +70,8 @@ const AUTHORIZED =
   /authori[sz]ed to work|legally (authori[sz]ed|eligible|permitted)|eligible to work|right to work|work authori[sz]ation|\b(?:authori[sz]ation|authori[sz]ed|eligib(?:le|ility)|allowed|permitted|permission|entitled)\b(?: [\w.'-]+){0,3}? (?:to|for)(?: [\w.'-]+){0,2}? (?:work|employment|be employed)\b|\b(?:legal(?:ly)?|lawful(?:ly)?)\b(?: [\w.'-]+){0,3}? (?:work|working|employ\w*)\b|\b(?:work|working|employment|employ(?:ed)?)\b(?: [\w.'-]+){0,4}? (?:legally|lawfully)\b|\b(?:work|employment)\b(?: [\w.'-]+){0,2}? (?:authori[sz]ation|authori[sz]ed|eligibility|permits?|permission|rights?)\b|\brights? to (?:employment|be employed)\b/;
 const SPONSORSHIP = /sponsor/;
 /** The plain yes-or-no authorization question, not a request to describe a status. */
-const AUTHORIZED_PLAIN = /\b(are|am) (you|i)\b[^.?]{0,40}\b(authori[sz]ed|eligible|permitted|allowed) to work\b|\bwould you be legally (eligible|authori[sz]ed|permitted) to (begin|start) (employment|work)/;
+const AUTHORIZED_PLAIN =
+  /\b(are|am) (you|i)\b[^.?]{0,40}\b(authori[sz]ed|eligible|permitted|allowed) to work\b|\bwould you be legally (eligible|authori[sz]ed|permitted) to (begin|start) (employment|work)|\bdo (you|i)\b(?: (?:currently|presently|now|legally|lawfully))*\s+(?:have|hold)\s+(?:(?:the|a|an)\s+)?(?:(?:current|valid|legal|lawful|full|unrestricted)\s+){0,2}(?:work authori[sz]ation|authori[sz]ation to work|right to work)\b/;
 /** The plain sponsorship question: "will you (now or in the future) require/need ... sponsorship". */
 const NEEDS_SPONSORSHIP = /\b(require|need)\b[^.?]{0,80}sponsor/;
 /** Wording that turns the question round. */

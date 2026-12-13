@@ -721,3 +721,39 @@ test("0.3.1 misses: L3 >48-char residence label and degreeChoice for select/radi
   assert.equal(degreeChoice(["Bachelor of Arts", "Bachelor of Science"], "Bachelor's"), null);
   assert.equal(degreeChoice(["B.A.", "Master's Degree"], "B.S."), null);
 });
+
+test("plain 'Do you currently have unrestricted work authorization' question uses authorized_to_work while guards stay intact", () => {
+  // Ashby Baseten wording and close plain equivalents
+  for (const q of [
+    "Do you currently have unrestricted work authorization in the United States?",
+    "Do you have work authorization in the United States?",
+    "Do you currently have legal work authorization in the U.S.?",
+    "Do you have authorization to work in the United States?",
+    "Do you have the legal right to work in the United States?",
+  ]) {
+    const plan = planField(field(q, "yesno", ["Yes", "No"]));
+    assert.deepEqual(plan, { action: "fill", answerKey: "authorized_to_work", sensitive: true }, q);
+  }
+  // No place named: fills only when the job is in the US
+  assert.deepEqual(
+    planField(field("Do you currently have unrestricted work authorization?", "yesno", ["Yes", "No"]), { inUS: true }),
+    { action: "fill", answerKey: "authorized_to_work", sensitive: true },
+  );
+  assert.equal(
+    planField(field("Do you currently have unrestricted work authorization?", "yesno", ["Yes", "No"]), { inUS: false }).action,
+    "leave",
+  );
+  // Meaning-flipping, status-claiming, other-country, sponsorship-mixed and open status wordings stay left
+  for (const q of [
+    "Do you have a restriction on your work authorization?",
+    "Do you have permanent work authorization in the United States?",
+    "Do you have temporary work authorization in the United States?",
+    "Do you currently have unrestricted work authorization in Canada?",
+    "Do you have the legal right to work in the UK?",
+    "Do you currently have unrestricted work authorization in the United States without needing sponsorship?",
+    "Do you have a valid work permit or work authorization in the United States?",
+    "What is your current work authorization in the United States?",
+  ]) {
+    assert.equal(planField(field(q, "yesno", ["Yes", "No"]), { inUS: true }).action, "leave", q);
+  }
+});

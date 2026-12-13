@@ -426,3 +426,80 @@ test("Rippling custom questions wrapped 6-7 levels above input/combobox with pre
     await browser.close();
   }
 });
+
+test("Ashby Baseten replica: 'unrestricted work authorization' yes/no fills from authorized_to_work and voluntary EEO radios fill with required=false", { skip: NO_BROWSER }, async () => {
+  const browser = await launchChromium();
+  try {
+    const page = await browser.newPage();
+    await page.route("https://jobs.ashbyhq.com/**", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "text/html",
+        body: `<!doctype html><html><body>
+          <form>
+            <div class="_fieldEntry_1jxsh_28 ashby-application-form-field-entry" data-field-path="6851a721-0abe-4ebd-a1e7-4aa1f55d7001">
+              <label class="_heading_f7cvd_52 _required_f7cvd_91 _label_1jxsh_42 ashby-application-form-question-title" for="6851a721-0abe-4ebd-a1e7-4aa1f55d7001">Do you currently have unrestricted work authorization in the United States?</label>
+              <div class="_container_1svni_28 _yesno_1jxsh_149 ashby-application-form-input-yesno">
+                <button type="button" id="auth-yes" class="ashby-application-form-input-yesno-option" aria-pressed="false" data-option="yes">Yes</button>
+                <button type="button" id="auth-no" class="ashby-application-form-input-yesno-option" aria-pressed="false" data-option="no">No</button>
+                <input type="checkbox" tabindex="-1" name="6851a721-0abe-4ebd-a1e7-4aa1f55d7001">
+              </div>
+            </div>
+            <fieldset class="_container_1258i_28 _fieldEntry_1jxsh_28 ashby-application-form-input-radio-group">
+              <label class="_heading_f7cvd_52  _label_1jxsh_42 ashby-application-form-question-title" for="_systemfield_eeoc_gender">Gender</label>
+              <div><input type="radio" id="g0" name="eeoc_gender"><label for="g0">Male</label></div>
+              <div><input type="radio" id="g1" name="eeoc_gender"><label for="g1">Female</label></div>
+              <div><input type="radio" id="g2" name="eeoc_gender"><label for="g2">Decline to self-identify</label></div>
+            </fieldset>
+            <fieldset class="_container_1258i_28 _fieldEntry_1jxsh_28 ashby-application-form-input-radio-group">
+              <label class="_heading_f7cvd_52  _label_1jxsh_42 ashby-application-form-question-title" for="_systemfield_eeoc_race">Race</label>
+              <div><input type="radio" id="r0" name="eeoc_race"><label for="r0">Hispanic or Latino</label></div>
+              <div><input type="radio" id="r1" name="eeoc_race"><label for="r1">White (Not Hispanic or Latino)</label></div>
+              <div><input type="radio" id="r2" name="eeoc_race"><label for="r2">Black or African American (Not Hispanic or Latino)</label></div>
+              <div><input type="radio" id="r3" name="eeoc_race"><label for="r3">Decline to self-identify</label></div>
+            </fieldset>
+            <fieldset class="_container_1258i_28 _fieldEntry_1jxsh_28 ashby-application-form-input-radio-group">
+              <label class="_heading_f7cvd_52  _label_1jxsh_42 ashby-application-form-question-title" for="_systemfield_eeoc_veteran_status">Veteran Status</label>
+              <div><input type="radio" id="v0" name="eeoc_vet"><label for="v0">I identify as one or more of the classifications of protected veteran listed above</label></div>
+              <div><input type="radio" id="v1" name="eeoc_vet"><label for="v1">I am not a protected veteran</label></div>
+              <div><input type="radio" id="v2" name="eeoc_vet"><label for="v2">I decline to self-identify for protected veteran status</label></div>
+            </fieldset>
+          </form>
+          <script>
+            document.querySelectorAll(".ashby-application-form-input-yesno-option").forEach((btn) => {
+              btn.addEventListener("click", () => {
+                btn.parentElement.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b === btn)));
+              });
+            });
+          </script>
+        </body></html>`,
+      }),
+    );
+    await page.goto("https://jobs.ashbyhq.com/baseten/test/application");
+    const fields = await readFields(page);
+    assert.deepEqual(
+      fields.map((f) => [f.label, f.kind, f.required]),
+      [
+        ["Do you currently have unrestricted work authorization in the United States?", "yesno", true],
+        ["Gender", "radio", false],
+        ["Race", "radio", false],
+        ["Veteran Status", "radio", false],
+      ],
+    );
+    const answers = new Map([
+      ["authorized_to_work", { label: "Authorized to work in the US", value: "Yes" }],
+      ["gender", { label: "Gender", value: "Male" }],
+      ["race", { label: "Race", value: "Black or African American" }],
+      ["veteran", { label: "Veteran status", value: "No" }],
+    ]);
+    const report = await fillForm(page, fields, answers, new Map(), undefined, undefined, { jobInUS: true });
+    assert.equal(report.find((r) => r.label.includes("unrestricted work authorization"))?.action, "filled");
+    assert.equal(report.find((r) => r.label.includes("unrestricted work authorization"))?.answerKey, "authorized_to_work");
+    assert.equal(await page.getAttribute("#auth-yes", "aria-pressed"), "true");
+    assert.equal(await page.isChecked("#g0"), true);
+    assert.equal(await page.isChecked("#r2"), true);
+    assert.equal(await page.isChecked("#v1"), true);
+  } finally {
+    await browser.close();
+  }
+});
