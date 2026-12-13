@@ -53,3 +53,11 @@ test("a company filter that matches nothing gives zero listed, and the tracker's
   const one = (await listApplications.run({ company: "Company 7", summary_only: true }, ctx)) as { listed: number };
   assert.ok(one.listed >= 2, String(one.listed));
 });
+
+test("a recorded moment is shown as the user's own calendar day; the stored time is kept", async () => {
+  const { localDay } = await import("./shared.ts");
+  assert.equal(localDay("2026-12-01T01:15:00.000Z", "America/New_York"), "2026-11-30");
+  assert.equal(localDay("2026-12-31T16:20:00.000Z", "Asia/Tokyo"), "2027-01-01");
+  assert.equal(localDay("2026-12-12T15:00:00.000Z", "UTC"), "2026-12-12");
+  assert.equal(localDay("not a date"), "not a date");
+});

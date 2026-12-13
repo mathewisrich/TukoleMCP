@@ -12,7 +12,7 @@ import { proposeFacts } from "../../store/facts-import.ts";
 import { checkImportFile } from "../../store/import-file.ts";
 import { saysApprove } from "../../safety/submit-words.ts";
 import { Refusal } from "../refusal.ts";
-import { claimFile, FactsSchema, otherFacts, ResumeSchema, stamp } from "./shared.ts";
+import { claimFile, FactsSchema, localDay, otherFacts, ResumeSchema, stamp } from "./shared.ts";
 import { tool } from "./tool.ts";
 
 /** Setting Tukole up and the user's facts: what is in their folder, and their facts file in and out. */
@@ -241,7 +241,7 @@ export const importProfile = tool({
     for (const line of source.split("\n")) if (line.trim() !== "") ctx.importedLines.add(line.trim());
     if (source.trim().length < 40) throw new Refusal("That has almost no text in it. A scanned PDF has no text to read; paste the text instead.");
     const now = ctx.now();
-    const proposal = proposeFacts(source, now.toISOString().slice(0, 10));
+    const proposal = proposeFacts(source, localDay(now.toISOString()));
     // Its own file, even when another import runs in the same second: approving one proposal applies only its words.
     const out = await claimFile(ctx.home.proposalsDir, `facts-${stamp(now)}`, "md");
     await writeFile(out, proposal.markdown);
@@ -327,7 +327,7 @@ export const approveProfileImport = tool({
       throw new Refusal(`Proposal ${proposal_id} came from a file that did not read as a resume, so its lines were never shown in the chat and it is not applied from here. The user opens ${proposal.file} and copies what they want into their facts file themselves.`);
     }
     if (!proposal || proposal.kind !== "facts") throw new Refusal(`There is no facts proposal ${proposal_id}. import_profile makes one.`);
-    if (proposal.appliedAt) return { applied: false, note: `Proposal ${proposal_id} was already applied on ${proposal.appliedAt.slice(0, 10)}.` };
+    if (proposal.appliedAt) return { applied: false, note: `Proposal ${proposal_id} was already applied on ${localDay(proposal.appliedAt)}.` };
     // The user's own yes, checked: a model never writes the user's facts by itself.
     const yes = saysApprove(users_latest_message);
     if (!yes.ok) throw new Refusal(`Not applied: ${yes.why}.`);
@@ -347,7 +347,7 @@ export const approveProfileImport = tool({
       ? // The import's own answers were left out above, so the starter's answers part comes back. A role titled "Form
         // Answers Specialist" is a role and does not stand for it.
         `${content.trimEnd()}\n\n${formAnswersLines(content).length > 0 ? "" : templateTail()}`
-      : `${current.trimEnd()}\n\n<!-- Added from an import on ${now.toISOString().slice(0, 10)} (proposal ${proposal_id}) -->\n${content.replace(/^# .*\n/, "").replace(/^\s*<!--[\s\S]*?-->\s*/m, "").replace(/<!-- tukole:facts v1 -->\n?/, "")}`;
+      : `${current.trimEnd()}\n\n<!-- Added from an import on ${localDay(now.toISOString())} (proposal ${proposal_id}) -->\n${content.replace(/^# .*\n/, "").replace(/^\s*<!--[\s\S]*?-->\s*/m, "").replace(/<!-- tukole:facts v1 -->\n?/, "")}`;
     await writeFile(ctx.home.factsFile, next.replace(/\n{3,}/g, "\n\n"));
     ctx.store.markProposalApplied(proposal_id, now);
     const after = parseFacts(next);

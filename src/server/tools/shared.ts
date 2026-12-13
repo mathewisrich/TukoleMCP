@@ -99,13 +99,23 @@ export const ApplicationBriefSchema = z.object({
   resume_sent: z.string().nullable().describe("The path of the resume PDF that went with it, if any."),
 });
 
+/**
+ * The user's own calendar day for a moment Tukole recorded (applied, filled, approved): 01:15 UTC on Dec 1 is Nov 30 in
+ * New York. The stored time is kept as it is. A posting date the employer gave is not such a moment and is never moved.
+ */
+export const localDay = (iso: string, timeZone?: string): string => {
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return iso.slice(0, 10);
+  return new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit", ...(timeZone ? { timeZone } : {}) }).format(at);
+};
+
 export const applicationBrief = (a: StoredApplication): z.infer<typeof ApplicationBriefSchema> => ({
   id: a.id,
   job_id: a.jobId,
   company: a.company,
   title: a.title,
   url: a.url,
-  applied_on: a.appliedAt.slice(0, 10),
+  applied_on: localDay(a.appliedAt),
   how: a.how,
   confirmed_by_the_site: a.confirmed,
   stage: a.stage,

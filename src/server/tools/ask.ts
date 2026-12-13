@@ -3,7 +3,7 @@ import { flagWords } from "../../jobs/flags.ts";
 import { askPosting } from "../../jobs/posting.ts";
 import type { StoredJob } from "../../store/store.ts";
 import { Refusal, UNTRUSTED } from "../refusal.ts";
-import { applicationBrief, ApplicationBriefSchema, checkChosenAddress, forPosting, jobBrief, JobBriefSchema, needJob, QuoteSchema, withPosting } from "./shared.ts";
+import { applicationBrief, ApplicationBriefSchema, checkChosenAddress, forPosting, jobBrief, JobBriefSchema, localDay, needJob, QuoteSchema, withPosting } from "./shared.ts";
 import { tool } from "./tool.ts";
 
 /** One job in full, and questions about it answered from its posting's own lines. */
@@ -59,8 +59,8 @@ export const getJob = tool({
     const applied = ctx.store.applications().find((a) => a.jobId === job.id);
     return {
       job: { ...jobBrief(job, now), url: job.url, apply_url: job.applyUrl, ...(job.why.length > 0 ? { why_it_ranks: job.why } : {}) },
-      resume: resume ? { resume_id: resume.id, file: resume.file, approved_on: resume.approvedAt?.slice(0, 10) } : "no approved resume for this job yet",
-      form: fill ? { filled_on: fill.filledAt.slice(0, 10), filled: fill.filled, left_for_the_user: fill.needsYou, picture: fill.screenshot } : "the form has not been filled",
+      resume: resume ? { resume_id: resume.id, file: resume.file, approved_on: resume.approvedAt ? localDay(resume.approvedAt) : undefined } : "no approved resume for this job yet",
+      form: fill ? { filled_on: localDay(fill.filledAt), filled: fill.filled, left_for_the_user: fill.needsYou, picture: fill.screenshot } : "the form has not been filled",
       application: applied ? applicationBrief(applied) : "not applied",
       posting: postingOf(job),
     };

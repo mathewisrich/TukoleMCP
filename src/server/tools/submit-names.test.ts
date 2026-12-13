@@ -108,3 +108,17 @@ test("a company written with & or an apostrophe, and a name that begins with all
   assert.equal(wordNotPassed("Submit the Moodys application", [moodys]), null);
   assert.equal(passedNotNamed("Submit the Moodys application", [moodys]), null);
 });
+
+test("a company named with an everyday word is that company only where a name stands", () => {
+  const stripe = job(1, "Software Engineer", "Stripe");
+  const sure = job(2, "Software Engineer", "Sure");
+  const folder = ["Stripe", "Sure", "Now", "Away", "Just", "One"];
+  const left = (words: string, passed: StoredJob[]): number | undefined => passedNotNamed(words, passed, passed, folder)?.id;
+  for (const words of ["Submit the Sure application", "Submit the Now application", "Submit the Just application", "Submit it to Away", "Submit the application at Sure"]) {
+    assert.equal(left(words, [stripe]), 1, words);
+  }
+  assert.equal(left("Submit the Sure application", [sure]), undefined);
+  for (const words of ["Sure, submit it", "Submit it now", "Submit this one", "Just submit it", "Submit the one application", "Submit the Stripe application now"]) {
+    assert.equal(left(words, [stripe]), undefined, words);
+  }
+});

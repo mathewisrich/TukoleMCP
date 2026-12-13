@@ -10,7 +10,7 @@ import { namedInWords, saysSubmit } from "../../safety/submit-words.ts";
 import { slug, type Profile } from "../../store/facts.ts";
 import type { StoredJob } from "../../store/store.ts";
 import { Refusal } from "../refusal.ts";
-import { formPicture, needJob, stamp } from "./shared.ts";
+import { formPicture, localDay, needJob, stamp } from "./shared.ts";
 import { tool } from "./tool.ts";
 
 /** Application forms: filled in Tukole's own browser, changed one answer at a time, and sent only on the user's word. */
@@ -119,12 +119,24 @@ function namesInOrders(words: string, companyNames: readonly string[]): Named[] 
   // "Johnson & Johnson" is also written "Johnson and Johnson".
   const spelled = companyNames.flatMap((c) => (c.includes("&") ? [c, c.replace(/&/g, " and ")] : [c]));
   const companies = [...new Set(spelled)].map(nameTokens).filter((c) => c.some((w) => !ORDER_WORDS.has(w))).sort((a, b) => b.length - a.length);
+  const plain = [...new Set(spelled)].map(nameTokens).filter((c) => c.length > 0 && c.every((w) => ORDER_WORDS.has(w) && !LEAD.has(w) && !ORDER_NOUNS.has(w)));
   const found: Named[] = [];
   for (const { tokens } of orders(words)) {
     const held = tokens.map(() => false);
     for (const c of companies) {
       for (let i = 0; i + c.length <= tokens.length; i++) {
         if (c.every((w, k) => tokens[i + k] === w && !held[i + k])) held.fill(true, i, i + c.length);
+      }
+    }
+    // A company named only with everyday words ("Sure", "Away", "Now") is that company only where a name stands: just
+    // before the noun ("the Sure application") or just after "to", "at" or "for" ("it to Away"). Counting words stay
+    // counts ("the one application"), and "Sure, submit it" or "Submit it now" are untouched.
+    for (const c of plain) {
+      for (let i = 0; i + c.length <= tokens.length; i++) {
+        if (!c.every((w, k) => tokens[i + k] === w && !held[i + k])) continue;
+        const beforeNoun = ORDER_NOUNS.has(tokens[i + c.length] ?? "") && tokens[i + c.length] !== "one";
+        const afterNaming = i >= 2 && NAMING.has(tokens[i - 1]!) && ORDER_NOUNS.has(tokens[i - 2]!);
+        if (beforeNoun || afterNaming) held.fill(true, i, i + c.length);
       }
     }
     const isNoun = (k: number): boolean => !held[k] && ORDER_NOUNS.has(tokens[k]!);
@@ -278,7 +290,7 @@ export const fillApplication = tool({
   async run({ job_id, visible }, ctx) {
     const job = needJob(ctx, job_id);
     const limit = companyLimit(ctx.store.applications(), { id: job.id, company: job.company, title: job.title });
-    if (limit.already) throw new Refusal(`The user already applied to this job (${limit.already.appliedAt.slice(0, 10)}, ${limit.already.how}).`);
+    if (limit.already) throw new Refusal(`The user already applied to this job (${localDay(limit.already.appliedAt)}, ${limit.already.how}).`);
     if (limit.refusal) throw new Refusal(limit.refusal);
     const profile = await ctx.profile();
     const remembered = new Map(ctx.store.formAnswers().map((a) => [a.key, a.answer]));
@@ -483,7 +495,11 @@ export const submitApplication = tool({
     const go: StoredJob[] = [];
     for (const job of jobs) {
       const limit = companyLimit([...recorded, ...planned], { id: job.id, company: job.company, title: job.title });
-      if (limit.already) results.push({ job_id: job.id, job: `${job.title} at ${job.company}`, submitted: false, button_pressed: false, note: "already applied; not sent again", in_the_tracker: true });
+      if (limit.already) {
+        const held = "stage" in limit.already ? limit.already.stage : undefined;
+        const stage = held === "applied" || held === "sent, not confirmed" || held === "waiting for the emailed code" ? held : undefined;
+        results.push({ job_id: job.id, job: `${job.title} at ${job.company}`, submitted: false, button_pressed: false, note: "already applied; not sent again", in_the_tracker: true, ...(stage ? { stage } : {}) });
+      }
       else if (limit.refusal) results.push({ job_id: job.id, job: `${job.title} at ${job.company}`, submitted: false, button_pressed: false, note: limit.refusal, in_the_tracker: false });
       else {
         planned.push({ jobId: job.id, company: job.company, title: job.title });
