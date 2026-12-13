@@ -79,6 +79,41 @@ test("after the press the wire decides first: a refusal, a lost answer and a sen
   for (const line of ["There was a problem submitting your application.", "Unable to submit application.", "Error: could not save your application.", "This job is no longer accepting applications.", "Sorry, we couldn't process your application."]) {
     assert.deepEqual(afterPress({ ...base, answer: 200, moved: true, formGone: true, newLines: [line] }).problems, [line], line);
   }
+  // The same words inside a longer sentence are about something else. The site kept the application, so it stays
+  // sent, not confirmed, and is not sent a second time.
+  for (const line of [
+    "We could not send your application confirmation email. Check the address on your profile.",
+    "We could not submit your application to our talent community, which is optional.",
+    "Contact us in case your application was not received.",
+    "Your application has not been processed yet. That takes about a week.",
+    "Other openings: Data Analyst (this position has been filled).",
+    "Similar jobs: Platform Engineer, no longer accepting applications.",
+    "Report any problem submitting your application to help@example.com.",
+  ]) {
+    assert.deepEqual(afterPress({ ...base, answer: 200, moved: true, formGone: true, newLines: ["Your application was saved.", line] }).problems, [], line);
+  }
+  // A box that came up after the press and speaks of something else is not about the send either.
+  for (const box of [
+    "We could not send your application confirmation email.",
+    "Saved! Something went wrong sending your confirmation email.",
+    "We couldn't send your confirmation email. Please try again later.",
+    "Your application was submitted, but we couldn't send a confirmation email.",
+  ]) {
+    assert.deepEqual(afterPress({ ...base, answer: 200, moved: true, formGone: true, marked: [box], newLines: ["Your application was saved.", box] }).problems, [], box);
+  }
+  // A box that says only that it failed still refuses the send.
+  for (const box of ["Something went wrong. Please try again later.", "We could not submit your application. Please contact support.", "Your session has expired. Please sign in again."]) {
+    assert.deepEqual(afterPress({ ...base, answer: 200, moved: true, formGone: true, marked: [box], newLines: [box] }).problems, [box], box);
+  }
+  // A box with a title line and a body line reaches here as one string; the page's lines tell the two apart.
+  assert.deepEqual(
+    afterPress({ ...base, answer: 200, moved: true, formGone: true, marked: ["Something went wrong Please try again later."], newLines: ["Something went wrong", "Please try again later."] }).problems,
+    ["Something went wrong Please try again later."],
+  );
+  assert.deepEqual(
+    afterPress({ ...base, answer: 200, moved: true, formGone: true, marked: ["Email not sent We couldn't send your confirmation email. Please try again later."], newLines: ["Your application was saved.", "Email not sent", "We couldn't send your confirmation email. Please try again later."] }).problems,
+    [],
+  );
   // A box that says both "you're all set" and a refusal word: it may have gone in, so it is kept, not refused.
   assert.deepEqual(afterPress({ ...base, answer: 200, moved: true, formGone: true, marked: ["You are all set. Applications sent by post cannot be processed."] }).problems, []);
   assert.deepEqual(afterPress({ ...base, answer: 200, moved: true, formGone: true, newLines: ["Thanks for your interest.", "Unfortunately your application could not be submitted."] }).problems, ["Unfortunately your application could not be submitted."]);

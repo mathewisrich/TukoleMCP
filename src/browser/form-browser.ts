@@ -525,26 +525,88 @@ export function denies(text: string): boolean {
 }
 
 /**
- * Words that say this application itself did not go in, as a page that replaces the form says it: "We could not submit
- * your application", "Your application could not be submitted", "Submission failed". Narrower than DENIED: a receipt's
- * footer ("Having trouble? Try again later") does not match.
+ * Sentences that say this application itself did not go in, as a page that replaces the form says it. Each one is the
+ * whole sentence: "We could not submit your application." counts, and the same words inside a longer sentence do not
+ * ("We could not send your application confirmation email", "Contact us in case your application was not received",
+ * "Other openings: Analyst (this position has been filled)"), because the rest of such a sentence is about something
+ * else. The list is closed on purpose: a page that kept the application and is read as refused leaves no row, and the
+ * form would be sent a second time. A refusal in words not listed here stays "sent, not confirmed", which the user can
+ * put right.
  */
-const NOT_SUBMITTED = new RegExp(
-  [
-    String.raw`\b(?:application|submission|form)\b[^.!?]{0,40}?\b(?:could ?n['’]?t|could not|cannot|can['’]t|was ?n['’]?t|was not|has ?n['’]?t|has not|is ?n['’]?t|is not|did ?n['’]?t|did not|were not|not)\b(?: (?:be|been|yet))* (?:submitted|sent|received|processed|saved|accepted|go through)\b`,
-    String.raw`\b(?:could ?n['’]?t|could not|cannot|can['’]t|unable to|not able to|failed to) (?:submit|send|process|save|receive) (?:(?:your|the|this|my) )?(?:application|submission|form)\b`,
-    String.raw`\b(?:problem|error|issue|trouble) (?:while |when )?(?:submitting|sending|saving|processing) (?:your|the|this|my) (?:application|submission|form)\b`,
-    String.raw`\b(?:no longer (?:accepting|taking) applications|(?:job|position|role|posting) (?:is|has) (?:closed|been closed|been filled))\b`,
-    String.raw`\b(?:submission|application) (?:has )?failed\b|\bnothing was sent\b`,
-  ].join("|"),
-  "i",
-);
-/** A line says this application did not go in, in a sentence that is neither a question nor a condition. */
+const APPLICATION = String.raw`(?:(?:(?:your|the|this) )?(?:job )?(?:application|submission)|(?:your|the|this) form)`;
+const COULD_NOT = String.raw`(?:could ?n['’]?t|could not|cannot|can not|can['’]t)`;
+const SORRY = String.raw`(?:(?:(?:we(?:['’]re| are) |i(?:['’]m| am) )?(?:so |very )?sorry|unfortunately|oops|uh[- ]oh|error|something went wrong(?: on our end)?)[,.:!]? (?:and |but |so )?)*`;
+const AND_THEN = String.raw`(?: (?:at this time|right now|at the moment|this time))?(?:,? (?:because|due to) [^.!?]{1,80})?(?:[,;:] (?:so )?(?:please )?try again(?: later| in a few minutes)?)?`;
+const REFUSALS = [
+  String.raw`(?:we|i) (?:${COULD_NOT}|(?:were|was|are|am) unable to|(?:were|was|are|am) not able to|failed to|did ?n['’]?t|did not) (?:submit|send|process|save|receive|complete|accept) ${APPLICATION}`,
+  String.raw`${APPLICATION} ${COULD_NOT} be (?:submitted|sent|received|processed|saved|accepted|completed)`,
+  String.raw`${APPLICATION} (?:was ?n['’]?t|was not|has ?n['’]?t been|has not been) (?:submitted|sent|received|saved)`,
+  String.raw`${APPLICATION} (?:did ?n['’]?t|did not) (?:go through|send|submit|reach us)`,
+  String.raw`${APPLICATION} (?:(?:has )?failed(?: to (?:send|submit|save|upload|go through))?|(?:was |is )?unsuccessful|not (?:submitted|sent|received|saved))`,
+  String.raw`(?:unable to|failed to|${COULD_NOT}) (?:submit|send|process|save|complete) ${APPLICATION}`,
+  String.raw`(?:there was|there['’]s been|there has been|we (?:had|hit|ran into|encountered)) (?:a|an) (?:problem|error|issue) (?:(?:while|when|with) )?(?:submitting|sending|saving|processing) ${APPLICATION}`,
+  String.raw`(?:an? )?(?:unexpected )?(?:error|problem) (?:has )?(?:occurred|happened) (?:while|when) (?:submitting|sending|saving|processing) ${APPLICATION}`,
+  String.raw`(?:this|the) (?:job|position|role|posting|opening|vacancy) (?:is no longer (?:accepting|taking) applications|(?:is|has been) (?:closed|filled)|has (?:closed|expired))`,
+  String.raw`nothing was (?:sent|saved|submitted)`,
+];
+const NOT_SUBMITTED = new RegExp(String.raw`^${SORRY}(?:${REFUSALS.join("|")})${AND_THEN}[.!]*$`, "i");
+/** A line says this application did not go in: one of its sentences, taken whole, is a refusal from the list above. */
 export function deniesApplication(text: string): boolean {
   return text
     .split(/(?<=[.!?])\s+/)
     .map((sentence) => sentence.trim())
-    .some((sentence) => !sentence.endsWith("?") && !/^if\b/i.test(sentence) && NOT_SUBMITTED.test(sentence));
+    .some((sentence) => NOT_SUBMITTED.test(sentence));
+}
+
+/**
+ * A box that came up after the press, read once the form is gone. It refuses the send only when a failure is all it
+ * says: every sentence is a refusal of this application, a bare failure ("Something went wrong", "Please try again
+ * later", "Your session has expired") or a harmless add-on ("Please contact support"), and at least one is a failure.
+ * A box that also speaks of something else is not about the send: "Saved! We could not send your confirmation email",
+ * "You are all set. Applications sent by post cannot be processed". Such a send stays "sent, not confirmed".
+ */
+const BARE_FAILURES = [
+  String.raw`something (?:went|has gone|is) wrong(?: on our (?:end|side))?`,
+  String.raw`(?:an? |the )?(?:unexpected |unknown |server |internal |network |technical )?(?:error|problem|issue)(?: (?:has )?(?:occurred|happened))?`,
+  String.raw`(?:please )?try again(?: later| in a few minutes| in a moment| shortly)?`,
+  String.raw`(?:we )?(?:hit|ran into) a snag|give it another (?:go|try)|oops|uh[- ]oh`,
+  String.raw`(?:(?:your|the|this) )?(?:session|request|link|page|form) (?:has |is )?(?:expired|timed out)`,
+  String.raw`(?:(?:your|the|this) )?(?:request|upload|sending) (?:has )?failed|failed to (?:submit|send|process|save|upload)|unsuccessful`,
+  String.raw`(?:(?:your|the|this) request|it|this|that) (?:${COULD_NOT} be|was ?n['’]?t|was not|has ?n['’]?t been|has not been) (?:submitted|sent|received|processed|saved|completed)`,
+  String.raw`(?:an? )?(?:unexpected |server |internal )?error (?:while |when )?(?:submitting|processing|sending|saving)(?: (?:your|the|this) request)?`,
+  String.raw`(?:please )?(?:fix|correct|review) the (?:highlighted |following )?(?:errors?|fields?|problems?)(?: below| above)?(?: and (?:try again|resubmit|submit again))?|please resubmit`,
+  String.raw`there (?:was|were|is|are) (?:an? |some |\d+ )?(?:errors?|problems?) (?:in|with|on) (?:your|the|this) (?:submission|application|form)`,
+  String.raw`(?:your|the|this) (?:application|form|submission) is incomplete|(?:(?:\d+|some|one or more) )?(?:fields?|answers?|questions?|items?) needs? your attention`,
+  String.raw`(?:this|the) (?:job|position|role|posting|opening|vacancy|requisition) is no longer (?:available|open)`,
+  String.raw`too many (?:requests|attempts)|service (?:is )?(?:temporarily )?unavailable|request blocked|forbidden|access denied|failed to fetch|verification failed|invalid (?:csrf|token|session)(?: token)?`,
+  String.raw`(?:there was|there['’]s been|there has been|we (?:encountered|hit|ran into|had)) (?:a|an) (?:problem|error|issue)(?: (?:with|processing|completing) (?:your|the|this) request)?`,
+  String.raw`(?:(?:we|i) (?:${COULD_NOT}|(?:were|was|are|am) unable to)|unable to|failed to|${COULD_NOT}) (?:process|complete) (?:your|the|this) request`,
+  String.raw`(?:that|it|this) (?:did ?n['’]?t|did not) (?:work|go through)`,
+];
+const BARE_FAILURE = new RegExp(String.raw`^${SORRY}(?:${BARE_FAILURES.join("|")})${AND_THEN}[.!]*$`, "i");
+const ADD_ON = new RegExp(
+  [
+    String.raw`^please (?:check|review|correct) (?:the|your) (?:answers|form|details|information|connection|internet connection)(?: below)?(?: and try again)?[.!]*$`,
+    String.raw`^(?:please )?(?:contact|email|call|reach out to|write to) (?:us|support|our support team)(?: (?:if|should) (?:the|this) (?:problem|issue|error) (?:persists?|continues?|happens? again))?[.!]*$`,
+    String.raw`^if (?:the|this) (?:problem|issue|error) (?:persists|continues|happens again),? (?:please )?(?:contact|email|call) (?:us|support|our support team)[.!]*$`,
+    String.raw`^please (?:go back|refresh(?: the page)?|reload(?: the page)?|start again|start over|sign in again|log in again)(?: and try again)?[.!]*$`,
+    String.raw`^we(?:['’]re| are) (?:working on it|looking into it)[.!]*$|^(?:we apologi[sz]e|sorry) for the inconvenience[.!]*$|^(?:we(?:['’]re| are) |i(?:['’]m| am) )?(?:so |very )?sorry(?: about that)?[.!]*$`,
+  ].join("|"),
+  "i",
+);
+/**
+ * A box refuses the send when a failure is all it says. A box's text has lost its line breaks ("Something went wrong
+ * Please try again later"), so the page's own lines give them back when they make up the box exactly.
+ */
+export function boxRefuses(text: string, pageLines: readonly string[] = []): boolean {
+  const own = pageLines.filter((line) => text.includes(line));
+  const parts = own.length > 0 && own.join(" ") === text ? own : [text];
+  const sentences = parts
+    .flatMap((part) => part.split(/(?<=[.!?])\s+/))
+    .map((sentence) => sentence.trim())
+    .filter(Boolean);
+  const fails = (sentence: string): boolean => NOT_SUBMITTED.test(sentence) || BARE_FAILURE.test(sentence);
+  return sentences.some(fails) && sentences.every((sentence) => fails(sentence) || ADD_ON.test(sentence));
 }
 
 /** The answers a form sent by GET carries in its address, as text; a malformed one as it stands. */
@@ -602,9 +664,9 @@ async function problemsOn(root: FormRoot): Promise<string[]> {
  * - The application answered 4xx, or 503 (the server says it did not handle it): turned down.
  * - Answered 500, 502, 504 and the like, or not at all: the site may have saved it before failing (RFC 9110 9.2.2), so
  *   it is not confirmed (lost), never turned down; it counts toward the company's two and is not pressed again.
- * - Answered under 400 with the form no longer on the page: it went, unless a new alert or status box denies the send,
- *   or the page says in a plain sentence that the application could not be submitted. A loose line of page text (a
- *   footer's "try again later") does not count.
+ * - Answered under 400 with the form no longer on the page: it went, unless a new alert or status box says only that
+ *   it failed, or a whole sentence on the page says that the application could not be submitted. A loose line of page
+ *   text (a footer's "try again later") does not count, and neither does a line about something else that failed.
  * - Answered under 400 with the form still there, or no single request to read: the words decide.
  */
 export function afterPress(seen: {
@@ -625,10 +687,10 @@ export function afterPress(seen: {
   // A 5xx may come after the site saved it: a 503 too, which a platform's router answers while the app keeps working.
   if (answer !== undefined && answer >= 500) return { problems: [], lost: answer };
   if (answer !== undefined && answer >= 400) return { problems: words.length > 0 ? words : [`the site turned the application down (it answered ${answer})`], lost: null };
-  // The form is gone, or shown again under other words: a marked box or an alert that denies the send, or a sentence that
+  // The form is gone, or shown again under other words: a box that says only that it failed, or a whole sentence that
   // says this application could not be submitted, says it did not go in; a footer line on the page that follows does not.
   if (formGone) {
-    const problems = [...new Set([...marked.filter(denies), ...newLines.filter(deniesApplication)])];
+    const problems = [...new Set([...marked.filter((box) => boxRefuses(box, newLines)), ...newLines.filter(deniesApplication)])];
     // The page also says plainly that it went in ("You're all set"): it may have. Kept as sent, not confirmed, so that
     // it is not sent a second time.
     if (problems.length > 0 && saysReceipt([...marked, ...newLines])) return { problems: [], lost: null };
