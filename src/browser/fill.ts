@@ -706,7 +706,16 @@ async function fillHeld(
         // A field the page took away (it redrew the form) cannot be read back; it is left as reported.
         if (!present.has(index)) continue;
         const got = held.get(index) ?? null;
-        const problem = heldWrong(want, got);
+        let problem = heldWrong(want, got);
+        // Greenhouse clears a text box in place while a later field is opened (the node stays, the words do not).
+        // One more try, after that opening is done. A box that throws the words away on every blur still fails.
+        if (problem === "empty" && typed && (want.how === "text" || want.how === "phone")) {
+          await fillText(root, index, want.value).catch(() => undefined);
+          await root.evaluate(() => (document.activeElement as HTMLElement | null)?.blur?.()).catch(() => undefined);
+          await new Promise((resolve) => setTimeout(resolve, 200));
+          const again = (await valuesOf(root, [index]).catch(() => null))?.get(index) ?? null;
+          problem = heldWrong(want, again);
+        }
         if (!problem) continue;
         line.action = "needs_you";
         if (problem === "empty") {

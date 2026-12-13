@@ -155,6 +155,62 @@ test("an answer the box did not keep, or kept wrong, is reported as left for the
   }
 });
 
+test("a page that clears name and email in place when another field opens is filled again once", { skip: NO_BROWSER }, async () => {
+  const browser = await launchChromium();
+  try {
+    const page = await browser.newPage();
+    await page.route("**/*", (route) => route.abort());
+    // Datadog's Greenhouse form: the same inputs stay, and their words are wiped once when Country is opened.
+    await page.setContent(`<form action="https://example.invalid/apply" method="post">
+      <label for="fn">First Name</label><input id="fn" required>
+      <label for="ln">Last Name</label><input id="ln" required>
+      <label for="pf">Preferred First Name</label><input id="pf">
+      <label for="em">Email</label><input id="em" type="email" required>
+      <label id="country-label" for="country">Country</label>
+      <input id="country" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-labelledby="country-label">
+      <div id="country-menu" role="listbox" style="display:none"></div>
+    </form><script>
+      let wiped = false;
+      const countries = ["Canada +1", "United States +1"];
+      const input = document.getElementById("country");
+      const menu = document.getElementById("country-menu");
+      input.addEventListener("mousedown", () => {
+        if (wiped) return;
+        wiped = true;
+        for (const id of ["fn", "ln", "pf", "em"]) document.getElementById(id).value = "";
+      });
+      const draw = () => {
+        menu.innerHTML = countries.map((c) => '<div role="option">' + c + '</div>').join("");
+        menu.style.display = "block";
+        input.setAttribute("aria-expanded", "true");
+        menu.querySelectorAll("[role=option]").forEach((opt) => opt.addEventListener("mousedown", (e) => {
+          e.preventDefault();
+          input.value = opt.textContent;
+          menu.style.display = "none";
+        }));
+      };
+      input.addEventListener("click", draw);
+      input.addEventListener("input", draw);
+    </script>`);
+    const answers = new Map([
+      ...ANSWERS,
+      ["first_name", { label: "First name", value: "Taylor" }],
+      ["last_name", { label: "Last name", value: "Example" }],
+      ["email", { label: "Email", value: "taylor@example.invalid" }],
+    ]);
+    const report = await fillForm(page, await readFields(page), answers, new Map());
+    const line = (label: string) => report.find((r) => r.label === label);
+    assert.equal(await page.inputValue("#fn"), "Taylor");
+    assert.equal(await page.inputValue("#ln"), "Example");
+    assert.equal(await page.inputValue("#em"), "taylor@example.invalid");
+    assert.equal(line("First Name")?.action, "filled");
+    assert.equal(line("Email")?.action, "filled");
+    assert.equal(line("Preferred First Name")?.action, "filled");
+  } finally {
+    await browser.close();
+  }
+});
+
 test("a phone number goes in with the user's own country code, and only the same number reads back right", () => {
   assert.equal(withCode("555-555-0100", "+1"), "+1 555-555-0100");
   assert.equal(withCode("1 (555) 555-0100", "+1"), "+1 (555) 555-0100");
