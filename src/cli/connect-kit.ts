@@ -4,7 +4,7 @@ import { AGENT_SETUP_LINE, FIRST_MESSAGE, REPOSITORY, STARTER_PROMPT } from "./s
 /**
  * Every way to connect Tukole to an AI app, built from one place: the links a website's "Connect Tukole" menu
  * uses (website/connect.json and the example page website/connect.html), and the Claude Code plugin's files
- * (.claude-plugin/). scripts/connect-kit.ts writes them, and a test checks the files in the repository still match,
+ * (plugin/.claude-plugin/plugin.json, plugin/README.md and .claude-plugin/marketplace.json). scripts/connect-kit.ts writes them, and a test checks the files in the repository still match,
  * so a new version or a reworded prompt reaches all of them at once.
  *
  * Nothing here signs anyone up or asks for a key: every link either downloads Tukole, opens an app's own "add
@@ -349,13 +349,41 @@ export function pluginManifest(version: string) {
   };
 }
 
+/** The README inside the self-contained plugin/ folder submitted to Claude's plugin directory. */
+export function pluginReadme(version: string): string {
+  return `# Tukole
+
+${LONG_DESCRIPTION}
+
+## Install
+
+In Claude Code, install from the marketplace:
+
+\`\`\`text
+/plugin install tukole --marketplace ${REPOSITORY}
+\`\`\`
+
+Then run \`/tukole:start\` to verify \`${PACKAGE}@${version}\`, check Tukole's browser setup, and find your first five jobs. Requires Node.js \`>=22.13.0\` (runs \`npx -y ${PACKAGE}@${version}\` locally over stdio).
+
+## Privacy Policy
+
+Everything Tukole keeps stays in one folder on your computer (\`~/Documents/Tukole\`, or \`TUKOLE_HOME\`) only as long as you keep it, until you delete the folder. Tukole runs no server, requires no account, and sends no telemetry or crash reports.
+
+See the full [Privacy Policy](${REPO_URL}/blob/main/PRIVACY.md) and the [README privacy details](${REPO_URL}#privacy-policy).
+
+## License
+
+[MIT](LICENSE)
+`;
+}
+
 /** The marketplace that lists the plugin, from this same repository: /plugin install tukole --marketplace mathewisrich/TukoleMCP. */
 export function marketplace() {
   return {
     name: SERVER,
     description: "Tukole, a job search that runs on your own computer.",
     owner: { name: "mathewisrich", url: "https://github.com/mathewisrich" },
-    plugins: [{ name: SERVER, source: "./", description: SHORT_DESCRIPTION, category: "productivity" }],
+    plugins: [{ name: SERVER, source: "./plugin", description: SHORT_DESCRIPTION, category: "productivity" }],
   };
 }
 
@@ -481,7 +509,8 @@ export function kitFiles(version: string): Record<string, string> {
   return {
     "website/connect.json": json(kit),
     "website/connect.html": connectPage(kit),
-    ".claude-plugin/plugin.json": json(pluginManifest(version)),
+    "plugin/.claude-plugin/plugin.json": json(pluginManifest(version)),
+    "plugin/README.md": pluginReadme(version),
     ".claude-plugin/marketplace.json": json(marketplace()),
   };
 }

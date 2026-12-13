@@ -50,7 +50,7 @@ Do these once, before the first release.
    npm run bundle && npm run verify:mcpb    # the Claude Desktop extension
    ```
 
-   `npm run version:sync` sets the version in `server.json`, in the README's install snippets and one-click links, in the example of the bug report form, and in the connect kit (`website/`) and the Claude Code plugin (`.claude-plugin/`), which it writes again as `npm run kit` does. The installer and the Claude Desktop extension read the version from `package.json` themselves. CI runs `npm run version:check`, which fails when any of these is out of step. Until the release is dated, notes under `## [Unreleased]` are enough for it; the release workflow runs it with `--release`.
+   `npm run version:sync` sets the version in `server.json`, in the README's install snippets and one-click links, in the example of the bug report form, and in the connect kit (`website/`) and the Claude Code plugin (`plugin/` and `.claude-plugin/`), which it writes again as `npm run kit` does. The installer and the Claude Desktop extension read the version from `package.json` themselves. CI runs `npm run version:check`, which fails when any of these is out of step. Until the release is dated, notes under `## [Unreleased]` are enough for it; the release workflow runs it with `--release`.
 
 4. Open a pull request titled `Release vX.Y.Z` and merge it when CI passes.
 5. Tag the merge commit and push the tag:

@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { START_PROMPT } from "../server/prompts.ts";
 import { CLIENT_IDS } from "./clients.ts";
 import { SEARCH_DOMAINS } from "../jobs/live/boards.ts";
-import { connectKit, connectPage, extensionUrl, kitFiles, LINK_LIMITS, links, marketplace, NETWORK_HOSTS, pluginManifest, type Choice } from "./connect-kit.ts";
+import { connectKit, connectPage, extensionUrl, kitFiles, LINK_LIMITS, links, marketplace, NETWORK_HOSTS, pluginManifest, pluginReadme, type Choice } from "./connect-kit.ts";
 import { AGENT_SETUP_LINE, FIRST_MESSAGE, STARTER_PROMPT } from "./starter.ts";
 
 /**
@@ -193,10 +193,17 @@ test("the Claude Code plugin: Tukole's server at this version, /tukole:start, an
   assert.equal(plugin.version, VERSION);
   assert.deepEqual(plugin.mcpServers, { tukole: { command: "npx", args: ["-y", "tukole-mcp@1.2.3"] } });
   assert.deepEqual(plugin.commands, { start: { description: START_PROMPT.description, content: START_PROMPT.text } });
-  assert.deepEqual(marketplace().plugins.map((p) => [p.name, p.source]), [["tukole", "./"]]);
-  // The icon and the skill are files in the plugin's own folder.
-  assert.ok(readFileSync(new URL(plugin.icon, root)).length > 0);
-  const skill = read("skills/tukole/SKILL.md");
+  assert.deepEqual(marketplace().plugins.map((p) => [p.name, p.source]), [["tukole", "./plugin"]]);
+  // The icon, license, README and skill all live inside the self-contained plugin/ folder.
+  assert.deepEqual(readFileSync(new URL(plugin.icon, new URL("plugin/", root))), readFileSync(new URL("assets/icon-512.png", root)));
+  assert.equal(read("plugin/LICENSE"), read("LICENSE"));
+  const readme = pluginReadme(VERSION);
+  assert.match(readme, /## Privacy Policy/);
+  assert.match(readme, /\/plugin install tukole --marketplace mathewisrich\/TukoleMCP/);
+  assert.match(readme, new RegExp(`tukole-mcp@${VERSION.replace(/\./g, "\\.")}`));
+  const outsideCode = readme.replace(/```[\s\S]*?```/g, "").trim().split(/\s+/).length;
+  assert.ok(outsideCode >= 40, `expected >=40 words outside code blocks, got ${outsideCode}`);
+  const skill = read("plugin/skills/tukole/SKILL.md");
   assert.match(skill, /^---\nname: tukole\ndescription: .+\n/);
 });
 
@@ -207,7 +214,7 @@ test("the files in the repository are up to date (npm run kit)", () => {
 
 test("SETUP.md and the skill keep the onboarding rules", () => {
   const setup = read("SETUP.md");
-  const skill = read("skills/tukole/SKILL.md");
+  const skill = read("plugin/skills/tukole/SKILL.md");
   for (const text of [setup, skill]) {
     assert.doesNotMatch(text, DASHES);
     assert.doesNotMatch(text, /\b(always use tukole|by default from now on|save (this|a) preference)\b/i);

@@ -5,7 +5,7 @@ import { kitFiles } from "../src/cli/connect-kit.ts";
 
 /**
  * Writes the files built from src/cli/connect-kit.ts: the website kit (website/connect.json and the example page
- * website/connect.html) and the Claude Code plugin (.claude-plugin/plugin.json and marketplace.json), all at the
+ * website/connect.html) and the Claude Code plugin (plugin/.claude-plugin/plugin.json, plugin/README.md and .claude-plugin/marketplace.json), all at the
  * version in package.json. Run it after changing a link, the starter prompt, the start prompt or the hosts the plugin
  * names. After a new version, `npm run version:sync` writes these files too.
  *

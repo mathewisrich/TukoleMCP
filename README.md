@@ -20,7 +20,7 @@ Tukole is an [MCP](https://modelcontextprotocol.io) server that runs on your own
 [<img src="https://goose-docs.ai/img/extension-install-dark.svg" alt="Install in Goose" height="32">](https://goose-docs.ai/extension?cmd=npx&arg=-y&arg=tukole-mcp%400.3.0&id=tukole&name=Tukole&description=Tukole)
 [<img src="https://kiro.dev/images/add-to-kiro.svg" alt="Add to Kiro" height="32">](https://kiro.dev/launch/mcp/add?name=tukole&config=%7B%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22tukole-mcp%400.3.0%22%5D%7D)
 
-[Start in one click](#start-in-one-click) · [What you can ask](#what-you-can-ask) · [Install](#install) · [Tools](#tools) · [Configuration](#configuration) · [Privacy](#privacy) · [Limits](#limits-and-known-gaps) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
+[Start in one click](#start-in-one-click) · [What you can ask](#what-you-can-ask) · [Install](#install) · [Tools](#tools) · [Configuration](#configuration) · [Privacy](#privacy-policy) · [Limits](#limits-and-known-gaps) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
 
 ## Start in one click
 
@@ -674,7 +674,7 @@ Everything Tukole keeps is in one folder that you can open, back up or delete.
 
 To remove everything, quit your AI client and delete the folder. Tukole's Chromium lives in Playwright's browsers folder: `~/Library/Caches/ms-playwright` on macOS, `~/.cache/ms-playwright` on Linux and `%LOCALAPPDATA%\ms-playwright` on Windows. Delete the `chromium-*` folder there if nothing else of yours uses it.
 
-## Privacy
+## Privacy Policy
 
 **What the model sees.** Job postings and the lines Tukole quotes from them, your facts except the private ones, form questions, and a summary and picture of each filled form with private answers hidden. Whatever a tool returns goes to your AI client and the model it uses, under that provider's terms.
 
@@ -735,7 +735,7 @@ npm run build
 npm run smoke -- --offline --src   # the server over stdio with recorded jobs, no build needed
 npm run inspect                    # the MCP Inspector on src/main.ts
 npm run docs                       # rewrites the Tools section of this README from the code
-npm run kit                        # rewrites website/ and .claude-plugin/ from src/cli/connect-kit.ts
+npm run kit                        # rewrites website/, plugin/ and .claude-plugin/ from src/cli/connect-kit.ts
 ```
 
 Working on Tukole needs Node 22.18 or newer, which runs the TypeScript in `src/` directly. The published package is compiled to `dist/` and runs on Node 22.13. [CONTRIBUTING.md](CONTRIBUTING.md) covers the code rules, the tests, and how to add a tool or a job board.
@@ -755,7 +755,7 @@ src/
   writing/         the writing style checks
 data/              job boards, companies, skills and writing rules, all plain data
 scripts/           smoke test, package check, README tool docs, version sync, connect kit
-skills/            the skill that teaches an assistant to use Tukole (also in the Claude Code plugin)
+plugin/            the Claude Code plugin (.claude-plugin/plugin.json, skill and README)
 website/           the connect kit for a website: links, starter prompt and an example menu
 SETUP.md           the install guide an AI agent follows
 ```

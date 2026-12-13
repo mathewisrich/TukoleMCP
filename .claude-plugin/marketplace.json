@@ -8,7 +8,7 @@
   "plugins": [
     {
       "name": "tukole",
-      "source": "./",
+      "source": "./plugin",
       "description": "Find jobs, tailor your resume and fill in applications with your AI app, on your own computer. No account, no sign-up.",
       "category": "productivity"
     }

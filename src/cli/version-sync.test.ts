@@ -24,7 +24,7 @@ const NOTES = "# Changelog\n\n## [Unreleased]\n\n### Added\n\n- Something new.\n
 function copyAt(changelog: string) {
   const root = mkdtempSync(path.join(tmpdir(), "tukole-version-"));
   copies.push(root);
-  for (const name of ["scripts/sync-version.ts", "src", "server.json", "README.md", ".github/ISSUE_TEMPLATE/bug_report.yml", "website", ".claude-plugin"]) {
+  for (const name of ["scripts/sync-version.ts", "src", "server.json", "README.md", ".github/ISSUE_TEMPLATE/bug_report.yml", "website", "plugin", ".claude-plugin"]) {
     mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
     cpSync(path.join(repo, name), path.join(root, name), { recursive: true });
   }
@@ -45,7 +45,7 @@ test("version:sync sets the new version in every pin, the connect kit and the pl
   const copy = copyAt(NOTES);
   const stale = copy.run("--check");
   assert.equal(stale.code, 1);
-  for (const name of ["server.json", "README.md", ".github/ISSUE_TEMPLATE/bug_report.yml", "website/connect.json", "website/connect.html", ".claude-plugin/plugin.json"]) {
+  for (const name of ["server.json", "README.md", ".github/ISSUE_TEMPLATE/bug_report.yml", "website/connect.json", "website/connect.html", "plugin/.claude-plugin/plugin.json", "plugin/README.md"]) {
     assert.match(stale.out, new RegExp(name.replace(/\./g, "\\.")), name);
   }
 
@@ -53,12 +53,12 @@ test("version:sync sets the new version in every pin, the connect kit and the pl
   assert.equal(synced.code, 0, synced.out);
   assert.deepEqual(copy.run("--check"), { code: 0, out: `Everything is at ${VERSION}.\n` });
 
-  for (const name of ["README.md", ".github/ISSUE_TEMPLATE/bug_report.yml", "website/connect.json", "website/connect.html", ".claude-plugin/plugin.json"]) {
+  for (const name of ["README.md", ".github/ISSUE_TEMPLATE/bug_report.yml", "website/connect.json", "website/connect.html", "plugin/.claude-plugin/plugin.json", "plugin/README.md"]) {
     const pins = copy.read(name).match(/tukole-mcp@\d+\.\d+\.\d+/g) ?? [];
     assert.ok(pins.length > 0, name);
     assert.deepEqual([...new Set(pins)].filter((p) => p !== `tukole-mcp@${VERSION}`), [], name);
   }
-  const plugin = JSON.parse(copy.read(".claude-plugin/plugin.json")) as { version: string; mcpServers: { tukole: { args: string[] } } };
+  const plugin = JSON.parse(copy.read("plugin/.claude-plugin/plugin.json")) as { version: string; mcpServers: { tukole: { args: string[] } } };
   assert.equal(plugin.version, VERSION);
   assert.deepEqual(plugin.mcpServers.tukole.args, ["-y", `tukole-mcp@${VERSION}`]);
   assert.equal((JSON.parse(copy.read("website/connect.json")) as { version: string }).version, VERSION);

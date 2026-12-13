@@ -1,4 +1,5 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { kitFiles } from "../src/cli/connect-kit.ts";
 
@@ -8,7 +9,7 @@ import { kitFiles } from "../src/cli/connect-kit.ts";
  * - server.json, for the MCP Registry.
  * - The pinned install snippets and one-click install links in README.md, and the example version in the bug
  *   report form. The README's playwright-core command follows the playwright-core version Tukole depends on.
- * - The connect kit in website/ and the Claude Code plugin in .claude-plugin/, the same files `npm run kit` writes.
+ * - The connect kit in website/ and the Claude Code plugin in plugin/ and .claude-plugin/, the same files `npm run kit` writes.
  *
  * The installer (`tukole-mcp init`) and the Claude Desktop extension (`npm run bundle`) read the version from
  * package.json themselves, so nothing here changes for them.
@@ -55,6 +56,7 @@ async function update(fileName: string, change: (text: string) => string, stale 
   if (after === before) return;
   if (check) problems.push(stale);
   else {
+    await mkdir(path.dirname(file(fileName)), { recursive: true });
     await writeFile(file(fileName), after);
     changed.push(fileName);
   }
