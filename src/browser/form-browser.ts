@@ -992,8 +992,10 @@ export class FormBrowser {
       account = (await Promise.all(page.frames().map(signInWall))).some(Boolean);
       return null;
     };
-    let found = previous ? { root: previous.root, fields: await readFields(previous.root) } : await applicationOn();
-    if (previous && (!found || !looksLikeApplication(found.fields))) throw new Error("The application is no longer visible. Nothing was changed.");
+    let found = previous ? { root: previous.root, fields: await readFields(previous.root).catch(() => []) } : await applicationOn();
+    if (previous && (!found || found.fields.length === 0 || (await signInWall(found.root)))) {
+      throw new Error("The application is no longer visible. Nothing was changed.");
+    }
     const followed: string[] = [];
     // The ways in pressed so far, by page and words: one that led nowhere is not pressed again (it could send something each time).
     const pressed = new Set<string>();

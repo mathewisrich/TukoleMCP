@@ -198,6 +198,9 @@ export async function readFields(page: FormRoot): Promise<FormField[]> {
       return /\b(?:education|schools?)\s*\[/i.test(id) ? "education" : /\b(?:experience|employment|work_?history|jobs?)\s*\[/i.test(id) ? "work" : "";
     };
 
+    // Clear markers from an earlier read so hidden fields (e.g. a previous step or collapsed branch) cannot keep old numbers and collide with newly visible fields.
+    for (const stale of Array.from(document.querySelectorAll(`[${mark}]`))) stale.removeAttribute(mark);
+
     const fields: { index: number; label: string; kind: string; required: boolean; options: string[]; name?: string; hint?: string; entry?: number; section?: "education" | "work" }[] = [];
     const seenGroups = new Set<string>();
     // Lists drawn without an input (Rippling's EEO questions) are a div with role=combobox.
