@@ -99,12 +99,14 @@ jobs:
     # Skipped when the version is on npm already.
     if: needs.build.outputs.on-npm != 'true'
     runs-on: ubuntu-latest
-    # The NPM_TOKEN secret lives on this environment, which only v* tags may use and which waits for the
-    # maintainer's approval. This job never checks out or builds code: it publishes the tarball the build job made.
+    # npm trusted publishing: npm checks this job's GitHub OIDC token against the trusted publisher set on the
+    # package (this repository, release.yml, environment "release"), so no npm token is stored anywhere. The
+    # environment admits only v* tags and waits for the maintainer's approval. This job never checks out or builds
+    # code: it publishes the tarball the build job made.
     environment: release
     permissions:
       contents: read
-      id-token: write # npm provenance
+      id-token: write # trusted publishing and npm provenance
     steps:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -133,11 +135,18 @@ jobs:
               exit 1
               ;;
           esac
+      - name: npm can publish as a trusted publisher
+        # Trusted publishing needs npm 11.5.1 or newer (Node 22.14 or newer).
+        if: steps.npm.outputs.on-npm != 'true'
+        run: |
+          version="$(npm --version)"
+          if ! node -e 'const [a, b, c] = process.argv[1].split(".").map(Number); process.exit(a > 11 || (a === 11 && (b > 5 || (b === 5 && c >= 1))) ? 0 : 1)' "$version"; then
+            echo "::error::npm $version cannot publish as a trusted publisher; 11.5.1 or newer is needed."
+            exit 1
+          fi
       - name: Publish
         if: steps.npm.outputs.on-npm != 'true'
         run: npm publish ./tukole-mcp-*.tgz --provenance --access public
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
   github-release:
     name: GitHub release

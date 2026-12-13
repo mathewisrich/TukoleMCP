@@ -16,19 +16,17 @@ Do these once, before the first release.
 
 ### On npmjs.com
 
-1. Sign in (or create an account) and turn on two-factor authentication.
-2. Create a **granular access token**: **Access Tokens > Generate New Token > Granular Access Token**.
-   - Packages and scopes: **Read and write**, for all packages (`tukole-mcp` does not exist on npm until the first release).
-   - Tick **Bypass two-factor authentication**, so CI can publish with it.
-   - Pick a short expiry. You can replace the token with trusted publishing after the first release (see below).
-3. Copy the token. You need it in the next step and npm shows it only once.
+1. Sign in and turn on two-factor authentication.
+2. Open `tukole-mcp` > **Settings** > **Trusted publishing** and choose GitHub Actions. Fill in the owner `mathewisrich`, the repository `TukoleMCP`, the workflow file `release.yml` and the environment `release`. The values are case-sensitive. The release workflow then publishes with GitHub's short-lived OIDC token, and no npm token is stored anywhere.
+3. npm asks for one publish through it to validate a new trusted publisher, within a few days. If that window passes, delete the entry and add it again for a fresh one.
+4. After the first release published this way, under **Settings > Publishing access** choose **Require two-factor authentication and disallow tokens**.
 
 ### On GitHub (repository Settings)
 
 1. **Environments > New environment**, named `release`.
    - **Required reviewers**: add yourself. Every publish then waits for your approval.
    - **Deployment branches and tags**: choose **Selected branches and tags** and add the tag rule `v*`.
-   - **Environment secrets > Add secret**: name `NPM_TOKEN`, value the npm token. Keep it on the environment, not as a repository secret, so only the approved publish job can read it.
+   - No secret: npm checks the job's OIDC token against the trusted publisher.
 2. **Rules > Rulesets**:
    - A branch ruleset for `main`: require a pull request and the status check **CI passed**, and block force pushes.
    - A tag ruleset for `v*`, so only you can create or move release tags.
@@ -147,17 +145,9 @@ mcp-publisher publish
 
 The registry is in preview, so its data may be reset. Publishing again restores the entry.
 
-## Moving to trusted publishing
+## Trusted publishing
 
-Trusted publishing lets GitHub Actions publish to npm with a short-lived OIDC token instead of `NPM_TOKEN`. It works only for a package that already exists, so set it up after the first release:
-
-1. On npmjs.com, open `tukole-mcp` > **Settings** > **Trusted publishing** and choose GitHub Actions.
-2. Fill in the owner `mathewisrich`, the repository `TukoleMCP`, the workflow file `release.yml` and the environment `release`. The values are case-sensitive.
-3. Publish the next release. It should succeed and show provenance.
-4. Delete the `NPM_TOKEN` secret from the `release` environment and revoke the token on npmjs.com.
-5. Under the package's **Settings > Publishing access**, choose **Require two-factor authentication and disallow tokens**.
-
-The workflow needs no change: npm 11.5.1 and newer, which Node 24 includes, uses trusted publishing when it is set up.
+The publish job uses npm trusted publishing (set up above): npm 11.5.1 or newer exchanges the job's GitHub OIDC token for a one-time publish, and the job fails early with a plain message on an older npm. The package gets provenance. If an `NPM_TOKEN` secret is still on the `release` environment from earlier releases, delete it and revoke the token on npmjs.com: the workflow no longer reads it.
 
 ## Dependency updates
 
