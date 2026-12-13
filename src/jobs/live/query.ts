@@ -3,7 +3,7 @@ import path from "node:path";
 import { DATA } from "../../data.ts";
 import { cleanPhrases } from "../filters.ts";
 import { CURRENCY_MARK, currencyOf } from "../text.ts";
-import { countryOf, IN_US, US_CITIES, US_NAMES, type Country } from "./countries.ts";
+import { countryOf, placesNamed, US_CITIES, US_NAMES, US_STATES, type Country } from "./countries.ts";
 import type { LiveRequest, Understood, WorkPlace } from "./types.ts";
 import { escapeRegExp } from "../../strings.ts";
 
@@ -290,6 +290,10 @@ export interface Place {
   pattern: RegExp | null;
   /** The place's names, for the job score (score.ts). */
   alts: string[];
+  /** The one country the place named is in ("Vancouver, WA" is the United States), when its words say. */
+  country?: string;
+  /** The US state the place named is in, as its code ("Portland, OR" is OR). */
+  state?: string;
 }
 
 const PLACES: readonly { label: string; keys: readonly string[]; alts: readonly string[] }[] = [
@@ -331,11 +335,16 @@ export function placeFor(text: string): Place {
   const known = knownAs(lower);
   if (known) return { label: known.label, pattern: anyWord(known.alts), alts: [...known.alts] };
   // "Chicago, IL" or "Lagos, Nigeria": the place before the comma. Job boards write "Chicago" or "Chicago, Illinois".
+  // What follows the comma still counts: "Vancouver, WA" is not Vancouver in Canada, "Portland, OR" not Portland, ME.
   const first = lower.split(",")[0]!.trim();
   if (first !== lower && first.length >= 3) {
+    const country = countryOf(text)?.label;
+    const state = stateIn(text);
+    const within = { ...(country ? { country } : {}), ...(state ? { state } : {}) };
     const inside = knownAs(first);
-    if (inside) return { label: inside.label, pattern: anyWord(inside.alts), alts: [...inside.alts] };
-    return { label: text.trim(), pattern: anyWord([first]), alts: [first] };
+    const insideCountry = inside ? countryOf(inside.label)?.label : undefined;
+    if (inside && (!country || !insideCountry || insideCountry === country)) return { label: inside.label, pattern: anyWord(inside.alts), alts: [...inside.alts], ...within };
+    return { label: text.trim(), pattern: anyWord([first]), alts: [first], ...within };
   }
   return { label: text.trim(), pattern: anyWord([lower]), alts: [lower] };
 }
@@ -349,9 +358,35 @@ export function genericRemote(location: string): boolean {
   return rest === "";
 }
 
+const STATE_CODES = US_STATES.split("|");
+const STATE_NAMES = US_NAMES.split("|");
+const STATE_CODE = new RegExp(`,\\s*(${US_STATES})(?![A-Za-z])`, "g");
+const STATE_NAME = new RegExp(`(?<![a-z])(${US_NAMES})(?![a-z])`, "gi");
+/** The US states a location names, as codes: "Portland, OR" is OR, "Austin, Texas" is TX. */
+function statesIn(location: string): Set<string> {
+  const states = new Set<string>();
+  for (const m of location.matchAll(STATE_CODE)) states.add(m[1]!);
+  for (const m of location.matchAll(STATE_NAME)) {
+    const i = STATE_NAMES.indexOf(m[1]!.toLowerCase());
+    if (i >= 0 && STATE_CODES[i]) states.add(STATE_CODES[i]!);
+  }
+  return states;
+}
+/** The one US state a place names, as its code. */
+function stateIn(location: string): string | undefined {
+  const states = statesIn(location);
+  return states.size === 1 ? [...states][0] : undefined;
+}
+
 export function placeMatches(place: Place, location: string): boolean {
-  if (place.pattern === null) return IN_US.test(location) || genericRemote(location);
-  return place.pattern.test(location);
+  if (place.pattern === null) return placesNamed(location).countries.has("United States") || (location.trim() !== "" && genericRemote(location));
+  if (!place.pattern.test(location)) return false;
+  // A job that names another country or state is not in the place asked for, though a word is the same. The place's
+  // own words are set aside first, so "Vancouver" alone is not read as Canada.
+  const named = placesNamed(location.replace(new RegExp(place.pattern.source, "gi"), " ")).countries;
+  if (place.country && named.size > 0 && !named.has(place.country)) return false;
+  const states = place.state ? statesIn(location) : null;
+  return !(states && states.size > 0 && !states.has(place.state!));
 }
 
 // ------------------------------------------------------- plain-word filters
@@ -699,6 +734,8 @@ export interface Plan {
   openToFromHome: boolean;
   /** "Remote, anywhere": remote jobs in any country will do, wherever the user lives. */
   anywhere: boolean;
+  /** With no place asked for: jobs in this country, or remote and open to people there. Null when any place will do. */
+  inCountry: Country | null;
   postedWithinDays: number | null;
   olderThanDays: number | null;
   minPay: number | null;
@@ -973,6 +1010,11 @@ export function makePlan(request: LiveRequest, companyName: CompanyName = () => 
   const askedCountry = location ? countryOf(location) : null;
   const homeCountry = !location && request.home?.trim() ? countryOf(request.home) : null;
   const openTo = remote && !anywhere ? (askedCountry ?? homeCountry) : null;
+  // With no place asked for, jobs are kept to the country the user lives in, the United States when their facts file
+  // names none: a job counts when its place names that country or a region it is in, names no place at all, or it is
+  // remote and open to people there. A company based there with offices abroad still counts for its jobs there.
+  // "Anywhere" in the words, or a place named, lifts it.
+  const inCountry = !location && !filters.anywhere ? (homeCountry ?? countryOf("United States")) : null;
   const searchText = [
     ...searchWords,
     ...titleHas.filter((w) => !searchWords.some((s) => s.toLowerCase() === w.toLowerCase())),
@@ -1004,6 +1046,7 @@ export function makePlan(request: LiveRequest, companyName: CompanyName = () => 
     openTo,
     openToFromHome: openTo !== null && askedCountry === null,
     anywhere,
+    inCountry,
     postedWithinDays,
     olderThanDays,
     minPay,
@@ -1038,6 +1081,7 @@ export function makePlan(request: LiveRequest, companyName: CompanyName = () => 
     remote: workPlaces.length === 1 && remote,
     ...(workPlaces.length > 0 ? { workPlace: workPlaces.join(" or ") } : {}),
     remoteOpenTo: openTo?.label ?? null,
+    keptTo: inCountry?.label ?? null,
     postedWithinDays,
     olderThanDays,
     minPay,

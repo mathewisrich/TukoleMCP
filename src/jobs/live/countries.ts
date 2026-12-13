@@ -112,6 +112,45 @@ function known(): Lexicon {
   return lexicon;
 }
 
+const REGION_NAMES = new Intl.DisplayNames(["en"], { type: "region" });
+/** The country an ISO 3166 code stands for ("DE" is Germany, "CA" is Canada), when the data knows it. */
+function isoCountry(code: string, lex: Lexicon): string | null {
+  if (!/^[A-Z]{2}$/.test(code)) return null;
+  let name: string | undefined;
+  try {
+    name = REGION_NAMES.of(code);
+  } catch {
+    return null;
+  }
+  if (!name || name === code) return null;
+  const what = lex.byName.get(plainly(name));
+  return what?.kind === "country" && lex.countries.has(what.label) ? what.label : null;
+}
+
+/**
+ * A country written as its ISO code where a job board puts one: last of three or more parts ("Toronto, ON, CA",
+ * "Bangalore, KA, IN"), or after a city of that same country ("Berlin, DE"). Read so, "CA" is not California and "IN"
+ * is not Indiana. Each part of a list of places ("New York, NY; Toronto, ON, CA") is read on its own.
+ */
+function isoCodes(location: string, lex: Lexicon, countries: Set<string>): string {
+  return location
+    .split(/([;|])/)
+    .map((part) => {
+      const pieces = part.split(",");
+      const last = pieces.at(-1)!.trim();
+      if (pieces.length < 2 || !/^[A-Z]{2}$/.test(last)) return part;
+      const country = isoCountry(last, lex);
+      if (!country) return part;
+      const city = lex.byCity.get(plainly(pieces[0]!));
+      if (pieces.length >= 3 || city === country) {
+        countries.add(country);
+        return pieces.slice(0, -1).join(",");
+      }
+      return part;
+    })
+    .join("");
+}
+
 /**
  * The countries and regions a location names. A name counts once, the longest first ("South Africa", then
  * "Africa"); a code counts after a comma ("Austin, TX"); a city counts only when the location names no country, so
@@ -119,6 +158,7 @@ function known(): Lexicon {
  */
 export function placesNamed(location: string, lex: Lexicon = known()): Named {
   const named: Named = { countries: new Set(), regions: new Set() };
+  location = isoCodes(location, lex, named.countries);
   const rest = location.replace(lex.names, (match) => {
     const what = lex.byName.get(plainly(match));
     if (what) (what.kind === "country" ? named.countries : named.regions).add(what.label);

@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { DATA } from "../../data.ts";
 import { companyNamed, loadSeed } from "./boards.ts";
 import { factsOf, judge, type Candidate } from "./match.ts";
-import { DOMAINS_FILE, makePlan, placeFor, readDomains, readQuery, readTitles, titlePattern, TITLES_FILE } from "./query.ts";
+import { DOMAINS_FILE, makePlan, placeFor, placeMatches, readDomains, readQuery, readTitles, titlePattern, TITLES_FILE } from "./query.ts";
 
 const NOW = new Date("2026-12-11T12:00:00Z");
 const daysAgo = (n: number): Date => new Date(NOW.getTime() - n * 86_400_000);
@@ -356,8 +356,10 @@ test("a remote search keeps the jobs open to the user's country: the place asked
   // A place asked for wins over the facts file, and a remote search with it keeps that country's remote jobs.
   assert.equal(remote("Remote (UK)", { location: "London", ...chicago }), "accept");
   assert.equal(remote("Remote - US", { location: "London", ...chicago }), "reject");
-  // No place and no facts: any remote job, as before.
-  assert.equal(remote("Remote (UK)", {}), "accept");
+  // No place and no facts: the United States first, so a remote job open only to the UK is left out; "anywhere" lifts it.
+  assert.equal(remote("Remote (UK)", {}), "reject");
+  assert.equal(remote("Remote", {}), "accept");
+  assert.equal(verdict("financial analyst anywhere", candidate({ title: "Financial Analyst", location: "Remote (UK)", remote: true }), { remote: true }), "accept");
   // Not remote: the facts file does not narrow the search.
   assert.equal(makePlan({ query: "financial analyst", ...chicago }).understood.remoteOpenTo, null);
 });
@@ -375,7 +377,7 @@ test("a place written with its state or country is the place", () => {
 const readAs = (query: string, request: Parameters<typeof makePlan>[0] = {}): Record<string, unknown> =>
   Object.fromEntries(
     Object.entries(makePlan({ query, ...request }).understood).filter(
-      ([k, v]) => !["limit", "deadlineMs", "topicsAny", "words"].includes(k) && v !== null && v !== false && v !== "" && !(Array.isArray(v) && v.length === 0),
+      ([k, v]) => !["limit", "deadlineMs", "topicsAny", "words", "keptTo"].includes(k) && v !== null && v !== false && v !== "" && !(Array.isArray(v) && v.length === 0),
     ),
   );
 const notesOf = (query: string): string => makePlan({ query }).plan.notes.join("\n");
@@ -523,3 +525,36 @@ test("a pay range in the words is read whole: its bottom is the floor, its top i
   }
   assert.equal(verdict("data analyst $120k-$140k", analyst), "reject");
 });
+
+test("with no place named, jobs are kept to the user's country, the United States when the facts file names none", () => {
+  const job = (location: string, remote = false) => candidate({ title: "Financial Analyst", location, remote });
+  const v = (location: string, request: Parameters<typeof makePlan>[0] = {}, remote = false) => verdict("financial analyst", job(location, remote), request);
+  assert.equal(makePlan({ query: "financial analyst" }).understood.keptTo, "United States");
+  // In the US, or naming no place: kept. A US company's job abroad is not; its job in the US is.
+  for (const location of ["Austin, TX", "San Francisco, CA, US", "New York, NY; London, UK", "", "Headquarters", "Remote - Americas"]) assert.equal(v(location), "accept", location);
+  for (const location of ["London, UK", "Toronto, ON, CA", "Bangalore, KA, IN", "Berlin, DE", "Vancouver, BC", "Remote - EMEA"]) assert.equal(v(location), "reject", location);
+  // Remote jobs: open to people in the US.
+  assert.equal(v("Remote", {}, true), "accept");
+  assert.equal(v("Remote (UK)", {}, true), "reject");
+  // The facts file's country, when it names one.
+  assert.equal(makePlan({ query: "financial analyst", home: "London, UK" }).understood.keptTo, "United Kingdom");
+  assert.equal(v("London, UK", { home: "London, UK" }), "accept");
+  assert.equal(v("Austin, TX", { home: "London, UK" }), "reject");
+  // A place named, or "anywhere", lifts it.
+  assert.equal(makePlan({ query: "financial analyst anywhere" }).understood.keptTo, null);
+  assert.equal(verdict("financial analyst anywhere", job("London, UK")), "accept");
+  assert.equal(v("London, UK", { location: "London" }), "accept");
+  assert.equal(makePlan({ query: "financial analyst", location: "London" }).understood.keptTo, null);
+});
+
+test("a place's state or country after the comma counts, and a board's country code is a country", () => {
+  const cases: [string, string, boolean][] = [
+    ["United States", "", false], ["United States", "Toronto, ON, CA", false], ["United States", "San Francisco, CA", true], ["United States", "Remote - US", true],
+    ["United States", "Bangalore, KA, IN", false], ["United States", "New York, NY; London, UK", true],
+    ["Vancouver, WA", "Vancouver, BC", false], ["Vancouver, WA", "Vancouver, WA", true], ["Vancouver, WA", "Vancouver", true], ["Vancouver, BC", "Vancouver, WA", false],
+    ["Cambridge, MA", "Cambridge, UK", false], ["Cambridge, MA", "Cambridge, MA", true], ["Cambridge, MA", "Boston, MA", true],
+    ["Portland, OR", "Portland, ME", false], ["Portland, OR", "Portland, Oregon", true], ["Chicago, IL", "Chicago, Illinois", true], ["London, UK", "London, ON", false],
+  ];
+  for (const [asked, location, want] of cases) assert.equal(placeMatches(placeFor(asked), location), want, `${asked} | ${location}`);
+});
+

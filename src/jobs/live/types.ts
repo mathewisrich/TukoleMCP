@@ -114,6 +114,8 @@ export interface Understood {
   workPlace?: string;
   /** Remote jobs were kept when open to people in this country, or anywhere. Null when any remote job would do. */
   remoteOpenTo: string | null;
+  /** With no place asked for, jobs were kept to this country (in it, or remote and open to people there). */
+  keptTo?: string | null;
   postedWithinDays: number | null;
   olderThanDays: number | null;
   minPay: number | null;

@@ -274,20 +274,21 @@ test("pay is compared only within one currency, and the jobs left out for statin
       ],
     },
   });
-  const dollars = await findJobs({ query: "payments engineer $180k+" }, deps);
+  // "Anywhere": the London and Berlin jobs are not left out for their place first.
+  const dollars = await findJobs({ query: "payments engineer $180k+ anywhere" }, deps);
   assert.ok(dollars.jobs.length > 0 && dollars.jobs.every((j) => j.company === "PayCo" && j.pay?.currency === "USD"));
   assert.ok(
     dollars.notes.includes("2 jobs were left out because they state their pay in euros or pounds, and this search's pay floor is in US dollars. Tukole does not convert between currencies."),
     dollars.notes.join("\n"),
   );
 
-  const pounds = await findJobs({ query: "payments engineer £150k+" }, deps);
+  const pounds = await findJobs({ query: "payments engineer £150k+ anywhere" }, deps);
   assert.equal(pounds.understood.payCurrency, "GBP");
   assert.deepEqual(pounds.jobs.map((j) => [j.title, j.pay]), [["Payments Engineer", { min: 190_000, max: 220_000, currency: "GBP" }]]);
   assert.match(pounds.notes.join(" "), /left out because they state their pay in euros or US dollars, and this search's pay floor is in pounds/);
 
   // With no pay floor, nothing is left out for its currency.
-  const any = await findJobs({ query: "payments engineer" }, deps);
+  const any = await findJobs({ query: "payments engineer anywhere" }, deps);
   assert.ok(any.jobs.some((j) => j.pay?.currency === "EUR"));
   assert.ok(!any.notes.some((n) => /currenc/.test(n)));
 });

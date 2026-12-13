@@ -176,7 +176,11 @@ export function judge(c: Candidate, plan: Plan, now: Date, factsNow: () => Facts
   if (plan.place) {
     const here = placeMatches(plan.place, c.location);
     if (plan.remote && remoteJob ? !(here || remoteOpen(plan, openWhere(c))) : !here) return reject(`not in ${plan.place.label}`);
-  } else if (plan.openTo && remoteJob && !opensTo(plan.openTo, openWhere(c))) return reject(`not open to people in ${plan.openTo.label}`);
+  } else {
+    // No place asked for: the job is in the user's country, or remote and open to people there (query.ts, inCountry).
+    const country = plan.inCountry ?? (remoteJob ? plan.openTo : null);
+    if (country && !opensTo(country, remoteJob ? openWhere(c) : c.location)) return reject(remoteJob ? `not open to people in ${country.label}` : `not in ${country.label}`);
+  }
 
   // Dates. A board that gives no date cannot pass a date filter.
   if (plan.postedWithinDays !== null || plan.olderThanDays !== null) {

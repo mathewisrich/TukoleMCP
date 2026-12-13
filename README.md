@@ -375,7 +375,7 @@ Parameters:
 - `title_has` (list of strings, optional): Only titles with at least one of these words, such as ["AI", "ML", "machine learning"].
 - `title_lacks` (list of strings, optional): Leave out titles with any of these words, such as ["manager", "intern"].
 - `companies` (list of strings, optional): Only these companies.
-- `location` (string, optional): A city, state or country, such as "Austin" or "Canada".
+- `location` (string, optional): A city, state or country, such as "Austin", "Portland, OR" or "Canada". Without one, jobs are kept to the country in the user's facts file (the United States when it names none): placed there, naming no place, or remote and open to people there. "anywhere" in query lifts that.
 - `remote` (boolean, optional): true: only remote jobs, kept when open to people in the country of location, or of the place in the user's facts file, or open anywhere. "anywhere" in query keeps remote jobs in any country.
 - `work_place` (one of `remote`, `hybrid`, `on-site`, optional): Where the work is done. remote: the same as remote: true. hybrid: only jobs whose place, title or posting says hybrid. on-site: leaves out jobs marked remote, or whose place or title says remote or hybrid. Wins over remote. Words in query ("hybrid", "on-site", "not remote") are read too.
 - `posted_within_days` (integer, optional): Only jobs posted in the last this many days: 7 is this week.

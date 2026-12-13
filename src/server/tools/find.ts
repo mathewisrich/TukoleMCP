@@ -23,7 +23,13 @@ export const findJobs = tool({
     title_has: z.array(z.string().min(1).max(40)).max(20).optional().describe('Only titles with at least one of these words, such as ["AI", "ML", "machine learning"].'),
     title_lacks: z.array(z.string().min(1).max(40)).max(20).optional().describe('Leave out titles with any of these words, such as ["manager", "intern"].'),
     companies: z.array(z.string().min(1).max(80)).max(30).optional().describe("Only these companies."),
-    location: z.string().max(80).optional().describe('A city, state or country, such as "Austin" or "Canada".'),
+    location: z
+      .string()
+      .max(80)
+      .optional()
+      .describe(
+        'A city, state or country, such as "Austin", "Portland, OR" or "Canada". Without one, jobs are kept to the country in the user\'s facts file (the United States when it names none): placed there, naming no place, or remote and open to people there. "anywhere" in query lifts that.',
+      ),
     remote: z
       .boolean()
       .optional()

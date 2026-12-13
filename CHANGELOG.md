@@ -19,6 +19,7 @@ Every release is listed here, newest first. The format follows [Keep a Changelog
 
 ### Changed
 
+- Searches start with your own country. With no place named, find_jobs keeps jobs placed in the country of your facts file's Location (the United States when it names none), jobs that name no place, and remote jobs open to people there. A company based there with offices abroad still shows its jobs there. Name a place, or say "anywhere", to search wider.
 - Searches that say "not" now leave things out instead of asking for them ("not remote", "no sales", "nurse no nights"). `find_jobs` takes a `work_place` of remote, hybrid or on-site, reads "no experience" and "0-1 years" as entry level, and reads "at least 60000" and "six figures" as pay.
 - Tukole's browser is a newer Chromium build, from playwright-core 1.65.2. If you downloaded the browser with 0.1.0, Tukole will offer to download it again, once.
 - The first message is the same everywhere: start a new chat and type "Start Tukole". In the website kit, the "Added?" links open the app with it typed in for you.
@@ -27,6 +28,7 @@ Every release is listed here, newest first. The format follows [Keep a Changelog
 
 ### Fixed
 
+- Places read right: a board's country code is a country ("Toronto, ON, CA" is Canada, not California; "Bangalore, KA, IN" is India, not Indiana; "Berlin, DE" is Germany), and the state or country after a comma counts ("Vancouver, WA" no longer matches Vancouver, BC; "Portland, OR" no longer matches Portland, ME; "Cambridge, MA" no longer matches Cambridge, UK). Searching "United States" no longer keeps jobs that give no place.
 - Dates in the tracker and in job details (applied, filled, approved) are your own calendar day, not the UTC one: an application sent at 8 PM in New York is listed under that day. Posting dates are shown as the job board gave them.
 - A company named with an everyday word ("Sure", "Away", "Now") is read as that company where a name stands, so "Submit the Sure application" never sends another job; "Sure, submit it" is read as before.
 - After the submit button is pressed, a 503 is read like a 500: the site may have saved it, so it is recorded as sent, not confirmed, and never pressed again. A redirect whose next page answers 404 is no longer read as a refusal. A receipt page with its own search box, a "Submit another application" button or a newsletter box counts as the form gone. The email in the application is matched however it is capitalized, and as the form holds it at the press.
