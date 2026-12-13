@@ -51,6 +51,9 @@ test("install links start Tukole at exactly this version", () => {
   assert.ok(link.cursorInstall.startsWith("cursor://anysphere.cursor-deeplink/mcp/install?name=tukole&config="));
   assert.deepEqual(decode64(new URL(link.lmstudioInstall).searchParams.get("config")!), config);
   assert.ok(link.lmstudioInstall.startsWith("lmstudio://add_mcp?name=tukole&config="));
+  assert.equal(link.gooseInstall, "https://goose-docs.ai/extension?cmd=npx&arg=-y&arg=tukole-mcp%401.2.3&id=tukole&name=Tukole&description=Tukole");
+  assert.deepEqual(JSON.parse(new URL(link.kiroInstall).searchParams.get("config")!), config);
+  assert.ok(link.kiroInstall.startsWith("https://kiro.dev/launch/mcp/add?name=tukole&config="));
   assert.deepEqual(JSON.parse(decodeURIComponent(link.vscodeInstall.slice("vscode:mcp/install?".length))), { name: "tukole", type: "stdio", ...config });
   assert.equal(link.claudeVscodePlugin, "vscode://anthropic.claude-code/install-plugin?plugin=tukole&marketplace=mathewisrich%2FTukoleMCP");
   assert.equal(extensionUrl(VERSION), "https://github.com/mathewisrich/TukoleMCP/releases/download/v1.2.3/Tukole-1.2.3.mcpb");
@@ -65,7 +68,7 @@ test("each app in the kit has one clear way in, a fallback, and plain words that
   assert.equal(kit.back_to_claude.fallback, links(VERSION).claudeWeb);
   assert.deepEqual(
     kit.clients.map((c) => c.id),
-    ["claude", "claude-code", "claude-vscode", "cursor", "vscode", "chatgpt", "codex", "windsurf", "lmstudio"],
+    ["claude", "claude-code", "claude-vscode", "cursor", "vscode", "chatgpt", "codex", "windsurf", "lmstudio", "goose", "kiro"],
   );
   const wellFormed = (choice: Choice, where: string): void => {
     if (choice.action === "download" || choice.action === "deeplink") {

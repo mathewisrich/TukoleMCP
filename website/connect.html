@@ -136,6 +136,34 @@
             </ol>
           </details>
         </li>
+        <li class="client" data-client="goose">
+          <h3><span class="icon icon-goose" aria-hidden="true"></span>Goose</h3>
+          <a class="button" href="https://goose-docs.ai/extension?cmd=npx&amp;arg=-y&amp;arg=tukole-mcp%400.2.0&amp;id=tukole&amp;name=Tukole&amp;description=Tukole" data-app-link>Add to Goose</a>
+          <p class="note">Opens Goose and asks you to add Tukole. Say yes.</p>
+          <details class="fallback">
+            <summary>Didn't work?</summary>
+            <p class="note">Nothing opened? Add it this way.</p>
+            <ol>
+              <li>Tukole needs a free program called Node.js. Get the LTS version at https://nodejs.org and install it like any app.</li>
+              <li>Open <code>~/.config/goose/config.yaml</code> and, under <code>extensions:</code>, add <code>tukole: { name: tukole, type: stdio, cmd: npx, args: [&quot;-y&quot;,&quot;tukole-mcp@0.2.0&quot;], enabled: true, timeout: 300 }</code></li>
+              <li>Then quit Goose completely and open it again.</li>
+            </ol>
+          </details>
+        </li>
+        <li class="client" data-client="kiro">
+          <h3><span class="icon icon-kiro" aria-hidden="true"></span>Kiro</h3>
+          <a class="button" href="https://kiro.dev/launch/mcp/add?name=tukole&amp;config=%7B%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22tukole-mcp%400.2.0%22%5D%7D" data-app-link>Add to Kiro</a>
+          <p class="note">Opens Kiro and asks you to add Tukole. Click Install.</p>
+          <details class="fallback">
+            <summary>Didn't work?</summary>
+            <p class="note">Nothing opened? Add it this way.</p>
+            <ol>
+              <li>Tukole needs a free program called Node.js. Get the LTS version at https://nodejs.org and install it like any app.</li>
+              <li>Open <code>~/.kiro/settings/mcp.json</code> and, inside <code>mcpServers</code>, add <code>&quot;tukole&quot;: {&quot;command&quot;:&quot;npx&quot;,&quot;args&quot;:[&quot;-y&quot;,&quot;tukole-mcp@0.2.0&quot;]}</code></li>
+              <li>Then quit Kiro completely and open it again.</li>
+            </ol>
+          </details>
+        </li>
         </ul>
         <div class="agents">
           <h3>Setup for agents</h3>

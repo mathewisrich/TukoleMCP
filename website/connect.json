@@ -171,6 +171,42 @@
         ],
         "note": "Nothing opened? Add it this way."
       }
+    },
+    {
+      "id": "goose",
+      "label": "Goose",
+      "icon": "goose",
+      "action": "deeplink",
+      "link": "https://goose-docs.ai/extension?cmd=npx&arg=-y&arg=tukole-mcp%400.2.0&id=tukole&name=Tukole&description=Tukole",
+      "button": "Add to Goose",
+      "note": "Opens Goose and asks you to add Tukole. Say yes.",
+      "fallback": {
+        "action": "instructions",
+        "steps": [
+          "Tukole needs a free program called Node.js. Get the LTS version at https://nodejs.org and install it like any app.",
+          "Open `~/.config/goose/config.yaml` and, under `extensions:`, add `tukole: { name: tukole, type: stdio, cmd: npx, args: [\"-y\",\"tukole-mcp@0.2.0\"], enabled: true, timeout: 300 }`",
+          "Then quit Goose completely and open it again."
+        ],
+        "note": "Nothing opened? Add it this way."
+      }
+    },
+    {
+      "id": "kiro",
+      "label": "Kiro",
+      "icon": "kiro",
+      "action": "deeplink",
+      "link": "https://kiro.dev/launch/mcp/add?name=tukole&config=%7B%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22tukole-mcp%400.2.0%22%5D%7D",
+      "button": "Add to Kiro",
+      "note": "Opens Kiro and asks you to add Tukole. Click Install.",
+      "fallback": {
+        "action": "instructions",
+        "steps": [
+          "Tukole needs a free program called Node.js. Get the LTS version at https://nodejs.org and install it like any app.",
+          "Open `~/.kiro/settings/mcp.json` and, inside `mcpServers`, add `\"tukole\": {\"command\":\"npx\",\"args\":[\"-y\",\"tukole-mcp@0.2.0\"]}`",
+          "Then quit Kiro completely and open it again."
+        ],
+        "note": "Nothing opened? Add it this way."
+      }
     }
   ]
 }

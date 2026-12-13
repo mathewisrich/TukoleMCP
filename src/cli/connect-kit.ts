@@ -96,6 +96,9 @@ export function links(version: string) {
     cursorStart: `https://cursor.com/link/prompt?text=${first}`,
     vscodeInstall: `vscode:mcp/install?${encodeURIComponent(JSON.stringify({ name: SERVER, ...vscodeConfig }))}`,
     lmstudioInstall: `lmstudio://add_mcp?name=${SERVER}&config=${base64}`,
+    /** Goose's and Kiro's own install pages, which open the app (the same links as the README's buttons). */
+    gooseInstall: `https://goose-docs.ai/extension?cmd=${config.command}&${config.args.map((a) => `arg=${encodeURIComponent(a)}`).join("&")}&id=${SERVER}&name=Tukole&description=Tukole`,
+    kiroInstall: `https://kiro.dev/launch/mcp/add?name=${SERVER}&config=${encodeURIComponent(JSON.stringify(config))}`,
     chatgpt: `https://chatgpt.com/?q=${prompt}`,
   };
 }
@@ -282,6 +285,42 @@ export function connectKit(version: string): ConnectKit {
         button: "Add to LM Studio",
         note: "Opens LM Studio and asks you to add Tukole. Click Install. Tukole works best with a model that is good at using tools.",
         fallback: { action: "instructions", steps: [init("lmstudio"), "Then quit LM Studio completely and open it again."], note: "Nothing opened? Add it this way." },
+      },
+      {
+        id: "goose",
+        label: "Goose",
+        icon: "goose",
+        action: "deeplink",
+        link: link.gooseInstall,
+        button: "Add to Goose",
+        note: "Opens Goose and asks you to add Tukole. Say yes.",
+        fallback: {
+          action: "instructions",
+          steps: [
+            "Tukole needs a free program called Node.js. Get the LTS version at https://nodejs.org and install it like any app.",
+            `Open \`~/.config/goose/config.yaml\` and, under \`extensions:\`, add \`${SERVER}: { name: ${SERVER}, type: stdio, cmd: ${command}, args: ${JSON.stringify(args)}, enabled: true, timeout: 300 }\``,
+            "Then quit Goose completely and open it again.",
+          ],
+          note: "Nothing opened? Add it this way.",
+        },
+      },
+      {
+        id: "kiro",
+        label: "Kiro",
+        icon: "kiro",
+        action: "deeplink",
+        link: link.kiroInstall,
+        button: "Add to Kiro",
+        note: "Opens Kiro and asks you to add Tukole. Click Install.",
+        fallback: {
+          action: "instructions",
+          steps: [
+            "Tukole needs a free program called Node.js. Get the LTS version at https://nodejs.org and install it like any app.",
+            `Open \`~/.kiro/settings/mcp.json\` and, inside \`mcpServers\`, add \`${JSON.stringify(SERVER)}: ${JSON.stringify({ command, args })}\``,
+            "Then quit Kiro completely and open it again.",
+          ],
+          note: "Nothing opened? Add it this way.",
+        },
       },
     ],
   };
