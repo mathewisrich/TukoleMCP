@@ -665,3 +665,22 @@ test("wrong-fill guards: password/passcode, signature/initials/BambooHR, alterna
     assert.equal(plan.action === "fill" && plan.answerKey, "employed_before", label);
   }
 });
+
+test("0.3.1 misses: L3 >48-char residence label and degreeChoice for select/radio", async () => {
+  const { degreeChoice } = await import("./match.ts");
+  // L3: Stripe >48-char residence question matches location; unrelated remote-location / relocate questions do not.
+  assert.equal(key("If located in the US, in what city and state do you reside?"), "location");
+  assert.equal(key("What city and state do you currently reside in? (If located in the US)"), "location");
+  assert.equal(key("Are you willing to work from a remote location if needed for this position?"), null);
+  assert.equal(key("If you are open to relocation, what city would you move to?"), null);
+
+  // BambooHR degree select matching: exact and degree/diploma/apostrophe forms, never guessing when ambiguous.
+  const bamboo = ["–Select–", "High School", "Bachelor's Degree", "Master's Degree", "Doctorate"];
+  assert.equal(degreeChoice(bamboo, "Bachelor's"), "Bachelor's Degree");
+  assert.equal(degreeChoice(bamboo, "Master's"), "Master's Degree");
+  assert.equal(degreeChoice(bamboo, "Ph.D."), "Doctorate");
+  assert.equal(degreeChoice(["High School", "Bachelor's", "Master's"], "Bachelor's Degree"), "Bachelor's");
+  assert.equal(degreeChoice(["High School", "Bachelor's Degree (BA/BS)", "Master's Degree"], "Bachelor's"), "Bachelor's Degree (BA/BS)");
+  assert.equal(degreeChoice(["Bachelor of Arts", "Bachelor of Science"], "Bachelor's"), null);
+  assert.equal(degreeChoice(["B.A.", "Master's Degree"], "B.S."), null);
+});

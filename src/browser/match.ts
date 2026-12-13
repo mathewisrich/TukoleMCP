@@ -451,8 +451,12 @@ function ruleKeyFor(field: FormField, label: string): string | null {
     // "Have you contributed to a mobile app...?" (seen on an Ashby form) is not a request for a phone number: the phone
     // goes only into a short label or one that asks for a number.
     if (key === "phone" && (NON_PHONE.test(label) || (label.length > 40 && !/\b(phone|mobile|cell)( phone)? (number|no\b)|\bphone\b/.test(label)))) continue;
-    if (key === "location" && /\bpreferences?\b|\bpreferred\b/.test(label)) continue;
-    if (key === "location" && label.length > 48 && !/^(current )?(location|city)\b|where do you plan (on|to) work/.test(label)) continue;
+    if (key === "location" && /\bpreferences?\b|\bpreferred\b|\brelocat|\bopen to\b|\bwilling\b/.test(label)) continue;
+    if (
+      key === "location" &&
+      label.length > 48 &&
+      !/^(current )?(location|city)\b|where do you plan (on|to) work|(?:what|which) city\b[^?]{0,30}\b(?:reside|live|based|located)\b/.test(label)
+    ) continue;
     return key;
   }
   return null;
@@ -658,6 +662,27 @@ export function chooseOption(options: readonly string[], answer: string): string
   // looser is not taken here ("Yes" is not "Yes, I am authorized"): a longer choice may say more than was meant.
   const bracketed = options.filter((option) => norm(option.replace(/\s*\([^)]*\)\s*$/, "")) === wanted && /\(/.test(option));
   return bracketed.length === 1 ? bracketed[0]! : null;
+}
+
+/**
+ * Picks the one degree choice matching the user's saved degree on a select or radio list
+ * ("Bachelor's" <-> "Bachelor's Degree", "Master's" <-> "Master's Degree", "Ph.D." <-> "Doctorate").
+ * Never guesses when two choices match (e.g. BA vs BS) and never conflates distinct degrees.
+ */
+export function degreeChoice(options: readonly string[], answer: string): string | null {
+  const exact = chooseOption(options, answer);
+  if (exact) return exact;
+  const base = (text: string): string =>
+    norm(text.replace(/\s*\([^)]*\)\s*$/, ""))
+      .replace(/\b(bachelor|master|associate)(?: s|s)\b/g, "$1")
+      .replace(/\b(ph d|phd|doctoral)\b/g, "doctorate")
+      .replace(/\b(degree|diploma)\b/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+  const wanted = base(answer);
+  if (wanted === "") return null;
+  const hits = options.filter((option) => base(option) === wanted);
+  return hits.length === 1 ? hits[0]! : null;
 }
 
 /**

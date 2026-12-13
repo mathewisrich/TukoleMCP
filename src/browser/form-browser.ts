@@ -1089,6 +1089,12 @@ export class FormBrowser {
     previous?: OpenForm,
     moved = false,
   ): Promise<FillOutcome> {
+    const popups = new Set<Page>();
+    const onPopup = (popup: Page): void => {
+      popups.add(popup);
+    };
+    page.on("popup", onPopup);
+    try {
     page.setDefaultTimeout(NAVIGATION_TIMEOUT_MS);
     if (!previous) await page.goto(job.applyUrl, { waitUntil: "domcontentloaded" });
     checkAddress(page.url(), this.options.allowLocal);
@@ -1330,6 +1336,12 @@ export class FormBrowser {
       found: true, url: page.url(), report, checks, ...(personBoxes.length > 0 ? { personBoxes } : {}), followed, note: `filled ${filled} of ${report.length} questions; nothing was submitted`, state: this.stateCounter, resumeAttached, ...held(),
       ...(known ? {} : { unknownSite: { site, left: leftForSite } }),
     };
+    } finally {
+      page.off("popup", onPopup);
+      for (const popup of popups) {
+        if (popup !== page) await popup.close().catch(() => undefined);
+      }
+    }
   }
 
   /**

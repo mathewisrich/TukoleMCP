@@ -457,7 +457,7 @@ async function dateKind(root: FormRoot, index: number): Promise<"native" | "pick
         /pick date|select (a )?date|mm\/dd|dd\/mm|mm\/yyyy|mm\/yy\b/i.test(placeholder) ||
         el.parentElement?.querySelector("[data-ui='calendar-icon'], [class*='calendar-icon' i]") != null;
       return picker ? "picker" : "";
-    })
+    }, undefined, { timeout: 2000 })
     .catch(() => "" as const) as Promise<"native" | "picker" | "">;
 }
 
@@ -529,11 +529,12 @@ export async function fillText(page: FormRoot, index: number, value: string): Pr
     const day = dayFor(value);
     const two = (n: number): string => String(n).padStart(2, "0");
     if (date === "native") {
-      await box.fill(`${day.getFullYear()}-${two(day.getMonth() + 1)}-${two(day.getDate())}`);
+      await box.waitFor({ state: "attached", timeout: 3000 });
+      await box.fill(`${day.getFullYear()}-${two(day.getMonth() + 1)}-${two(day.getDate())}`, { timeout: 10_000 });
       return;
     }
     if (await pickOnCalendar(page, index, day)) {
-      await box.press("Escape").catch(() => undefined);
+      await box.press("Escape", { timeout: 1500 }).catch(() => undefined);
       return;
     }
     await pageOf(page).keyboard.press("Escape").catch(() => undefined);
@@ -559,12 +560,13 @@ export async function fillText(page: FormRoot, index: number, value: string): Pr
           ? `${mm}${monthMatch[1]}${monthMatch[2]!.length === 2 ? yyyy.slice(-2) : yyyy}`
           : `${mm}${usMatch?.[1] ?? "/"}${dd}${usMatch?.[1] ?? "/"}${usMatch?.[2]?.length === 2 ? yyyy.slice(-2) : yyyy}`;
     await box.click({ timeout: 3000 });
-    await box.fill("");
-    await box.pressSequentially(formatted, { delay: 30 });
-    await box.press("Escape").catch(() => undefined);
+    await box.fill("", { timeout: 3000 });
+    await box.pressSequentially(formatted, { delay: 30, timeout: Math.max(10_000, formatted.length * 150 + 5_000) });
+    await box.press("Escape", { timeout: 1500 }).catch(() => undefined);
     return;
   }
-  await box.fill(value);
+  await box.waitFor({ state: "attached", timeout: 3000 });
+  await box.fill(value, { timeout: Math.max(10_000, value.length * 80 + 5_000) });
 }
 
 /**
@@ -596,7 +598,7 @@ export async function phoneCountry(root: FormRoot, index: number): Promise<strin
         if (node.querySelectorAll("input, select, textarea").length > 3) break;
       }
       return null;
-    })
+    }, undefined, { timeout: 2000 })
     .catch(() => null);
 }
 
@@ -628,7 +630,9 @@ export async function presentMarks(root: FormRoot, indexes: readonly number[]): 
 
 /** Puts a file from this machine into a file field. Some job systems read the file as soon as it is chosen. */
 export async function attachFile(page: FormRoot, index: number, file: string): Promise<void> {
-  await page.locator(`input[type="file"][${MARK}="${index}"]`).first().setInputFiles(file);
+  const input = page.locator(`input[type="file"][${MARK}="${index}"]`).first();
+  await input.waitFor({ state: "attached", timeout: 3000 });
+  await input.setInputFiles(file, { timeout: 10_000 });
 }
 
 /**
@@ -673,7 +677,28 @@ async function shownChoices(root: FormRoot, index: number): Promise<string[]> {
         };
         const words = (el: Element): string => ((el as HTMLElement).innerText ?? el.textContent ?? "").replace(/\s+/g, " ").trim();
         const field = document.querySelector(`[${mark}="${index}"]`);
-        let found = Array.from(document.querySelectorAll("[role='option']")).filter(seen);
+        const inIti = field?.closest(".iti") !== null && field?.closest(".iti") !== undefined;
+        const notIti = (el: Element): boolean => inIti || !el.closest(".iti__country-list, .iti__country");
+        let found: Element[] = [];
+        // Prefer the listbox this combobox explicitly controls (React-Select v5 sets aria-controls when open).
+        const controlsId = field?.getAttribute("aria-controls") ?? field?.getAttribute("aria-owns") ?? "";
+        if (controlsId) {
+          const list = document.getElementById(controlsId);
+          if (list) {
+            const byRole = Array.from(list.querySelectorAll("[role='option']")).filter((el) => seen(el) && notIti(el) && words(el) !== "");
+            found =
+              byRole.length > 0
+                ? byRole
+                : Array.from(list.querySelectorAll("[class*='option' i]")).filter((el) => seen(el) && notIti(el) && words(el) !== "");
+          }
+        }
+        if (found.length === 0) {
+          found = Array.from(document.querySelectorAll("[role='option']")).filter((el) => seen(el) && notIti(el));
+        }
+        if (found.length === 0) {
+          // React-Select v5 menus whose options carry class="select__option" without role="option".
+          found = Array.from(document.querySelectorAll(".select__menu .select__option, [class*='menu-list' i] [class*='option' i]")).filter((el) => seen(el) && notIti(el) && words(el) !== "");
+        }
         if (found.length === 0) {
           const popovers = Array.from(document.querySelectorAll(".chakra-popover__content")).filter(seen);
           found = popovers.flatMap((p) => Array.from(p.querySelectorAll("p"))).filter((p) => seen(p) && words(p) !== "");
@@ -685,7 +710,7 @@ async function shownChoices(root: FormRoot, index: number): Promise<string[]> {
           const results = own?.querySelector(".dropdown-results");
           if (results && seen(results)) found = Array.from(results.children).filter((c) => seen(c) && words(c) !== "");
         }
-        found = found.slice(0, 60);
+        found = found.slice(0, 300);
         found.forEach((el, i) => el.setAttribute(choice, String(i)));
         return found.map(words);
       },
@@ -694,11 +719,12 @@ async function shownChoices(root: FormRoot, index: number): Promise<string[]> {
     .catch(() => [] as string[]);
 }
 
-/** Waits for a search-and-pick box to show choices, up to a time. */
+/** Waits for a search-and-pick box to show choices, up to a time. Stops at once if the field detaches. */
 async function waitForChoices(root: FormRoot, index: number, ms: number): Promise<string[]> {
   for (let waited = 0; ; waited += 200) {
     const shown = await shownChoices(root, index);
     if (shown.length > 0 || waited >= ms) return shown;
+    if (!(await presentMarks(root, [index]).then((p) => p.has(index)).catch(() => false))) return [];
     await sleep(200);
   }
 }
@@ -714,10 +740,18 @@ async function openBox(root: FormRoot, index: number): Promise<{ typeable: boole
     .evaluate((el) => {
       const r = el.getBoundingClientRect();
       const input = el as HTMLInputElement;
-      return { tiny: r.width < 4 || r.height < 4, typeable: el.tagName === "INPUT" && !input.readOnly && el.getAttribute("aria-readonly") !== "true" };
-    })
+      return {
+        tiny: r.width < 4 || r.height < 4,
+        typeable: el.tagName === "INPUT" && !input.readOnly && el.getAttribute("aria-readonly") !== "true",
+        expanded: el.getAttribute("aria-expanded") === "true",
+      };
+    }, undefined, { timeout: 2500 })
     .catch(() => null);
   if (!facts) return null;
+  if (facts.expanded && (await shownChoices(root, index)).length > 0) {
+    await box.focus({ timeout: 1500 }).catch(() => undefined);
+    return { typeable: facts.typeable };
+  }
   let opened = !facts.tiny && (await box.click({ timeout: 2500 }).then(() => true).catch(() => false));
   if (!opened) {
     const marked = await box
@@ -725,7 +759,7 @@ async function openBox(root: FormRoot, index: number): Promise<{ typeable: boole
         const control = el.closest("[class*='control' i]") ?? el.parentElement;
         control?.setAttribute(press, "1");
         return control !== null && control !== undefined;
-      }, PRESS)
+      }, PRESS, { timeout: 1500 })
       .catch(() => false);
     if (marked) {
       opened = await root.locator(`[${PRESS}="1"]`).first().click({ timeout: 2500 }).then(() => true).catch(() => false);
@@ -733,10 +767,38 @@ async function openBox(root: FormRoot, index: number): Promise<{ typeable: boole
     }
   }
   if (!opened) {
-    await box.focus().catch(() => undefined);
-    opened = await box.press("ArrowDown").then(() => true).catch(() => false);
+    await box.focus({ timeout: 1500 }).catch(() => undefined);
+    opened = await box.press("ArrowDown", { timeout: 1500 }).then(() => true).catch(() => false);
   }
   return opened ? { typeable: facts.typeable } : null;
+}
+
+/**
+ * Nudges a closed combobox menu open (React-Select v5 opens on toggle mousedown or ArrowDown, not on value set).
+ * Only fires when aria-expanded is not already "true", so an open menu is never toggled shut.
+ */
+async function expandClosedMenu(root: FormRoot, index: number): Promise<void> {
+  const box = root.locator(`[${MARK}="${index}"]`).first();
+  const expanded = await box.getAttribute("aria-expanded", { timeout: 1000 }).catch(() => null);
+  if (expanded === "true") return;
+  const marked = await box
+    .evaluate((el, press) => {
+      const container = el.closest("[class*='control' i], .select__container, .select-shell") ?? el.parentElement;
+      const toggle = container?.querySelector("button[aria-label*='toggle' i], button[aria-label*='open' i], [class*='dropdown-indicator' i]");
+      if (!toggle) return false;
+      toggle.setAttribute(press, "toggle");
+      return true;
+    }, PRESS, { timeout: 1500 })
+    .catch(() => false);
+  if (marked) {
+    await root.locator(`[${PRESS}="toggle"]`).first().click({ timeout: 2000 }).catch(() => undefined);
+    await root.evaluate((press) => document.querySelectorAll(`[${press}="toggle"]`).forEach((el) => el.removeAttribute(press)), PRESS).catch(() => undefined);
+  }
+  const nowExpanded = await box.getAttribute("aria-expanded", { timeout: 1000 }).catch(() => null);
+  if (nowExpanded !== "true") {
+    await box.focus({ timeout: 1500 }).catch(() => undefined);
+    await box.press("ArrowDown", { timeout: 1500 }).catch(() => undefined);
+  }
 }
 
 /** What happened in a search-and-pick box. */
@@ -771,20 +833,28 @@ export async function searchPick(
   let didType = false;
   let shown: string[] = [];
   try {
+    await box.waitFor({ state: "attached", timeout: 3000 });
     if (opened.typeable) {
-      await box.fill(typed);
+      await box.fill(typed, { timeout: Math.max(8_000, typed.length * 80 + 4_000) });
       didType = true;
       shown = await waitForChoices(root, index, 2000);
-      // Some boxes search only on key presses (Lever's places), not on a filled value: type it key by key.
+      // Some boxes search only on key presses (Lever's places) or open only on toggle/ArrowDown (React-Select v5).
       if (shown.length === 0) {
-        await box.fill("");
-        await box.pressSequentially(typed, { delay: 40 });
+        if (!(await presentMarks(root, [index]).then((p) => p.has(index)).catch(() => false))) throw new Error("field detached");
+        await expandClosedMenu(root, index);
+        await box.fill("", { timeout: 2500 }).catch(() => undefined);
+        await box.pressSequentially(typed, { delay: 40, timeout: Math.max(10_000, typed.length * 150 + 5_000) });
         shown = await waitForChoices(root, index, 3500);
+      }
+      if (shown.length === 0) {
+        if (!(await presentMarks(root, [index]).then((p) => p.has(index)).catch(() => false))) throw new Error("field detached");
+        await expandClosedMenu(root, index);
+        shown = await waitForChoices(root, index, 1500);
       }
     } else {
       shown = await waitForChoices(root, index, 1500);
       if (shown.length === 0) {
-        await box.press("ArrowDown").catch(() => undefined);
+        await box.press("ArrowDown", { timeout: 1500 }).catch(() => undefined);
         shown = await waitForChoices(root, index, 1500);
       }
     }
@@ -805,8 +875,10 @@ export async function searchPick(
     await root.locator(`[${CHOICE}="${at}"]`).first().click({ timeout: 3000 });
     return { picked: added ? typed : words, added, opened: true };
   } catch {
-    if (didType) await box.fill("").catch(() => undefined);
-    await box.press("Escape").catch(() => undefined);
+    if (await presentMarks(root, [index]).then((p) => p.has(index)).catch(() => false)) {
+      if (didType) await box.fill("", { timeout: 1500 }).catch(() => undefined);
+      await box.press("Escape", { timeout: 1500 }).catch(() => undefined);
+    }
     return { picked: null, added: false, opened: true, choices: shown.filter((s) => s && !ADD_CHOICE.test(s)).slice(0, 40) };
   }
 }
@@ -1107,16 +1179,16 @@ export async function listChoices(page: FormRoot, index: number): Promise<{ open
   try {
     if (!(await openBox(page, index))) return { opened: false, choices: [] };
     let shown = await waitForChoices(page, index, 1500);
-    // Some boxes open only on a key press, not on a click.
+    // Some boxes open only on a toggle click or key press, not on an input click.
     if (shown.length === 0) {
-      await box.press("ArrowDown").catch(() => undefined);
+      await expandClosedMenu(page, index);
       shown = await waitForChoices(page, index, 2500);
     }
-    return { opened: shown.length > 0, choices: shown.filter((t) => t !== "" && !ADD_CHOICE.test(t)).slice(0, 40) };
+    return { opened: shown.length > 0, choices: shown.filter((t) => t !== "" && !ADD_CHOICE.test(t)).slice(0, 300) };
   } catch {
     return { opened: false, choices: [] };
   } finally {
-    await box.press("Escape").catch(() => undefined);
+    await box.press("Escape", { timeout: 1500 }).catch(() => undefined);
   }
 }
 
@@ -1205,7 +1277,9 @@ async function pickHeld(page: FormRoot, field: FormField, option: string): Promi
     return;
   }
   if (field.kind === "select") {
-    await page.locator(`select[${MARK}="${field.index}"]`).selectOption({ label: option });
+    const sel = page.locator(`select[${MARK}="${field.index}"]`);
+    await sel.waitFor({ state: "attached", timeout: 3000 });
+    await sel.selectOption({ label: option }, { timeout: 10_000 });
     return;
   }
   const position = field.options.indexOf(option);

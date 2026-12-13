@@ -1,12 +1,13 @@
 import path from "node:path";
 import { ATS_NAMES, type AtsKind } from "../jobs/ats.ts";
 import { PROTECTED_ANSWER_KEYS } from "../safety/privacy.ts";
-import { attachFile, clearBox, dayFor, fillText, holdingSubmits, listChoices, phoneCountry, phoneSetTo, pickOption, presentMarks, refuseCookies, searchChoice, searchPick, valuesOf, type FormRoot } from "./forms.ts";
+import { attachFile, clearBox, dayFor, fillText, holdingSubmits, listChoices, phoneCountry, phoneSetTo, pickOption, presentMarks, readFields, refuseCookies, searchChoice, searchPick, valuesOf, type FormRoot } from "./forms.ts";
 import {
   CHOICE_KINDS,
   chooseOption,
   chooseOwnOption,
   countryNames,
+  degreeChoice,
   ENTRY_ANSWER_KEYS,
   isPasswordField,
   isPrivateAsk,
@@ -256,11 +257,15 @@ async function fillHeld(
 ): Promise<FilledField[]> {
   const report: FilledField[] = [];
   // What each filled field should hold, by its mark, with the line of the report that says it was filled.
-  const wants = new Map<number, { line: FilledField; want: Want; typed: boolean }>();
-  const filled = (line: FilledField, index: number, want: Want, typed: boolean): void => {
+  const wants = new Map<number, { line: FilledField; want: Want; typed: boolean; field: FormField }>();
+  const filled = (line: FilledField, field: FormField, want: Want, typed: boolean): void => {
     report.push(line);
-    wants.set(index, { line, want, typed });
+    wants.set(field.index, { line, want, typed, field });
   };
+  let redrew = false;
+  const sameKind = (a: string, b: string): boolean => a === b || (a === "prefilled" && b === "text") || (a === "text" && b === "prefilled");
+  const markGone = async (index: number): Promise<boolean> =>
+    index < 0 || !(await presentMarks(root, [index]).then((present) => present.has(index)).catch(() => false));
   // A cookie banner over the form swallows clicks and, as a modal, the typing too. It is refused first.
   await refuseCookies(root).catch(() => "");
 
@@ -273,7 +278,7 @@ async function fillHeld(
   const usedOnce = new Set<string>(limits.alreadyFilledKeys ?? []);
   const typedWant = (field: FormField, value: string): Want => (field.kind === "date" ? { how: "date", value, day: dayFor(value) } : { how: "text", value });
 
-  const resume = resumeField(fields);
+  let resume = resumeField(fields);
   // A question whose choices are tick boxes is handled as one question, not box by box. It is answered from
   // what the user said before for that question; a list of countries is answered with the user's own country.
   // Either way it is shown back as one line, and the other boxes are not listed as things left to do.
@@ -312,9 +317,55 @@ async function fillHeld(
       report.push({ ...base, ask: true, action: "needs_you", answerKey: null, note: "the boxes would not take a tick; do it yourself" });
     }
   }
-  for (const field of fields) {
+  const queue: FormField[] = fields.filter((field) => !partOfList.has(field.index));
+  const rereadAfterDetach = async (at: number): Promise<{ ok: boolean; requeued: number }> => {
+    if (redrew) return { ok: false, requeued: 0 };
+    redrew = true;
+    const fresh = await readFields(root).catch(() => []);
+    if (fresh.length === 0) return { ok: false, requeued: 0 };
+    const taken = new Set<number>();
+    const matchFresh = (old: FormField): FormField | null => {
+      const hit = fresh.find((f) => !taken.has(f.index) && f.label === old.label && sameKind(f.kind, old.kind) && f.entry === old.entry);
+      if (!hit) return null;
+      taken.add(hit.index);
+      return hit;
+    };
+    const remapped: Array<{ freshIndex: number; entry: { line: FilledField; want: Want; typed: boolean; field: FormField } }> = [];
+    for (const entry of wants.values()) {
+      const hit = matchFresh(entry.field);
+      if (hit) remapped.push({ freshIndex: hit.index, entry: { ...entry, field: hit } });
+    }
+    tickedLines.length = 0;
+    for (let j = at; j < queue.length; j++) {
+      const old = queue[j]!;
+      const hit = matchFresh(old);
+      if (resume && old.index === resume.index) resume = hit;
+      queue[j] = hit ?? { ...old, index: -1 };
+    }
+    const held = remapped.length > 0 ? await valuesOf(root, remapped.map((r) => r.freshIndex)).catch(() => null) : null;
+    wants.clear();
+    const requeue: FormField[] = [];
+    for (const { freshIndex, entry } of remapped) {
+      if (held !== null && heldWrong(entry.want, held.get(freshIndex) ?? null) !== null) {
+        const pos = report.indexOf(entry.line);
+        if (pos >= 0) report.splice(pos, 1);
+        if (entry.line.answerKey && ONCE_KEYS.has(entry.line.answerKey)) usedOnce.delete(entry.line.answerKey);
+        if (entry.want.how === "file") resume = entry.field;
+        requeue.push(entry.field);
+      } else {
+        wants.set(freshIndex, entry);
+      }
+    }
+    if (requeue.length > 0) queue.splice(at, 0, ...requeue);
+    return { ok: true, requeued: requeue.length };
+  };
+  for (let i = 0; i < queue.length; i++) {
+    let field = queue[i]!;
     signal?.throwIfAborted();
-    if (partOfList.has(field.index)) continue;
+    if (wants.size > 0 && !redrew && (await markGone(field.index))) {
+      await rereadAfterDetach(i);
+      field = queue[i]!;
+    }
     if (resume && field.index === resume.index) {
       const base = { label: field.label || "Resume", kind: field.kind, required: field.required, ask: false };
       if (!resumePath) {
@@ -323,8 +374,12 @@ async function fillHeld(
       }
       try {
         await attachFile(root, field.index, resumePath);
-        filled({ ...base, sensitive: true, action: "filled", answerKey: null, note: `attached ${path.basename(resumePath)}` }, field.index, { how: "file", value: path.basename(resumePath) }, false);
+        filled({ ...base, sensitive: true, action: "filled", answerKey: null, note: `attached ${path.basename(resumePath)}` }, field, { how: "file", value: path.basename(resumePath) }, false);
       } catch {
+        if (!redrew && (await markGone(field.index)) && (await rereadAfterDetach(i)).ok) {
+          i--;
+          continue;
+        }
         report.push({ ...base, sensitive: false, action: "needs_you", answerKey: null, note: "the form would not take the file; attach it yourself" });
       }
       continue;
@@ -335,6 +390,10 @@ async function fillHeld(
     const leave = (note: string, answerKey: string | null = null): void => {
       report.push({ ...base, action: "needs_you", answerKey, note });
     };
+    if (field.index < 0) {
+      leave("the page redrew this field; fill it in yourself", plan.action === "fill" ? plan.answerKey : null);
+      continue;
+    }
     const inEntry = field.entry !== undefined;
     if (plan.action === "leave") {
       // An answer remembered for a question ("Start date") is never put into an education or work entry: there
@@ -375,7 +434,11 @@ async function fillHeld(
       } catch {
         want = null;
       }
-      if (want) filled({ ...base, action: "filled", answerKey: null, note: plan.own ? "your own written answer to this question; read it once more" : "your remembered answer" }, field.index, want, TYPED.has(field.kind));
+      if (!want && !redrew && (await markGone(field.index)) && (await rereadAfterDetach(i)).ok) {
+        i--;
+        continue;
+      }
+      if (want) filled({ ...base, action: "filled", answerKey: null, note: plan.own ? "your own written answer to this question; read it once more" : "your remembered answer" }, field, want, TYPED.has(field.kind));
       else if (!opened) leave(`you answered “${before}” before, but the list would not open; pick it yourself`);
       else leave(`you answered “${before}” before, but the form has no choice worded exactly so; pick it yourself`);
       continue;
@@ -411,7 +474,7 @@ async function fillHeld(
       if (before !== undefined && TYPED.has(field.kind)) {
         try {
           await typeInto(field, before);
-          filled({ ...base, action: "filled", answerKey: null, note: "your remembered answer" }, field.index, typedWant(field, before), true);
+          filled({ ...base, action: "filled", answerKey: null, note: "your remembered answer" }, field, typedWant(field, before), true);
           continue;
         } catch {
           // Fall through to leaving it for the user.
@@ -475,10 +538,18 @@ async function fillHeld(
         }
       } else if (field.kind === "select" || field.kind === "radio" || field.kind === "yesno") {
         const ownStatus = plan.answerKey === "authorized_to_work" ? (answers.get("work_status")?.value ?? "") : "";
-        const option =
-          sensitive || plan.answerKey === "employed_before"
-            ? (chooseOwnOption(plan.answerKey, field.options, answer.value, field.label) ?? (ownStatus ? chooseOwnOption("work_status", field.options, ownStatus) : null))
-            : chooseOption(field.options, answer.value);
+        let option: string | null;
+        if (sensitive || plan.answerKey === "employed_before") {
+          option = chooseOwnOption(plan.answerKey, field.options, answer.value, field.label) ?? (ownStatus ? chooseOwnOption("work_status", field.options, ownStatus) : null);
+        } else if ((field.kind === "select" || field.kind === "radio") && plan.answerKey === "location") {
+          const exact = chooseOption(field.options, answer.value);
+          const placed = exact ? null : field.options[placeChoice(field.options, answer.value)] ?? null;
+          option = exact ?? (placed && !/^other\b/i.test(placed.trim()) ? placed : null);
+        } else if ((field.kind === "select" || field.kind === "radio") && plan.answerKey === "degree") {
+          option = degreeChoice(field.options, answer.value);
+        } else {
+          option = chooseOption(field.options, answer.value);
+        }
         if (!option) {
           leave(
             sensitive
@@ -497,7 +568,11 @@ async function fillHeld(
           const pick = await searchPick(root, field.index, text, { choose: ownChoice(plan.answerKey, answer.value) });
           opened = opened || pick.opened;
           picked = pick.picked;
-          if (picked || !pick.opened) break;
+          if (picked || !pick.opened || (!redrew && (await markGone(field.index)))) break;
+        }
+        if (!picked && !redrew && (await markGone(field.index)) && (await rereadAfterDetach(i)).ok) {
+          i--;
+          continue;
         }
         if (!picked && opened) {
           // The box may word it its own way ("Black/African American (not Hispanic)"). Read what it offers and
@@ -509,6 +584,10 @@ async function fillHeld(
           if (same) picked = (await searchPick(root, field.index, same, { choose: ownChoice("", same) })).picked;
         }
         if (!picked) {
+          if (!redrew && (await markGone(field.index)) && (await rereadAfterDetach(i)).ok) {
+            i--;
+            continue;
+          }
           leave(opened ? `your saved answer is “${answer.value}”, but the list has no choice worded exactly so; pick it yourself` : "the list would not open; pick it yourself", plan.answerKey);
           continue;
         }
@@ -528,11 +607,18 @@ async function fillHeld(
             added = pick.added;
             break;
           }
-          if (!pick.opened) break;
+          if (!pick.opened || (!redrew && (await markGone(field.index)))) break;
+        }
+        if (!picked && !redrew && (await markGone(field.index)) && (await rereadAfterDetach(i)).ok) {
+          i--;
+          continue;
         }
         if (!picked && opened) {
           const offered = await listChoices(root, field.index);
-          const same = chooseOwnOption(plan.answerKey, offered.choices, answer.value) ?? chooseOption(offered.choices, answer.value);
+          const same =
+            chooseOwnOption(plan.answerKey, offered.choices, answer.value) ??
+            (plan.answerKey === "degree" ? degreeChoice(offered.choices, answer.value) : null) ??
+            chooseOption(offered.choices, answer.value);
           if (same) picked = (await searchPick(root, field.index, same)).picked;
           // Kula adds a name its list lacks: offered last, with the user's own words, and said so.
           if (!picked && ADDABLE_KEYS.has(plan.answerKey)) {
@@ -542,6 +628,10 @@ async function fillHeld(
           }
         }
         if (!picked) {
+          if (!redrew && (await markGone(field.index)) && (await rereadAfterDetach(i)).ok) {
+            i--;
+            continue;
+          }
           leave(opened ? `your saved ${answer.label.toLowerCase()} is “${answer.value}”, but the list has no single matching choice; pick it yourself` : `the list would not open; pick your ${answer.label.toLowerCase()} yourself`, plan.answerKey);
           continue;
         }
@@ -552,9 +642,34 @@ async function fillHeld(
         leave("a kind of field Tukole does not fill", plan.answerKey);
         continue;
       }
+      if (!redrew && (await markGone(field.index))) {
+        const reread = await rereadAfterDetach(i);
+        if (reread.ok) {
+          const fresh = queue[i + reread.requeued]!;
+          const got = fresh.index >= 0 ? (await valuesOf(root, [fresh.index]).catch(() => null))?.get(fresh.index) ?? null : null;
+          if (fresh.index < 0 || got === null || heldWrong(want, got) !== null) {
+            i--;
+            continue;
+          }
+          if (reread.requeued > 0) {
+            if (ONCE_KEYS.has(plan.answerKey)) usedOnce.add(plan.answerKey);
+            filled({ ...base, action: "filled", answerKey: plan.answerKey, note }, fresh, want, TYPED.has(field.kind));
+            queue.splice(i + reread.requeued, 1);
+            i--;
+            continue;
+          }
+          field = fresh;
+        }
+      }
       if (ONCE_KEYS.has(plan.answerKey)) usedOnce.add(plan.answerKey);
-      filled({ ...base, action: "filled", answerKey: plan.answerKey, note }, field.index, want, TYPED.has(field.kind));
+      filled({ ...base, action: "filled", answerKey: plan.answerKey, note }, field, want, TYPED.has(field.kind));
     } catch (err) {
+      if (!(err instanceof PrivateBox) && !redrew && (await markGone(field.index))) {
+        if ((await rereadAfterDetach(i)).ok) {
+          i--;
+          continue;
+        }
+      }
       leave(err instanceof PrivateBox ? "a private question in a box you type into; yours to answer" : "the field would not take the answer", plan.answerKey);
     }
   }
