@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { FilledField } from "../../browser/fill.ts";
 import { offerPrivateAnswers } from "../../browser/private-answers.ts";
 import { privateAnswer, privateAsk, type OpenForm, WindowMoved, type FormBrowser, type PictureGuard } from "../../browser/form-browser.ts";
-import { isPersonCheck, jobInUS, keptEmpty, isPasswordField, isPrivateChoice, isPrivateQuestion, isSignatureField, PAY_WORDS, PERSON_CHECK_LEFT, questionKey } from "../../browser/match.ts";
+import { isPersonCheck, jobInUS, keptEmpty, isPasswordField, isPrivateChoice, isPrivateQuestion, isSignatureField, PAY_WORDS, PERSON_CHECK_LEFT, questionKey, STATES } from "../../browser/match.ts";
 import { describeCheck, mustClear } from "../../browser/person-check.ts";
 import { companyLimit, MAX_PER_COMPANY } from "../../safety/company-limit.ts";
 import { PROTECTED_ANSWER_KEYS, shareableFields, shareableText, showsPrivate, touchesProtectedTopic, type SharedField } from "../../safety/privacy.ts";
@@ -64,6 +64,60 @@ function confirmBeforeSubmit(go: readonly StoredJob[], ctx: ToolContext): void {
 /** Answers so short and common that seeing one says nothing about which question it answers. */
 const PLAIN_ANSWER = /^(?:yes|no|y|n|none|n\/a|na|true|false|other|prefer not to (?:say|answer|disclose)|decline to (?:answer|self[- ]identify)|i don'?t wish to answer)$/i;
 
+/** Everyday words that tell nothing on their own if a private note happens to use them. */
+const COMMON_WORDS = new Set([
+  "the", "and", "for", "are", "but", "not", "you", "all", "any", "can", "had", "was", "our", "out", "has", "how",
+  "its", "may", "new", "now", "old", "see", "way", "who", "did", "get", "let", "put", "say", "too", "use", "off",
+  "own", "per", "via", "yet", "one", "two", "that", "with", "have", "this", "will", "your", "from", "been", "were",
+  "said", "each", "which", "time", "what", "about", "would", "there", "could", "other", "into", "more", "some",
+  "than", "then", "these", "those", "only", "also", "over", "such", "just", "very", "when", "where", "does", "done",
+  "here", "much", "most", "same", "both", "past", "ever", "never", "above", "below", "under", "after", "before",
+  "being", "between", "through", "during", "without", "within", "because", "while", "should", "since", "still",
+  "until", "present", "future", "currently", "listed", "wish", "answer", "prefer", "decline", "self", "dont", "don't",
+]);
+
+/** Whether a box's value is itself a whole-word part of one of the user's private values. */
+function partOfPrivate(value: string, secrets: readonly string[]): boolean {
+  const core = value.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "").replace(/\s+/g, " ");
+  if (core.length < 3 || PLAIN_ANSWER.test(core)) return false;
+  const words = core.toLowerCase().replace(/’/g, "'").split(/[^\p{L}\p{N}']+/u).filter(Boolean);
+  if (words.length === 0 || words.every((w) => COMMON_WORDS.has(w) || (w.length < 3 && !/\p{N}/u.test(w)))) return false;
+  return secrets.some((secret) => {
+    const clean = secret.trim().replace(/\s+/g, " ");
+    return clean.length >= core.length && !PLAIN_ANSWER.test(clean) && showsPrivate(clean, [core]);
+  });
+}
+
+/**
+ * Distinctive whole-word pieces of the user's private values (3+ characters with a digit, or 4+ letters and not an
+ * everyday word), leaving out words the user already shared publicly (name, city, school, employer).
+ */
+function privatePieces(secrets: readonly string[], publicWords: ReadonlySet<string>): string[] {
+  const pieces = new Set<string>();
+  for (const secret of secrets) {
+    const clean = secret.trim();
+    if (!clean || PLAIN_ANSWER.test(clean)) continue;
+    const raw = new Set<string>([
+      ...(clean.match(/[\p{L}\p{N}]+(?:-[\p{L}\p{N}]+)+/gu) ?? []),
+      ...(clean.match(/[\p{L}\p{N}]+/gu) ?? []),
+    ]);
+    for (const token of raw) {
+      // A non-hyphenated ID like "A88442211" also hides its trailing digit run ("88442211").
+      if (/\p{L}/u.test(token) && /\d{4,}/.test(token)) {
+        for (const digits of token.match(/\d{4,}/g) ?? []) {
+          if (!publicWords.has(digits)) pieces.add(digits);
+        }
+      }
+      const lower = token.toLowerCase();
+      if (publicWords.has(lower) || PLAIN_ANSWER.test(token) || COMMON_WORDS.has(lower)) continue;
+      const hasDigit = /\p{N}/u.test(token);
+      const distinctive = hasDigit ? token.length >= 3 : token.length >= 4 && /^\p{L}+(?:-\p{L}+)*$/u.test(token);
+      if (distinctive) pieces.add(token);
+    }
+  }
+  return [...pieces];
+}
+
 /** The values of the user's private and protected answers that would say something if they turned up in a text. */
 export function privateValues(profile: Profile): string[] {
   const raw: string[] = [];
@@ -96,7 +150,7 @@ function shareableAbout(text: string, profile: Profile): string {
 }
 
 /** Only unambiguous public boxes may contribute a value. Never write the readback to the fill log. */
-function reviewedFields(open: OpenForm | null, report: readonly FilledField[], profile: Profile) {
+export function reviewedFields(open: Pick<OpenForm, "fieldsAtFill" | "shownAs"> | null, report: readonly FilledField[], profile: Profile) {
   const guard = pictureGuard(profile);
   const live = open?.fieldsAtFill ?? [];
   const hidden = new Set(report.filter((f) => f.sensitive || (f.answerKey && (guard.keys.has(f.answerKey) || ["postal_code", "home_address"].includes(f.answerKey))) ||
@@ -107,14 +161,75 @@ function reviewedFields(open: OpenForm | null, report: readonly FilledField[], p
   }
   // A site may copy an answer or private fact to a second, innocently labelled box.
   const secretKeys = new Set([...guard.keys, "home_address", "postal_code"]);
-  const withheld = [
-    ...guard.values,
-    ...[...secretKeys].flatMap((key) => profile.answers.get(key)?.value.trim() || []),
-  ];
-  for (const label of hidden) {
-    const value = open?.shownAs?.get(label);
-    if (value) withheld.push(value);
+  const answerSecrets = [...secretKeys].flatMap((key) => profile.answers.get(key)?.value.trim() || []);
+  const withheld = [...guard.values, ...answerSecrets];
+  // Partial checks strip only plain-word "Label: " prefixes on private fact lines, never on form answers or readbacks.
+  const partialSecrets: string[] = [...answerSecrets];
+  for (const fact of profile.facts) {
+    if (!fact.isPrivate) continue;
+    const text = fact.text.trim();
+    if (!text) continue;
+    const labeled = /^[A-Za-z][A-Za-z\s]{0,29}:\s+(.+)$/.exec(text);
+    const body = labeled ? labeled[1]!.trim() : text;
+    if (body.length >= 3 && !PLAIN_ANSWER.test(body)) partialSecrets.push(body);
   }
+  const nonSecretHidden = new Set(live.filter((f) => isSignatureField(f) || isPersonCheck(f) || f.kind === "file").map((f) => f.label));
+  for (const label of hidden) {
+    if (nonSecretHidden.has(label)) continue;
+    const value = open?.shownAs?.get(label);
+    if (value) {
+      withheld.push(value);
+      partialSecrets.push(value);
+    }
+  }
+  // Public answers the user already shared (name, email, city, state, school, employer) stay visible even if a private address or note mentions them.
+  const publicAnswers = new Set<string>();
+  const publicWords = new Set<string>();
+  const addPublic = (text: string | undefined): void => {
+    const v = text?.trim().toLowerCase();
+    if (!v) return;
+    publicAnswers.add(v);
+    for (const w of v.match(/[\p{L}\p{N}]+/gu) ?? []) if (w.length >= 3) publicWords.add(w);
+  };
+  const addLocation = (text: string | undefined): void => {
+    if (!text) return;
+    addPublic(text);
+    const parts = text.split(",").map((p) => p.replace(/^remote\s*[-–—]\s*/i, "").trim()).filter(Boolean);
+    for (const part of parts) {
+      addPublic(part);
+      const expanded = STATES[part.toUpperCase()];
+      if (expanded) addPublic(expanded);
+    }
+    if (parts.length >= 2) {
+      const expanded = STATES[parts[1]!.toUpperCase()];
+      if (expanded) addPublic(`${parts[0]}, ${expanded}`);
+    }
+  };
+  for (const [key, entry] of profile.answers) {
+    if (secretKeys.has(key)) continue;
+    if (key === "location") addLocation(entry.value);
+    else addPublic(entry.value);
+  }
+  for (const e of profile.master.education) {
+    addPublic(e.school);
+    addPublic(e.degree);
+    addPublic(e.dates);
+    addLocation(e.location);
+  }
+  for (const e of profile.master.experience) {
+    addPublic(e.org);
+    addPublic(e.title);
+    addPublic(e.dates);
+    addLocation(e.location);
+  }
+  const isPublicText = (text: string): boolean => {
+    const lower = text.trim().toLowerCase();
+    if (publicAnswers.has(lower)) return true;
+    const words = lower.match(/[\p{L}\p{N}]+/gu) ?? [];
+    const content = words.filter((w) => !COMMON_WORDS.has(w) && (w.length >= 3 || /\p{N}/u.test(w)));
+    return content.length > 0 && content.every((w) => publicWords.has(w));
+  };
+  const pieces = privatePieces(partialSecrets, publicWords);
   const fields: SharedField[] = shareableFields(report);
   const values = new Map<SharedField, string>();
   for (const [i, line] of report.entries()) {
@@ -132,7 +247,16 @@ function reviewedFields(open: OpenForm | null, report: readonly FilledField[], p
       } else if (line.kind !== "file") field.note = "(held back: check in the window)";
       continue;
     }
-    if (value && field.done === "filled" && !privateAnswer(value) && !isPrivateChoice(value) && !showsPrivate(value, withheld)) values.set(field, value);
+    if (
+      value &&
+      field.done === "filled" &&
+      !privateAnswer(value) &&
+      !isPrivateChoice(value) &&
+      !showsPrivate(value, withheld) &&
+      (isPublicText(value) || (!partOfPrivate(value, partialSecrets) && !showsPrivate(value, pieces)))
+    ) {
+      values.set(field, value);
+    }
   }
   return { fields, values };
 }

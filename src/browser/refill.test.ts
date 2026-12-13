@@ -231,7 +231,7 @@ test("PA3b: fresh-review readback withholds private facts, home address and post
   const id = found.body["jobs"][0]["id"] as number;
   await writeFile(
     home.factsFile,
-    `${SAMPLE_FACTS.replace("- Home address: SENTINEL-ADDRESS 100 Example Street\n", "")}\n## Form answers\n- Home address: 999 Secret Lane\n- Postal code: 78701\n## Private\n- Secret token: MY_PRIVATE_FACT_777\n`,
+    `${SAMPLE_FACTS.replace("- Home address: SENTINEL-ADDRESS 100 Example Street\n", "")}\n## Form answers\n- Home address: 999 Secret Lane\n- Postal code: 78701\n## Private\n- Secret token: MY_PRIVATE_FACT_777\n- Visa: F-1 CPT\n`,
   );
   await call("fill_application", { job_id: id });
   const page = browser.form(id)!.page;
@@ -239,11 +239,16 @@ test("PA3b: fresh-review readback withholds private facts, home address and post
     <label for="s1">Summary One</label><input id="s1" value="999 Secret Lane">
     <label for="s2">Summary Two</label><input id="s2" value="MY_PRIVATE_FACT_777">
     <label for="s3">Summary Three</label><input id="s3" value="78701">
+    <label for="s4">Summary Four</label><input id="s4" value="F-1">
+    <label for="s5">Summary Five</label><input id="s5" value="CPT">
+    <label for="s6">Summary Six</label><input id="s6" value="999">
+    <label for="s7">Summary Seven</label><input id="s7" value="on F-1 now">
+    <label for="s8">Summary Eight</label><input id="s8" value="room 999">
   `));
   const review = await call("fill_application", { job_id: id });
   assert.ok(review.ok, review.text);
-  assert.doesNotMatch(review.text, /999 Secret Lane|MY_PRIVATE_FACT_777|78701/);
-  for (const q of ["Summary One", "Summary Two", "Summary Three"]) {
+  assert.doesNotMatch(review.text, /999 Secret Lane|MY_PRIVATE_FACT_777|78701|"F-1"|"CPT"|"999"|on F-1 now|room 999/);
+  for (const q of ["Summary One", "Summary Two", "Summary Three", "Summary Four", "Summary Five", "Summary Six", "Summary Seven", "Summary Eight"]) {
     const field = review.body["fields"].find((f: { question: string }) => f.question === q);
     assert.ok(field, q);
     assert.equal(field.value, undefined, `${q} must not return echoed private text`);
