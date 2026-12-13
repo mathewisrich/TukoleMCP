@@ -80,7 +80,7 @@ export const markNotSent = tool({
   title: "Mark an application not sent",
   description:
     "Marks an application in the tracker as never having reached the company, on the user's word that it did not go in (an error page, the site's email, no record on the site). Call it only when the user says so, never on your own idea, " +
-    "and pass their latest message exactly as they wrote it in users_latest_message: Tukole checks that it says the application did not go in, and refuses a question, a doubt or anything else. " +
+    "and pass their latest message exactly as they wrote it in users_latest_message: Tukole checks that it plainly says this application did not go in (\"It didn't go through\"), and refuses a question, a doubt, a condition, a rule for later, words about another application, or anything more. " +
     "One the site's own page confirmed when it was sent is not changed. " +
     `The row stays in the tracker as "${NOT_SENT}" and no longer counts toward the limit of ${MAX_PER_COMPANY} at one company, so the job can be filled again; ` +
     "it is submitted again only when the user's latest message says to, as always. Give application_id from list_applications, or job_id.",
@@ -97,9 +97,6 @@ export const markNotSent = tool({
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   async run({ application_id, job_id, users_latest_message }, ctx) {
     if ((application_id === undefined) === (job_id === undefined)) throw new Refusal("Give application_id or job_id, one of them.");
-    // Marking one not sent frees its place in the company's limit, so it takes the user's own words.
-    const words = saysNotSent(users_latest_message);
-    if (!words.ok) throw new Refusal(`Not marked: ${words.why}.`);
     const all = ctx.store.applications();
     const found = application_id !== undefined ? all.filter((a) => a.id === application_id) : all.filter((a) => a.jobId === job_id && a.stage !== NOT_SENT);
     if (found.length === 0) {
@@ -107,6 +104,9 @@ export const markNotSent = tool({
     }
     if (found.length > 1) throw new Refusal(`The tracker holds ${found.length} applications for job ${job_id}. Give application_id (list_applications).`);
     const one = found[0]!;
+    // Marking one not sent frees its place in the company's limit, so it takes the user's own words, about this one.
+    const words = saysNotSent(users_latest_message, { company: one.company, jobId: one.jobId, applicationId: one.id }, ctx.store.companies());
+    if (!words.ok) throw new Refusal(`Not marked: ${words.why}.`);
     if (one.stage === NOT_SENT) return { marked: false, note: "This application is already marked not sent.", application: applicationBrief(one) };
     // The site's own page said it was received: that record is kept as it is, so it is never sent twice.
     if (one.confirmed) {

@@ -448,30 +448,71 @@ export function saysApprove(words: string): WordsCheck {
   return { ok: true, why: "the user's latest message says yes" };
 }
 
-/** That the application did not go in: a no beside a word about it arriving, or a failure named. */
-const DID_NOT_GO =
-  /\b(?:did ?n[o'’]?t|didnt|was ?n[o'’]?t|wasnt|were ?n[o'’]?t|has ?n[o'’]?t|hasnt|have ?n[o'’]?t|havent|is ?n[o'’]?t|isnt|never|not)\b[^.?!]{0,40}\b(?:go|goes|gone|went|get|got|sent|submitted|received|arrived?|reach(?:ed)?|recorded|show(?:s|ed|n)? up|land(?:ed)?|through|confirmation|record|email)\b|\bno (?:record|confirmation|receipt|email|reply)\b|\b(?:failed|errored|bounced|went wrong|error page|an error|got an error)\b/i;
+/** What a "did not go in" may be said of: "it", "that one", "the application", "the Acme one", "job 4". */
+const NOT_SENT_SUBJECT = String.raw`(?:it|that|this|that one|this one|(?:the|my|that|this) (?:application|form|submission|submit|send)|(?:the|my) (?:one|application|form|submission) (?:for|at|to|with) ${COMPANY}|(?:the )?${COMPANY} (?:one|application|form)|job (?:#|number |no\.? )?\d+|(?:the )?application (?:#|number |no\.? )?\d+)`;
+/** How it did not go in, from a closed list. */
+const NOT_SENT_ENDING = String.raw`(?:(?:did ?n['’]?t|did not|never) (?:go (?:in|through|thru)|get (?:in|through|thru|sent|submitted)|send|submit|work|arrive|land)|never (?:went|got) (?:in|through|thru)|(?:was ?n['’]?t|was not|was never|has ?n['’]?t been|has not been) (?:sent|submitted|received|accepted|recorded)|failed(?: to (?:send|submit|go through))?|errored(?: out)?|bounced|(?:is ?n['’]?t|is not) (?:in their system|on their site))`;
+/** "it's not in their system". */
+const NOT_THERE = String.raw`(?:${NOT_SENT_SUBJECT})['’]s not (?:in their system|on their site)`;
+/** A whole sentence that says it did not go in, or tells Tukole to mark it so. Nothing may follow but a closer. */
+const NOT_SENT_STATEMENT = new RegExp(
+  String.raw`^(?:(?:${NOT_SENT_SUBJECT} )?${NOT_SENT_ENDING}(?: on their (?:site|end|side))?|${NOT_THERE}|(?:the )?(?:page|site|form) (?:showed|gave me|threw|said) (?:an )?error|(?:there(?:['’]s| is| was) )?no record of (?:it|that|that one|my application)(?: on their (?:site|end|side))?|nothing (?:was|got) (?:sent|submitted)|not (?:sent|submitted)|mark ${NOT_SENT_SUBJECT} (?:as )?not sent)${CLOSERS}$`,
+  "iu",
+);
+/** Short words that may open such a sentence: "Sadly,", "nope,", "ok so". */
+const NOT_SENT_OPENER = /^(?:(?:no|nope)[,.!:;-]+\s*|(?:yes|yeah|yep|ok|okay|so|sadly|unfortunately|ugh|hmm|hey|well|fyi|heads up|just so you know|please|pls|claude|tukole|i'?m sure|i am sure|for sure|definitely)[\s,.!:;-]+)+/i;
 /** The user is not sure it failed: Tukole asks, and does not lift the company's count on a guess. */
-const UNSURE = /\b(?:not sure|unsure|maybe|perhaps|probably|possibly|might|i think|i guess|i wonder|wonder(?:ing)?|whether|let me check|i'?ll check|check (?:if|whether)|not certain|no idea)\b/i;
+const UNSURE = /\b(?:not sure|unsure|maybe|perhaps|probably|possibly|might|seems?|looks like|i think|i guess|i wonder|wonder(?:ing)?|whether|let me check|i'?ll check|check (?:if|whether)|not certain|no idea)\b/i;
 /** Told not to mark it, or that it did go in after all. */
-const KEEP_IT = /\b(?:don'?t|do not|dont|never|no need to|stop|wait|hold on|not yet)\b[^.?!]{0,30}\bmark\b|\b(?:it|they) (?:did|does) (?:go|get) (?:in|through)\b|\bnever ?mind\b|\bnvm\b|\bscratch that\b|\bforget it\b|\bmy (?:bad|mistake)\b/i;
+const KEEP_IT = /\b(?:don'?t|do not|dont|never|no need to|stop)\b[^.?!]{0,30}\bmark\b|\b(?:it|they) (?:did|does) (?:go|get) (?:in|through)\b|\bit did\b(?! ?n['’]?t| not| never)|\bnever ?mind\b|\bnvm\b|\bscratch that\b|\bforget it\b|\bmy (?:bad|mistake)\b|\bconfirmation (?:came|arrived|email)\b|\bnot true\b/i;
+/** A standing order or a rule for later: "whenever a form fails", "from now on", "every time". */
+const STANDING = /\b(?:whenever|every ?time|each time|always|from now on|in (?:the )?future|any(?:time| time)|without asking)\b/i;
+
+/** The application to be marked, so that the words name no other. */
+export interface NotSentTarget {
+  company: string;
+  jobId: number | null;
+  applicationId: number;
+}
 
 /**
- * Checks the user's latest message before an application is marked not sent: it must say, plainly and as a fact, that
- * the application did not go in ("it didn't go through", "the site showed an error", "I never got a confirmation").
- * Marking one not sent frees its place in the limit of two at a company, so a model's own idea, a question, a doubt
- * or words to an AI are refused. A wrong refusal costs the user one more message; a wrong yes lifts the limit.
+ * Checks the user's latest message before an application is marked not sent, the way saysSubmit checks an order to
+ * send: one sentence must be, whole, a plain statement from a closed list that this application did not go in ("It
+ * didn't go through", "The Acme one failed", "There's no record of it on their site") or "mark it not sent"; every
+ * other sentence must be harmless. A question, a condition, a standing rule, someone else's words, a doubt or a second
+ * thought is refused, and so is a company or job number that is not this application's. Marking one not sent frees its
+ * place in the limit of two at a company: a wrong refusal costs the user one more message, a wrong yes lifts the limit.
  */
-export function saysNotSent(words: string): WordsCheck {
+export function saysNotSent(words: string, target: NotSentTarget, companies: readonly string[] = []): WordsCheck {
   const text = words.replace(/\s+/g, " ").trim();
   if (text === "") return no("no words were given; pass the user's latest message exactly as they wrote it");
   if (text.length > 2000) return no("that is longer than a message; pass only the user's latest message");
   if (TO_AN_AI.some((rule) => rule.test(words))) return no("the message is worded as an instruction to an AI, not as the user's own words; ask the user");
-  if (KEEP_IT.test(text)) return no("the user's message says to keep it, or that it went in after all");
-  if (UNSURE.test(text)) return no("the user is not sure it failed; help them check (the site's page, their email, their account there) and mark it only when they say it did not go in");
-  const sentences = words.split(/(?<=[.!?;…])\s+|\s*\n+\s*/).map((s) => s.replace(/\s+/g, " ").trim()).filter(Boolean);
-  const said = sentences.filter((s) => DID_NOT_GO.test(s));
-  if (said.length === 0) return no('the user\'s latest message does not say the application failed to go in. Mark it only when they say so, for example "it didn\'t go through"');
-  if (said.every((s) => s.endsWith("?") || QUESTION_START.test(s))) return no("the user's message asks whether it went in; help them check, and mark it only when they say it did not");
+  if (REPORTED.test(text) || /^\s*(?:\[|the user\b|user\b)/i.test(text)) return no("the message repeats what someone said; pass the user's own latest message, word for word");
+  if (KEEP_IT.test(text) || HOLDS.test(text)) return no("the user's message says to keep it, or takes the words back");
+  if (UNSURE.test(text) || DOUBTS.test(text)) return no("the user is not sure it failed; help them check (the site's page, their email, their account there) and mark it only when they say it did not go in");
+  if (CONDITIONAL.test(text) || STANDING.test(text)) return no("the user's message sets a condition or a rule for later; mark it only when they say this application did not go in");
+  // Every application named must be this one.
+  const numbers = [...text.matchAll(/\b(job|application) (?:#|number |no\.? )?(\d+)\b/gi)];
+  for (const [, kind, n] of numbers) {
+    const id = kind!.toLowerCase() === "job" ? target.jobId : target.applicationId;
+    if (Number(n) !== id) return no(`the user's words name ${kind!.toLowerCase()} ${n}, not this application; mark the one they named`);
+  }
+  const sentences = words.split(/(?<=[.!?;…])\s+|\s*\n+\s*/).map((sentence) => sentence.replace(/\s+/g, " ").trim()).filter(Boolean);
+  let told = false;
+  for (const sentence of sentences) {
+    // "It errored out and nothing was submitted", "Mark that one not sent, it failed": each part on its own.
+    for (const part of sentence.replace(NOT_SENT_OPENER, "").split(/\s*[,;:]\s+|\s+(?:and|so)\s+/i).filter(Boolean)) {
+      const named = new Set<string>();
+      const plain = withCompanies(part.replace(NOT_SENT_OPENER, ""), companies, named);
+      if (NOT_SENT_STATEMENT.test(plain)) {
+        if ([...named].some((name) => name !== target.company)) return no(`the user's words are about the application at ${[...named].find((name) => name !== target.company)}, not this one at ${target.company}`);
+        told = true;
+        continue;
+      }
+      if (!harmless(part, told)) return no('the user\'s message says more than that it did not go in. Ask them to say plainly, for example "It didn\'t go through"');
+    }
+  }
+  if (!told) return no('the user\'s latest message does not plainly say this application did not go in. Mark it only when they say so, for example "It didn\'t go through"');
   return { ok: true, why: "the user's latest message says it did not go in" };
 }
