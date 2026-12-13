@@ -10,7 +10,7 @@ In Claude Code, install from the marketplace:
 /plugin install tukole --marketplace mathewisrich/TukoleMCP
 ```
 
-Then run `/tukole:start` to verify `tukole-mcp@0.3.0`, check Tukole's browser setup, and find your first five jobs. Requires Node.js `>=22.13.0` (runs `npx -y tukole-mcp@0.3.0` locally over stdio).
+Then run `/tukole:start` to verify `tukole-mcp@0.3.1`, check Tukole's browser setup, and find your first five jobs. Requires Node.js `>=22.13.0` (runs `npx -y tukole-mcp@0.3.1` locally over stdio).
 
 ## Privacy Policy
 

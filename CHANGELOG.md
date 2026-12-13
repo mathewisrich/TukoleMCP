@@ -4,13 +4,32 @@ Every release is listed here, newest first. The format follows [Keep a Changelog
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-13
+
 ### Forms
 
+- Work authorization, sponsorship, gender, race and veteran questions that have no saved answer are now asked on a "Your private answers" page in Tukole's own window, with the form's own questions and choices. Only what you pick there is saved to your facts file, and it fills only a plainly worded question with exactly one matching choice. The chat is told "answered" or "left", never the answer. The page runs inside Tukole's browser with no open port, and it closes when you save or submit.
+- The form window is shown by default so you can check what was typed. Pass `visible: false` to keep it hidden, or set `TUKOLE_HIDE_BROWSER=1` to hide it unless a fill asks for it. Values read back from ordinary boxes never include a private answer, a private fact, your home address or your postal code.
+- "Do you currently have unrestricted work authorization in the United States?" (Ashby) is read as a plain question and answered from your saved words. Wordings about restrictions, permanent or temporary status, or another country are still left for you.
+- Forms built inside open shadow roots (web components) are read and filled. A submit fired inside one is held during the fill like any other, including in shadow roots the page adds while filling.
+- Country lists that use short names (US, USA, U.S., UK, UAE, The Netherlands) pick your country. When typing finds nothing, the full list is read. "Other" is never picked for a country.
+- Place and degree lists, React-Select menus and pages that redraw themselves while filling are handled: boxes a redraw empties are filled again, the resume stays attached, and the time allowed for typing grows with the length of the text.
+- Rippling questions written as a paragraph are read, and header links to other sites are not followed as a way in.
+- When the only Apply button on a page sends the form it sits in, the note names that button and says it was not pressed.
 - An Apply button in Dutch (Solliciteren), French (Postuler), German (Bewerben, Auf diese Stelle bewerben) or Norwegian (Send søknad) is followed when it sits outside the form. A button inside a form that already asks for an answer, or in a block that already shows two answers, is the submit and is not followed, in any language. A Teamtailor button the page marks as the apply button is followed even when the site renamed it. A link to this posting's own /apply page is followed. Apply with Indeed, LinkedIn or WhatsApp is still not.
 - Cookie banners that say "Refuser les cookies facultatifs", "Avslå alle ikke-nødvendige informasjonskapsler" or "Notwendigen zustimmen" are declined.
 - An address box a site filled with a city is replaced with your saved location when you have not saved a street address. A street the site guessed is cleared when you have not saved an address.
 - A name or email box a page clears while a later field is opened is typed again once. A box that throws the answer away every time it loses focus is still left for you.
 - A renamed Teamtailor apply button opens that job's application page (a GET of /applications/new) once. Pressing it again on the same page stops. On an iCIMS job page, an off-host Apply link is left, and a link to the iCIMS sign-in page is reported as needing an account.
+
+### Tools
+
+- Every tool's read-only, destructive, idempotent and open-world hints now match what it does.
+- `tailor_resume` says how much room is left on the page.
+
+### Plugin
+
+- A self-contained `plugin/` folder for Claude's plugin directory, with its own skill, icon, licence and README. PRIVACY.md now has a data retention section.
 
 ## [0.3.0] - 2026-12-13
 
@@ -191,6 +210,7 @@ The first public release.
 - A question known only by its choices ("Which of these describe you" with White, Asian and so on) is never ticked or picked from a remembered answer, and a remembered answer that is itself a private choice ("Asian", "Female") is never put into any list. change_form_answer will not set a search box to such a choice from the chat either, and never keeps one for later forms.
 - Links Tukole reads (get_job with a link, find_people's company pages) connect only to the address that was checked. Before, the name was checked and then looked up again when connecting, so a name that changed its answer in between could lead into the user's own network.
 
+[0.3.1]: https://github.com/mathewisrich/TukoleMCP/releases/tag/v0.3.1
 [0.3.0]: https://github.com/mathewisrich/TukoleMCP/releases/tag/v0.3.0
 [0.2.0]: https://github.com/mathewisrich/TukoleMCP/releases/tag/v0.2.0
 [0.1.0]: https://github.com/mathewisrich/TukoleMCP/releases/tag/v0.1.0

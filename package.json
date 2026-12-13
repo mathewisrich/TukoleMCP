@@ -1,6 +1,6 @@
 {
   "name": "tukole-mcp",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "A job search MCP server that runs on your own computer: live jobs from companies' own boards, resumes checked against your facts, and application forms filled in its own browser, sent only when you say so.",
   "mcpName": "io.github.mathewisrich/tukole-mcp",
   "keywords": [

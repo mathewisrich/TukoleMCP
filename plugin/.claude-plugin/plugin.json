@@ -1,7 +1,7 @@
 {
   "name": "tukole",
   "displayName": "Tukole",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Find jobs, tailor your resume and fill in applications with your AI app, on your own computer. No account, no sign-up.",
   "author": {
     "name": "mathewisrich",
@@ -32,7 +32,7 @@
       "command": "npx",
       "args": [
         "-y",
-        "tukole-mcp@0.3.0"
+        "tukole-mcp@0.3.1"
       ]
     }
   },
