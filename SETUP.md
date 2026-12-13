@@ -70,7 +70,7 @@ Tukole's installer finds the AI apps on the computer and adds Tukole to their se
    npx -y tukole-mcp@latest init --client <name> --dry-run
    ```
 
-   Names: `claude-desktop`, `claude-code`, `cursor`, `vscode` (VS Code with Copilot), `codex` (Codex and the ChatGPT app), `windsurf`, `devin` (Devin Desktop), `lmstudio`. Without `--client` it lists every app it finds.
+   Names: `claude-desktop`, `claude-code`, `cursor`, `vscode` (VS Code with Copilot), `codex` (Codex and the ChatGPT app), `windsurf`, `devin` (Devin Desktop), `lmstudio`, `gemini-cli`, `antigravity`. Without `--client` it lists every app it finds.
 3. Tell the person in a sentence which file will change. On their yes, run it again with `--yes` in place of `--dry-run`. Add `--browser` only if they also said yes to downloading Tukole's browser (about 380 MB, once; finding jobs works without it).
 4. If the installer leaves a file alone, as it does with a settings file that has comments in it, it prints the lines to add. Add them by hand only after you show the person.
 5. The app loads Tukole only after a restart. Tell the person what the installer printed, such as "Quit Cursor completely and open it again". For Codex, start a new session.

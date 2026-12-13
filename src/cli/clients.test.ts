@@ -25,6 +25,8 @@ test("macOS: the apps' own settings files", () => {
   assert.equal(fileOf(mac, "windsurf"), "/Users/test/.codeium/windsurf/mcp_config.json");
   assert.equal(fileOf(mac, "devin"), "/Users/test/.config/devin/mcp_config.json");
   assert.equal(fileOf(mac, "lmstudio"), "/Users/test/.lmstudio/mcp.json");
+  assert.equal(fileOf(mac, "gemini-cli"), "/Users/test/.gemini/settings.json");
+  assert.equal(fileOf(mac, "antigravity"), "/Users/test/.gemini/config/mcp_config.json");
 });
 
 test("Windows: APPDATA, and the Microsoft Store build of Claude when it is there", () => {
@@ -56,6 +58,13 @@ test("LM Studio: its home pointer wins, then ~/.lmstudio, then its older folder"
 test("an app counts as installed when one of its folders is there", () => {
   const p = place("darwin", "/Users/t", ["/Users/t/.cursor", "/Users/t/Library/Application Support/Code"]);
   assert.deepEqual(clientsFor(p).filter((c) => installed(c, p)).map((c) => c.id), ["cursor", "vscode"]);
+});
+
+test("Gemini CLI and Antigravity are told apart under ~/.gemini", () => {
+  const onlyAgy = place("darwin", "/Users/t", ["/Users/t/.gemini/config"]);
+  assert.deepEqual(clientsFor(onlyAgy).filter((c) => installed(c, onlyAgy)).map((c) => c.id), ["antigravity"]);
+  const onlyGemini = place("darwin", "/Users/t", ["/Users/t/.gemini/settings.json"]);
+  assert.deepEqual(clientsFor(onlyGemini).filter((c) => installed(c, onlyGemini)).map((c) => c.id), ["gemini-cli"]);
 });
 
 test("the start command: npx, through cmd on Windows; VS Code and Claude Code entries name their type", () => {

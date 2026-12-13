@@ -15,13 +15,15 @@ import path from "node:path";
  * - Windsurf: ~/.codeium/windsurf/mcp_config.json. Devin Desktop, its successor: ~/.config/devin/mcp_config.json,
  *   or %APPDATA%\devin on Windows.
  * - LM Studio: mcp.json in its home folder, which ~/.lmstudio-home-pointer names when the app has moved it.
+ * - Gemini CLI: ~/.gemini/settings.json.
+ * - Antigravity: ~/.gemini/config/mcp_config.json (shared by Antigravity App, IDE and CLI).
  */
 
-export const CLIENT_IDS = ["claude-desktop", "claude-code", "cursor", "vscode", "codex", "windsurf", "devin", "lmstudio"] as const;
+export const CLIENT_IDS = ["claude-desktop", "claude-code", "cursor", "vscode", "codex", "windsurf", "devin", "lmstudio", "gemini-cli", "antigravity"] as const;
 export type ClientId = (typeof CLIENT_IDS)[number];
 
 /** Other names people use for an app, accepted by --client. */
-export const CLIENT_ALIASES: Readonly<Record<string, ClientId>> = { chatgpt: "codex", copilot: "vscode", "vs-code": "vscode" };
+export const CLIENT_ALIASES: Readonly<Record<string, ClientId>> = { chatgpt: "codex", copilot: "vscode", "vs-code": "vscode", gemini: "gemini-cli", agy: "antigravity" };
 
 /** Where the apps' files are looked for: the real computer, or a made-up one in tests. */
 export interface Place {
@@ -102,6 +104,24 @@ export function clientsFor(place: Place): Client[] {
     { id: "windsurf", label: "Windsurf", signs: [windsurf], file: join(windsurf, "mcp_config.json"), format: "json", extra: {}, reload: quit("Windsurf") },
     { id: "devin", label: "Devin Desktop", signs: [devin], file: join(devin, "mcp_config.json"), format: "json", extra: {}, reload: quit("Devin Desktop") },
     { id: "lmstudio", label: "LM Studio", signs: [lmstudio, pointer], file: join(lmstudio, "mcp.json"), format: "json", extra: {}, reload: quit("LM Studio") },
+    {
+      id: "gemini-cli",
+      label: "Gemini CLI",
+      signs: [join(home, ".gemini", "settings.json"), join(home, ".gemini", "oauth_creds.json"), join(home, ".gemini", "google_accounts.json")],
+      file: join(home, ".gemini", "settings.json"),
+      format: "json",
+      extra: {},
+      reload: "Start a new Gemini CLI session",
+    },
+    {
+      id: "antigravity",
+      label: "Antigravity",
+      signs: [join(home, ".gemini", "config"), join(home, ".gemini", "antigravity-cli"), join(home, ".gemini", "antigravity")],
+      file: join(home, ".gemini", "config", "mcp_config.json"),
+      format: "json",
+      extra: {},
+      reload: "Start a new Antigravity session, or quit Antigravity completely and open it again",
+    },
   ];
 }
 

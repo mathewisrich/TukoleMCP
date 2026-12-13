@@ -331,3 +331,15 @@ test("a file the app saved while the user was deciding is not written over", asy
   assert.equal(readFileSync(pc.file("cursor"), "utf8"), later);
   assert.match(pc.printed(), /saved this file while you were deciding/);
 });
+
+test("Gemini CLI and Antigravity: init writes mcpServers while keeping other settings", async () => {
+  const pc = computer([]);
+  mkdirSync(path.join(pc.home, ".gemini", "config"), { recursive: true });
+  writeFileSync(pc.file("gemini-cli"), JSON.stringify({ theme: "Default" }, null, 2));
+  assert.equal(await init({ ...OPTIONS, yes: true, clients: ["gemini-cli", "antigravity"] }, pc.deps), 0);
+  const expected = process.platform === "win32" ? { command: "cmd", args: ["/c", "npx", "-y", "tukole-mcp@1.2.3"] } : { command: "npx", args: ["-y", "tukole-mcp@1.2.3"] };
+  assert.deepEqual(json(pc.file("gemini-cli")), { theme: "Default", mcpServers: { tukole: expected } });
+  assert.deepEqual(json(pc.file("antigravity")), { mcpServers: { tukole: expected } });
+  assert.match(pc.printed(), /start a new Gemini CLI session/);
+  assert.match(pc.printed(), /start a new Antigravity session/);
+});

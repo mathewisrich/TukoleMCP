@@ -29,7 +29,7 @@ There is no account to make, nothing to sign up for and no key. Pick the app you
 - **The Claude app (Mac or Windows).** Click **Add to Claude** above to download Tukole (or open [Tukole's download page](https://github.com/mathewisrich/TukoleMCP/releases/latest) and, under **Assets**, click the file whose name starts with `Tukole-` and ends in `.mcpb`). Open the downloaded file and click **Install**. Then start a new chat and type **Start Tukole**. The first time Tukole does something, Claude asks you to allow it, and a Mac may ask whether Claude can use your Documents folder, where Tukole keeps your files. Say yes to both. You need nothing else.
 - **Claude Code.** Type `/plugin install tukole --marketplace mathewisrich/TukoleMCP`, then `/tukole:start`.
 - **Cursor, VS Code, LM Studio, Goose or Kiro.** Click its button above, then start a new chat and type **Start Tukole**.
-- **Codex, Windsurf, Devin Desktop or several apps at once.** Run `npx -y tukole-mcp@0.2.0 init` in a terminal. It finds the apps on your computer, shows what it will change and asks once.
+- **Codex, Windsurf, Devin Desktop, Gemini CLI, Antigravity or several apps at once.** Run `npx -y tukole-mcp@0.2.0 init` in a terminal. It finds the apps on your computer, shows what it will change and asks once.
 - **Any AI agent that can run commands on your computer.** Paste this line into it, and it sets Tukole up for you, asking before each step:
 
   ```text
