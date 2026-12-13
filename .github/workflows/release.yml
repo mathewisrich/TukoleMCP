@@ -20,6 +20,9 @@ jobs:
   build:
     name: Build, test and pack
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read # reading the release environment
     outputs:
       on-npm: ${{ steps.npm.outputs.on-npm }}
     steps:
@@ -57,7 +60,16 @@ jobs:
             echo "::error::The environment \"release\" admits any branch or tag. Limit it to the tag rule v* as RELEASING.md says."
             exit 1
           fi
-          rm environment.json
+          # Exactly one rule: the tag rule v*. A branch rule would let a branch deploy too.
+          if ! gh api "repos/$GITHUB_REPOSITORY/environments/release/deployment-branch-policies" > rules.json; then
+            echo "::error::The rules of the environment \"release\" could not be read."
+            exit 1
+          fi
+          if [ "$(jq -c '[.branch_policies[] | {name, type}]' rules.json)" != '[{"name":"v*","type":"tag"}]' ]; then
+            echo "::error::The environment \"release\" must have exactly one deployment rule: the tag rule v*. It has $(jq -c '[.branch_policies[] | {name, type}]' rules.json)."
+            exit 1
+          fi
+          rm environment.json rules.json
       - run: npm ci
       - name: The version is the same everywhere, and CHANGELOG.md has a dated section for it
         run: npm run version:check -- --release
@@ -153,15 +165,16 @@ jobs:
         with:
           name: package
       - name: Is this version on npm already?
-        # Asked again: the maintainer may have published by hand while this job waited for approval.
+        # Asked again: the maintainer may have published by hand while this job waited for approval. That package
+        # was never compared with this tag, so the job stops; running all jobs again lets the build job compare it.
         id: npm
         run: |
           version="${GITHUB_REF_NAME#v}"
           status="$(curl --silent --show-error --retry 3 --output /dev/null --write-out '%{http_code}' "https://registry.npmjs.org/tukole-mcp/$version")"
           case "$status" in
             200)
-              echo "on-npm=true" >> "$GITHUB_OUTPUT"
-              echo "::notice::tukole-mcp@$version was published while this job waited. The npm publish is skipped."
+              echo "::error::tukole-mcp@$version was published while this job waited. Use Re-run all jobs: the build job then compares the package on npm with this tag, and the release goes on if they match."
+              exit 1
               ;;
             404)
               echo "on-npm=false" >> "$GITHUB_OUTPUT"
