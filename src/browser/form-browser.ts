@@ -1438,7 +1438,8 @@ export class FormBrowser {
     const plan = planField({ ...field, kind: field.kind === "prefilled" ? "text" : field.kind });
     // Pay is the one personal question set here (typed or picked from choices): it is never stored and never guessed, so
     // it reaches a form only when the user names the figure for this form. Mixed with anything private, it is still refused.
-    const pay = PAY.test(field.label) && (TYPED_KINDS.has(field.kind) || CHOICE_KINDS.has(field.kind)) && !privateAsk(field.label);
+    // A pay list whose choices touch a private matter ("I need visa sponsorship") counts as mixed and stays refused.
+    const pay = PAY.test(field.label) && (TYPED_KINDS.has(field.kind) || CHOICE_KINDS.has(field.kind)) && !privateAsk(field.label, field.options) && !field.options.some((o) => privateAnswer(o));
     // One box of a tick-box question is judged with its question and its sister boxes: "Which describe you: Asian".
     const list = field.kind === "checkbox" ? lists.find((l) => l.boxes.some((b) => b.index === field.index)) : undefined;
     const ownBox = field.kind === "checkbox" ? field.label.slice(field.label.lastIndexOf(": ") + 1) : "";
@@ -1454,8 +1455,9 @@ export class FormBrowser {
     if (isPersonCheck(field)) return { question: field.label, done: false, note: PERSON_CHECK_LEFT };
     if (isPasswordField(field)) return { question: field.label, done: false, note: PASSWORD_LEFT };
     if (own && !pay) return { question: field.label, done: false, note: OWN_ONLY };
-    // An ordinary box still never takes private words from the chat ("I am a US citizen and a veteran").
-    if (!pay && (TYPED_KINDS.has(field.kind) || field.kind === "combobox") && privateAnswer(answer)) return { question: field.label, done: false, note: PRIVATE_VALUE };
+    // No box, a pay box included, ever takes private words from the chat ("I am a US citizen and a veteran",
+    // "I need visa sponsorship"): those come only from the user's saved answers.
+    if (privateAnswer(answer)) return { question: field.label, done: false, note: PRIVATE_VALUE };
     if (field.kind === "file" || resumeField(fields)?.index === field.index) return { question: field.label, done: false, note: "files are attached when the form is filled: approve a resume for this job, then fill the form again" };
     try {
       if (TYPED_KINDS.has(field.kind)) {
@@ -1467,6 +1469,8 @@ export class FormBrowser {
       if (field.kind === "select" || field.kind === "radio" || field.kind === "yesno") {
         const option = chooseOption(field.options, answer) ?? (place ? field.options[placeChoice(field.options, answer)] : undefined);
         if (!option) return { question: field.label, done: false, note: `the choices are: ${field.options.join(" | ")}`, choices: field.options };
+        // A short answer ("yes") can still land on a private choice ("Yes, I need visa sponsorship").
+        if (privateAnswer(option)) return { question: field.label, done: false, note: PRIVATE_VALUE };
         await pickOption(root, field, option);
         return { question: field.label, done: true, note: `picked ${option}` };
       }

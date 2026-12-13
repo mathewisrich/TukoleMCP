@@ -357,6 +357,7 @@ before(async () => {
         <label for="sal">Expected salary *</label><select id="sal" required><option value="">Select...</option><option>$120k - $150k</option><option>$150k - $180k</option></select>
         <label for="req">Please share your pay requirements</label><input id="req" type="text">
         <label for="fin">Financial expectations</label><input id="fin" type="text">
+        <label for="comp">Compensation</label><select id="comp"><option value="">Select...</option><option>$120k - $150k</option><option>I need visa sponsorship</option></select>
         <label for="mix">Expected salary and visa sponsorship</label><select id="mix"><option value="">Select...</option><option>Yes</option><option>No</option></select>
         <button type="submit">Submit application</button></form></body></html>`
       : null;
@@ -855,6 +856,18 @@ test("pay questions work on choice lists and cover pay requirements & financial 
 
   const fin = await call("change_form_answer", { job_id: jobId, question: "Financial expectations", answer: "$165k" });
   assert.ok(fin.ok && fin.body["done"] === true && fin.body["remembered_for_later_forms"] === false, fin.text);
+
+  // Sponsorship is saved as "No" here; a pay box must never carry the opposite, or any sponsorship words, from the chat.
+  const page = browser.form(jobId)?.page;
+  assert.ok(page);
+  const finVisa = await call("change_form_answer", { job_id: jobId, question: "Financial expectations", answer: "I need visa sponsorship" });
+  assert.notEqual(finVisa.ok && finVisa.body?.["done"] === true, true, finVisa.text);
+  assert.equal(await page.inputValue("#fin"), "$165k");
+  const compVisa = await call("change_form_answer", { job_id: jobId, question: "Compensation", answer: "I need visa sponsorship" });
+  assert.notEqual(compVisa.ok && compVisa.body?.["done"] === true, true, compVisa.text);
+  const compYes = await call("change_form_answer", { job_id: jobId, question: "Compensation", answer: "sponsorship" });
+  assert.notEqual(compYes.ok && compYes.body?.["done"] === true, true, compYes.text);
+  assert.equal(await page.inputValue("#comp"), "");
 
   const mix = await call("change_form_answer", { job_id: jobId, question: "Expected salary and visa sponsorship", answer: "No" });
   assert.equal(mix.ok, false, mix.text);
