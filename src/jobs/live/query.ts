@@ -380,7 +380,7 @@ const NEWER: readonly (readonly [RegExp, (m: RegExpExecArray) => number])[] = [
   [/\b(?:posted\s+)?(?:in\s+|within\s+|over\s+)?(?:the\s+)?(?:last|past)\s+(\d{1,3})\s+days?\b/i, (m) => Number(m[1])],
   [/\b(?:posted\s+)?within\s+(?:the\s+)?(\d{1,3})\s+days?\b/i, (m) => Number(m[1])],
   [/\b(?:posted\s+)?(?:in\s+)?(?:the\s+)?(?:last|past)\s+(\d{1,2})\s+weeks?\b/i, (m) => 7 * Number(m[1])],
-  [/\b(?:posted\s+)?(?:in\s+)?(?:the\s+)?(?:last|past)\s+(?:24|twenty[\s-]four)\s+hours\b|\b(?:posted\s+)?today\b/i, () => 1],
+  [/\b(?:posted\s+)?(?:(?:in|within|over)\s+)?(?:the\s+)?(?:last|past)\s+(24|48|72|twenty[\s-]four)\s+hours\b|\b(?:posted\s+)?today\b/i, (m) => (m[1] === "48" ? 2 : m[1] === "72" ? 3 : 1)],
   [/\b(?:posted\s+)?(?:in\s+)?(?:the\s+)?(?:this|last|past)\s+(?:two|2)\s+weeks\b/i, () => 14],
   [/\b(?:posted\s+)?(?:in\s+)?(?:the\s+)?(?:this|last|past)\s+week\b/i, () => 7],
   [/\b(?:posted\s+)?(?:in\s+)?(?:the\s+)?(?:this|last|past)\s+month\b/i, () => 30],

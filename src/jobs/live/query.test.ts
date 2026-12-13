@@ -35,6 +35,10 @@ const verdict = (query: string, c: Candidate, request: Parameters<typeof makePla
 
 test("the plain-word filters of the measured queries are read out of the words", () => {
   assert.deepEqual(readQuery("remote AI engineer posted this week sponsors OPT"), { words: "AI engineer", postedWithinDays: 7, sponsorsVisa: true, usStatus: true, workPlaces: ["remote"] });
+  // Hours are read as days, with no word left over to match: 24 is one day, 48 two, 72 three.
+  for (const [words, days] of [["software engineer past 24 hours", 1], ["software engineer past 48 hours", 2], ["software engineer within the last 72 hours", 3], ["software engineer over the past 48 hours", 2], ["software engineer posted today", 1]] as const) {
+    assert.deepEqual(readQuery(words), { words: "software engineer", postedWithinDays: days }, words);
+  }
   assert.deepEqual(readQuery("fintech backend engineer New York $180k+"), { words: "fintech backend engineer", minPay: 180_000, location: "New York" });
   assert.deepEqual(readQuery("African languages NLP"), { words: "African languages NLP" });
   assert.deepEqual(readQuery("new grad software engineer"), { words: "new grad software engineer" });
