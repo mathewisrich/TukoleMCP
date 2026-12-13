@@ -39,6 +39,10 @@ const ORDINARY = FORM(
   <label for="hp">Leave this field empty</label><input id="hp" name="trap">`,
 );
 const CHECKED = FORM("/send-checked", `<label for="code">Security code</label><input id="code" name="code">`);
+const ROBOT_BOX = FORM(
+  "/send-robot",
+  `<label><input id="robot" name="robot" type="checkbox" onclick="fetch('/robot-clicked',{method:'POST'})"> I am not a robot</label>`,
+);
 const THANKS = `<!doctype html><html><body><h1>Thank you for applying!</h1><p>Your application has been received.</p></body></html>`;
 
 let site: Server;
@@ -65,7 +69,7 @@ before(async () => {
       });
       return;
     }
-    const page = url.startsWith("/ordinary") ? ORDINARY : url.startsWith("/checked") ? CHECKED : url.startsWith("/thanks") ? THANKS : null;
+    const page = url.startsWith("/ordinary") ? ORDINARY : url.startsWith("/checked") ? CHECKED : url.startsWith("/robot") ? ROBOT_BOX : url.startsWith("/thanks") ? THANKS : null;
     if (page === null) return void res.writeHead(404).end();
     res.writeHead(200, { "content-type": "text/html" }).end(page);
   });
@@ -79,7 +83,7 @@ before(async () => {
     title, company, location: "Remote - Austin, TX", remote: true, url, postedAt: NOW.toISOString(), pay: null, yearsRequired: null, flags: [],
     postingRead: true, source: { kind: "listing" as const, feed: "fixture" }, foundBy: ["listings" as const], score: 1, why: [], matched: [],
   });
-  const data: OfflineJobs = { jobs: [listing("Clerk", `${base}/ordinary`, "Alpha Words"), listing("Clerk", `${base}/checked`, "Bravo Words")], postings: {} };
+  const data: OfflineJobs = { jobs: [listing("Clerk", `${base}/ordinary`, "Alpha Words"), listing("Clerk", `${base}/checked`, "Bravo Words"), listing("Clerk", `${base}/robot`, "Charlie Robot")], postings: {} };
   const made = await createTukole({
     home,
     env: { TUKOLE_ALLOW_LOCAL_FORMS: "1" },
@@ -149,6 +153,7 @@ test("a box that is only a security code still waits for the user, required or n
   const jobId = await jobAt("Bravo Words");
   const filled = await call("fill_application", { job_id: jobId });
   assert.ok(filled.ok, filled.text);
+  assert.match(filled.body["checks_the_user_must_clear"]?.[0] ?? "", /Security code.*only you clear it/, filled.text);
   const typed = await call("change_form_answer", { job_id: jobId, question: "Security code", answer: "1234" });
   assert.equal(typed.body["done"], false, typed.text);
   assert.match(typed.body["note"], /only you clear it/);
@@ -157,4 +162,20 @@ test("a box that is only a security code still waits for the user, required or n
   assert.equal(tried.body["results"][0]["button_pressed"], false, tried.text);
   assert.match(tried.body["results"][0]["note"], /only the user clears/);
   assert.equal(posts.filter((p) => p.path === "/send-checked").length, 0);
+});
+
+test("an inline 'I am not a robot' checkbox is reported in checks_the_user_must_clear at fill time and never ticked", { skip: NO_BROWSER, timeout: 120_000 }, async () => {
+  const jobId = await jobAt("Charlie Robot");
+  const filled = await call("fill_application", { job_id: jobId });
+  assert.ok(filled.ok, filled.text);
+  const checks = (filled.body["checks_the_user_must_clear"] as string[]) ?? [];
+  assert.ok(checks.some((c) => /I am not a robot/i.test(c) && /never ticks/i.test(c)), filled.text);
+  assert.match(String(filled.body["next"] ?? ""), /visible: true/, filled.text);
+  assert.equal(posts.filter((p) => p.path === "/robot-clicked").length, 0, "Tukole must never tick an inline robot checkbox");
+
+  const tried = await call("submit_application", { job_ids: [jobId], users_latest_message: "submit" });
+  assert.ok(tried.ok, tried.text);
+  assert.equal(tried.body["results"][0]["button_pressed"], false, tried.text);
+  assert.equal(posts.filter((p) => p.path === "/send-robot").length, 0);
+  assert.equal(posts.filter((p) => p.path === "/robot-clicked").length, 0);
 });

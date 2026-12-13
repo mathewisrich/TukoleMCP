@@ -195,8 +195,26 @@ export function readHeading(lines: readonly string[], kind: HeadingKind, more: r
     const d = dates === "" ? DATES.exec(rest) : null;
     if (d) {
       dates = d[0].trim();
-      // Brackets the dates sat in ("(2017 - Present)") go with them, so "( )" is not left on the company.
-      rest = rest.replace(d[0], " ").replace(/[([]\s*[)\]]/g, " ");
+      // If the dates sat inside brackets ("(2017 - Present)" or "(Jan 2023 - Present, Austin, TX)"),
+      // unwrap that bracketed group cleanly so no dangling "(, " or ")" is left on the company or place.
+      const start = d.index;
+      const end = start + d[0].length;
+      const openAt = rest.lastIndexOf("(", start);
+      const openSq = rest.lastIndexOf("[", start);
+      const open = Math.max(openAt, openSq);
+      const openCh = open >= 0 ? rest[open]! : "";
+      const closeCh = openCh === "[" ? "]" : ")";
+      const close = open >= 0 ? rest.indexOf(closeCh, end) : -1;
+      if (open >= 0 && close >= end && !rest.slice(open + 1, start).includes(closeCh) && !rest.slice(end, close).includes(openCh)) {
+        const innerBefore = rest.slice(open + 1, start).replace(/[\s,;|·•–—-]+$/, "");
+        const innerAfter = rest.slice(end, close).replace(/^[\s,;|·•–—-]+/, "");
+        const inner = [innerBefore, innerAfter].filter(Boolean).join(", ");
+        const before = rest.slice(0, open).trimEnd();
+        const after = rest.slice(close + 1).trimStart();
+        rest = inner !== "" ? [before, inner, after].filter(Boolean).join(" | ") : `${before} ${after}`;
+      } else {
+        rest = rest.replace(d[0], " ").replace(/[([]\s*[)\]]/g, " ");
+      }
     }
     return rest.split(kind === "work" ? WORK_MARKS : MARKS).map(commaParts).filter((parts) => parts.length > 0);
   };

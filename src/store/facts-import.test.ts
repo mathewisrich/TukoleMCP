@@ -789,3 +789,40 @@ Wrote the nightly loaders for the warehouse
     ],
   );
 });
+
+test("parenthesized dates and place on a heading unpack cleanly with no dangling punctuation", () => {
+  const text = `Jordan Rivera
+jordan@example.invalid | 555-555-0199 | Austin, TX
+
+Experience
+Staff Engineer, Orbit Systems (Jan 2023 - Present, Austin, TX)
+- Built a Go ledger pipeline processing 12,000 events per second.
+
+Senior Engineer, Harbor Data (Austin, TX, 2020 - 2022)
+- Shipped a TypeScript search service.
+
+Engineer, Beacon Labs [2018 - 2020, Remote]
+- Maintained Postgres clusters.
+
+Education
+B.S. Computer Science, State University (2014 - 2018, Austin, TX)
+`;
+  const { markdown, toCheck } = proposeFacts(text, TODAY);
+  const profile = parseFacts(markdown);
+  assert.deepEqual(
+    profile.master.experience.map((e) => [e.title, e.org, e.dates, e.location]),
+    [
+      ["Staff Engineer", "Orbit Systems", "Jan 2023 - Present", "Austin, TX"],
+      ["Senior Engineer", "Harbor Data", "2020 - 2022", "Austin, TX"],
+      ["Engineer", "Beacon Labs", "2018 - 2020", "Remote"],
+    ],
+    markdown,
+  );
+  assert.deepEqual(
+    profile.master.education.map((e) => [e.school, e.degree, e.dates, e.location]),
+    [["State University", "B.S. Computer Science", "2014 - 2018", "Austin, TX"]],
+    markdown,
+  );
+  assert.deepEqual(toCheck, [], markdown);
+  assert.ok(profile.blocked.includes("Orbit Systems"), JSON.stringify(profile.blocked));
+});

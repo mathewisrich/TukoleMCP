@@ -801,6 +801,8 @@ export interface FillOutcome {
   url: string;
   report: FilledField[];
   checks: PersonCheck[];
+  /** Inline robot-check fields ("I am not a robot", "Security code") left empty for the user to clear. */
+  personBoxes?: string[];
   /** The ways in that were followed to reach the form ("Apply for this job"). */
   followed: string[];
   note: string;
@@ -834,6 +836,21 @@ function sameOrigin(a: string | undefined, b: string | undefined): boolean {
 /** Whether a frame or page root is no longer attached to the browser. */
 function isDetached(root: FormRoot): boolean {
   return "isDetached" in root ? root.isDetached() : root.isClosed();
+}
+
+/**
+ * Inline robot-check boxes on the form ("I am not a robot", "Security code", "Type the characters you see") that
+ * are still empty and must be cleared by the user. Reads only; never ticks or types.
+ */
+async function uncheckedPersonBoxes(root: FormRoot): Promise<string[] | null> {
+  return readFields(root)
+    .then(async (fields) => {
+      const boxes = fields.filter((f) => isPersonCheck(f));
+      if (boxes.length === 0) return [];
+      const values = await valuesOf(root, boxes.map((f) => f.index));
+      return boxes.filter((f) => (values.get(f.index) ?? null) === null).map((f) => f.label || "a check that a person is there");
+    })
+    .catch(() => null);
 }
 
 const ACCOUNT_NOTE = "This application needs an account. Sign in on the employer's site to continue.";
@@ -1220,6 +1237,7 @@ export class FormBrowser {
       report.push(...(await fillForm(root, extra, answers, remembered, signal, null, limits)));
     }
     const checks = await personChecks(page).catch(() => []);
+    const personBoxes = (await uncheckedPersonBoxes(root)) ?? [];
     seen.push(report.map((f) => f.label).join("\n"));
     const shownAs = await answersOn(root).catch(() => null);
     const attachedNow = resumePath !== null && newlyFilled.some((f) => f.action === "filled" && /^attached /.test(f.note));
@@ -1233,7 +1251,7 @@ export class FormBrowser {
     const filled = report.filter((f) => f.action === "filled").length;
     const leftForSite = report.filter((f) => f.heldForSite === true).map((f) => f.label);
     return {
-      found: true, url: page.url(), report, checks, followed, note: `filled ${filled} of ${report.length} questions; nothing was submitted`, state: this.stateCounter, resumeAttached, ...held(),
+      found: true, url: page.url(), report, checks, ...(personBoxes.length > 0 ? { personBoxes } : {}), followed, note: `filled ${filled} of ${report.length} questions; nothing was submitted`, state: this.stateCounter, resumeAttached, ...held(),
       ...(known ? {} : { unknownSite: { site, left: leftForSite } }),
     };
   }
@@ -1435,13 +1453,7 @@ export class FormBrowser {
     if (gaps === null) return notRead;
     // A robot check known by its words ("I'm not a robot", "type the characters you see") is the user's to clear,
     // whether or not the form marks it required: the form is not sent while it is empty.
-    const personBoxes = await readFields(root)
-      .then(async (fields) => {
-        const boxes = fields.filter((f) => isPersonCheck(f));
-        const values = await valuesOf(root, boxes.map((f) => f.index));
-        return boxes.filter((f) => (values.get(f.index) ?? null) === null).map((f) => f.label || "a check that a person is there");
-      })
-      .catch(() => null);
+    const personBoxes = await uncheckedPersonBoxes(root);
     if (personBoxes === null) return notRead;
     if (personBoxes.length > 0) {
       return {
