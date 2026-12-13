@@ -880,6 +880,13 @@ const CLOSED_POSTING = new RegExp(
   "i",
 );
 
+/**
+ * A bare "applications closed" inside brackets or after a semicolon, as some forms mark a whole posting in a
+ * question label ("Location (NOT USED; APPLICATIONS CLOSED)"). Kept this narrow so a bracketed sidebar note such
+ * as "(this position has been filled)" still never blocks an open form.
+ */
+const CLOSED_LABEL_PART = /^(?:applications?|submissions?)\s+(?:are\s+)?(?:now\s+)?closed[.!]*$/i;
+
 /** Whether visible page text marks this job posting as closed. */
 export function looksClosed(text: string): boolean {
   for (const rawLine of text.split(/\n+/)) {
@@ -889,6 +896,7 @@ export function looksClosed(text: string): boolean {
       const sentence = rawSentence.trim();
       if (!sentence || sentence.endsWith("?") || /^(?:if|when|once|should|in case|unless)\b/i.test(sentence)) continue;
       if (CLOSED_POSTING.test(sentence)) return true;
+      if (sentence.split(/[()[\];]/).some((part) => CLOSED_LABEL_PART.test(part.trim()))) return true;
     }
   }
   return false;

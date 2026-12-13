@@ -119,6 +119,16 @@ const CLOSED_JOB_FORM = `<!doctype html><html><head><meta charset="utf-8"><title
   <button type="submit">Submit application</button>
 </form></body></html>`;
 
+const CLOSED_IN_LABEL = `<!doctype html><html><head><meta charset="utf-8"><title>Job Application</title></head><body>
+<h1>Engineer at Label Closed Co</h1>
+<form action="/send-closed-label" method="post">
+  <div><label for="l-name">Name *</label><input id="l-name" name="name" required></div>
+  <div><label for="l-em">Email *</label><input id="l-em" name="email" type="email" required></div>
+  <div><label for="l-loc">Location (NOT USED; APPLICATIONS CLOSED)</label><input id="l-loc" name="location"></div>
+  <div><label for="l-cv">Resume *</label><input id="l-cv" name="resume" type="file" required></div>
+  <button type="submit">Submit application</button>
+</form></body></html>`;
+
 const OPEN_WITH_HIDDEN_CLOSED = `<!doctype html><html><head><meta charset="utf-8"><title>Open Job</title></head><body>
 <h1>Engineer at Open Co</h1>
 <div class="closed-template" style="display:none">This job is closed and is no longer accepting applications.</div>
@@ -160,6 +170,7 @@ function makeJobs(base: string): OfflineJobs {
       listing("Software Engineer", "/rows", "Rows Co"),
       listing("Senior Engineer", "/closed", "Closed Co"),
       listing("Engineer", "/open", "Open Co"),
+      listing("Engineer", "/closed-label", "Label Closed Co"),
     ],
     postings: {},
   };
@@ -186,6 +197,7 @@ before(async () => {
       "/rows": PLAIN_WORK_ROWS_FORM,
       "/closed": CLOSED_JOB_FORM,
       "/open": OPEN_WITH_HIDDEN_CLOSED,
+      "/closed-label": CLOSED_IN_LABEL,
       "/send": "<h1>Thanks</h1>",
     };
     const html = pages[pathname];
@@ -245,6 +257,8 @@ test("looksClosed catches closed job notices without false positives on sidebars
     "Unfortunately, this position has been filled.",
     "Applications for this job are now closed.",
     "Job closed.",
+    "Location (NOT USED; APPLICATIONS CLOSED)",
+    "Notes [applications are now closed]",
   ]) {
     assert.equal(looksClosed(text), true, text);
   }
@@ -255,6 +269,8 @@ test("looksClosed catches closed job notices without false positives on sidebars
     "Is this position closed?",
     "We are closing the gap in climate tech.",
     "Please submit your application before the posting closes on Friday.",
+    "Location (Remote; applications reviewed weekly)",
+    "Have applications closed for this role (yes or no)?",
   ]) {
     assert.equal(looksClosed(text), false, text);
   }
@@ -361,6 +377,13 @@ test("wrong fill 6: a page marked as closed stops before typing anything, while 
   assert.equal(closed.body?.["form_found"], false);
   assert.match(String(closed.body?.["note"] ?? ""), /closed|no longer accepting/i);
   assert.equal(browser.form(closedId), null);
+
+  const labelId = await jobIdFor("Label Closed Co");
+  const labelClosed = await call("fill_application", { job_id: labelId });
+  assert.equal(labelClosed.ok, true);
+  assert.equal(labelClosed.body?.["form_found"], false);
+  assert.match(String(labelClosed.body?.["note"] ?? ""), /closed|no longer accepting/i);
+  assert.equal(browser.form(labelId), null);
 
   const openId = await jobIdFor("Open Co");
   const open = await call("fill_application", { job_id: openId });
