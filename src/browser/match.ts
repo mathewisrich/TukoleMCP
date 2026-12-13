@@ -41,9 +41,9 @@ export const CHOICE_KINDS: ReadonlySet<string> = new Set(["select", "radio", "ye
 const RULES: readonly (readonly [key: string, pattern: RegExp])[] = [
   // "First & Last Name" (Ashby), "First and last name", "Full legal name": the whole name, not its last part.
   ["full_name", /\bfirst\b[^?]{0,20}\blast[ -]?name\b|\bfull (legal )?name\b|\blegal (full )?name\b/],
-  ["first_name",/\b(first|given|preferred first)\s*name\b|^preferred name\b/],
-  ["state", /\b(which|what) (u\.?s\.? )?state\b|state or (canadian )?province|^state\b|state of residence/],
-  ["last_name", /\b(last|family)\s*name\b|\bsurname\b/],
+  ["first_name",/\b(first|given|preferred first)\s*name\b|^preferred name\b|^first$/],
+  ["state", /\b(which|what) (u\.?s\.? )?state\b|state or (canadian )?province|\bprovince\b|^state\b|state of residence/],
+  ["last_name", /\b(last|family)\s*name\b|\bsurname\b|^last$/],
   ["email", /\be-?mail\b/],
   ["phone", /\b(phone|mobile|cell)\b/],
   ["linkedin", /linkedin/],
@@ -80,8 +80,11 @@ const TWISTED = /\bwithout\b|\bunless\b|\bnot (require|need)\b|\bno (need|requir
  * "Are you a U.S. person under ITAR?"). "Opt in" and "CPT codes" are not.
  */
 const VISA = /\bvisa\b|immigra|citizen|permanent residen|green card|work permit|\bh-?1b\b|\b(stem )?opt\b(?![ -]?(in|out)\b)|\bcpt\b(?! cod)|\bu\.? ?s\.? persons?\b|\bitar\b|\bexport control/;
+/** Pay questions: allowed in change_form_answer (never stored, never drafted as open essays). */
+export const PAY_WORDS = /\b(salary|compensation|pay (?:expectations?|requirements?)|desired pay|financial expectations?)\b/i;
+
 /** Questions a person should answer themselves. They are never filled. */
-const PERSONAL = /\b(gender|transgender|\bsex\b|lgbt|race|ethnic|hispanic|latino|veteran|military (service|status)|disab|pronouns?\b|sexual orientation|nationality|national origin|marital|religio|date of birth|age\b|how old|salary|compensation|pay expectation|armed forces|military\b|uniformed services?\b|active duty\b|national guard\b|reservists?\b|served in the (?:u\.? ?s\.? )?(?:army|navy|air force|marines?|marine corps|coast guard|space force|reserves?)\b)/;
+const PERSONAL = /\b(gender|transgender|\bsex\b|lgbt|race|ethnic|hispanic|latino|veteran|military (service|status)|disab|pronouns?\b|sexual orientation|nationality|national origin|marital|religio|date of birth|age\b|how old|salary|compensation|pay (?:expectations?|requirements?)|desired pay|financial expectations?|armed forces|military\b|uniformed services?\b|active duty\b|national guard\b|reservists?\b|served in the (?:u\.? ?s\.? )?(?:army|navy|air force|marines?|marine corps|coast guard|space force|reserves?)\b)/;
 /**
  * A question about work in some place other than the United States, or in "the country you are applying
  * for", which the form does not name. The saved answers are about the US, so such a question is left.
@@ -386,22 +389,10 @@ function planByWords(field: FormField, job: JobFacts): FieldPlan {
   if (/\bpronouns?\b/.test(label)) return { action: "fill", answerKey: "pronouns", sensitive: true };
   if (/\bgender\b/.test(label) && !/transgender/.test(label)) return { action: "fill", answerKey: "gender", sensitive: true };
   if (PERSONAL.test(label)) return { action: "leave", reason: "a personal question; yours to answer" };
-  if (field.kind === "prefilled") return { action: "leave", reason: "already has something typed in; left as it is" };
-  if (field.kind === "checkbox") return { action: "leave", reason: "a tick box; yours to decide" };
-  // The month and year a school entry began or ended (Greenhouse's education block) come from the first school on the
-  // user's resume, so only the first entry of a list the page marks as education takes them. Anywhere else the same
-  // words ask about something else, and are left as before: never a remembered "start date".
-  const schoolDate = EDUCATION_DATE.exec(label);
-  if (schoolDate && field.section === "education" && field.entry === 0) {
-    const when = /^(start|from)$/.test(schoolDate[1]!) ? "start" : "end";
-    return { action: "fill", answerKey: `education_${when}_${schoolDate[2]}` };
-  }
-  // A phone number's own country-code list (Rippling's, already showing "+1 US") is part of the phone question: the
-  // number never goes in it, and it is left as it is.
-  // "Phone number (with country code)" is the phone box itself.
-  if (PHONE_CODE.test(label) && !/\bnumber\b|\binclud\w*|\bwith\b/.test(label)) return { action: "leave", reason: "the phone number's country code; left as it is" };
-  // "Name (Last, First)" wants the parts the other way round from the saved full name.
-  if (/\bname\b/.test(label) && /\blast\b[^?]{0,15}\bfirst\b/.test(label)) return { action: "leave", reason: "asks for the name last part first; yours to write" };
+/** Address/location fields that ATS forms (Workable) pre-populate via geo-IP: replaced on first fill cleanly. */
+const GEO_PREFILL_KEYS: ReadonlySet<string> = new Set(["location", "home_address"]);
+
+function ruleKeyFor(field: FormField, label: string): string | null {
   for (const [key, pattern] of RULES) {
     if (!pattern.test(label)) continue;
     // "Name Pronunciation" asks how to say the name, not for the name.
@@ -422,8 +413,34 @@ function planByWords(field: FormField, job: JobFacts): FieldPlan {
     if (key === "phone" && (/\bmobile (apps?|applications?|engineer\w*|develop\w*|platforms?|devices?|features?|experience|teams?|products?|games?|web|first)\b|\bcell (biology|culture|line|therapy|types?)\b/.test(label) || (label.length > 40 && !/\b(phone|mobile|cell)( phone)? (number|no\b)|\bphone\b/.test(label)))) continue;
     if (key === "location" && /\bpreferences?\b|\bpreferred\b/.test(label)) continue;
     if (key === "location" && label.length > 48 && !/^(current )?(location|city)\b|where do you plan (on|to) work/.test(label)) continue;
-    return { action: "fill", answerKey: key };
+    return key;
   }
+  return null;
+}
+
+  if (field.kind === "prefilled") {
+    const key = ruleKeyFor(field, label);
+    return key && GEO_PREFILL_KEYS.has(key)
+      ? { action: "fill", answerKey: key }
+      : { action: "leave", reason: "already has something typed in; left as it is" };
+  }
+  if (field.kind === "checkbox") return { action: "leave", reason: "a tick box; yours to decide" };
+  // The month and year a school entry began or ended (Greenhouse's education block) come from the first school on the
+  // user's resume, so only the first entry of a list the page marks as education takes them. Anywhere else the same
+  // words ask about something else, and are left as before: never a remembered "start date".
+  const schoolDate = EDUCATION_DATE.exec(label);
+  if (schoolDate && field.section === "education" && field.entry === 0) {
+    const when = /^(start|from)$/.test(schoolDate[1]!) ? "start" : "end";
+    return { action: "fill", answerKey: `education_${when}_${schoolDate[2]}` };
+  }
+  // A phone number's own country-code list (Rippling's, already showing "+1 US") is part of the phone question: the
+  // number never goes in it, and it is left as it is.
+  // "Phone number (with country code)" is the phone box itself.
+  if (PHONE_CODE.test(label) && !/\bnumber\b|\binclud\w*|\bwith\b/.test(label)) return { action: "leave", reason: "the phone number's country code; left as it is" };
+  // "Name (Last, First)" wants the parts the other way round from the saved full name.
+  if (/\bname\b/.test(label) && /\blast\b[^?]{0,15}\bfirst\b/.test(label)) return { action: "leave", reason: "asks for the name last part first; yours to write" };
+  const key = ruleKeyFor(field, label);
+  if (key) return { action: "fill", answerKey: key };
   if (field.kind === "combobox") return { action: "leave", reason: "a search-and-pick box; choose it yourself", ask: true };
   // A question about this one company is drafted fresh each time. Only the user's own finished
   // answer to this exact question is ever typed in again.

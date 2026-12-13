@@ -22,9 +22,10 @@ const PRESS = "data-tukole-press";
  */
 export async function readFields(page: FormRoot): Promise<FormField[]> {
   return page.evaluate((mark) => {
-    const clean = (text: string | null | undefined): string => (text ?? "").replace(/\s+/g, " ").replace(/[*✱]+\s*$/, "").trim();
+    const REQUIRED_TAIL = /[*✱]\s*(?:\(?\s*required\s*\)?\s*)?$/i;
+    const clean = (text: string | null | undefined): string => (text ?? "").replace(/\s+/g, " ").replace(/\s*[*✱]\s*(?:\(?\s*required\s*\)?\s*)?$/i, "").trim();
     // Labels a widget gives itself that say what it is, not what it asks: they are no question.
-    const GENERIC = /^(textbox|text box|text field|input|search|search\.\.\.|search…|select|select\.\.\.|select…|select an option\.*…?|choose\.*|combobox|null|undefined)$/i;
+    const GENERIC = /^(textbox|text box|text field|input|file[- ]?input|search|search\.\.\.|search…|select|select\.\.\.|select…|select an option\.*…?|choose\.*|combobox|null|undefined)$/i;
     const real = (text: string): string => (GENERIC.test(text) ? "" : text);
 
     // Words a person can read: an svg's fallback text ("SVGs not supported by this browser.") is not part of a label.
@@ -205,7 +206,7 @@ export async function readFields(page: FormRoot): Promise<FormField[]> {
     );
 
     // Some job systems mark a question as required on its label, with a class, and nowhere on the input.
-    const markedRequired = (label: Element | null | undefined): boolean => !!label && (/required/i.test(String(label.className)) || /[*✱]\s*$/.test((label.textContent ?? "").trim()));
+    const markedRequired = (label: Element | null | undefined): boolean => !!label && (/required/i.test(String(label.className)) || REQUIRED_TAIL.test((label.textContent ?? "").trim()));
     // A star drawn beside the label rather than in it (Rippling: <span id="field-4-label">Résumé</span><span>*</span>).
     const starBeside = (el: Element): boolean => {
       const ids = (el.getAttribute("aria-labelledby") ?? el.closest("label")?.getAttribute("aria-labelledby") ?? "").split(/\s+/).filter((id) => /[-_]label$/i.test(id));
@@ -253,6 +254,14 @@ export async function readFields(page: FormRoot): Promise<FormField[]> {
       if (el.getAttribute("role") === "combobox" || el.hasAttribute("aria-autocomplete")) type = "combobox";
       if (["hidden", "submit", "button", "reset", "image", "search", "password"].includes(type)) continue;
       if (el.closest(NOT_FORM)) continue;
+      // Ignore header/nav language switchers ("Select language, current: English") outside forms chrome.
+      if (
+        (tag === "SELECT" || type === "combobox") &&
+        (/^(?:select|choose|change)\s+(?:your\s+|site\s+|display\s+)?language\b/i.test(el.getAttribute("aria-label") ?? "") ||
+          (el.closest("header, nav") !== null && !el.closest("form") && /(language|locale)/i.test(`${String(el.className)} ${String(el.parentElement?.className ?? "")} ${el.getAttribute("aria-label") ?? ""}`)))
+      ) {
+        continue;
+      }
       // A phone box's own country button (Recruitee's "Select country calling code: Netherlands", the country list of
       // react-phone-number-input) is part of the phone question, not one of its own: the filler sets the number's code.
       if (el.closest(".PhoneInputCountry") || (tag !== "INPUT" && el.closest(".PhoneInput")) || /^select country (calling )?code\b/i.test(el.getAttribute("aria-label") ?? "")) continue;
@@ -337,7 +346,7 @@ export async function readFields(page: FormRoot): Promise<FormField[]> {
         label: labelOf(el),
         kind: type,
         required:
-          input.required || el.getAttribute("aria-required") === "true" || /[*✱]\s*$/.test(rawLabel.trim()) || markedRequired(questionLabel(el)) || starBeside(el) || (type === "file" && uploadGroupRequired(el)),
+          input.required || el.getAttribute("aria-required") === "true" || REQUIRED_TAIL.test(rawLabel.trim()) || markedRequired(questionLabel(el)) || starBeside(el) || (type === "file" && uploadGroupRequired(el)),
         options: type === "select" ? Array.from((el as HTMLSelectElement).options).map((o) => clean(o.textContent)).filter(Boolean) : [],
         name: input.id || input.name || "",
         ...(hint ? { hint } : {}),
@@ -354,7 +363,20 @@ const START_IN_DAYS = 30;
 
 /** A day for a date box: the day the answer names, or thirty days from now when the answer is in words. */
 export function dayFor(answer: string, today = new Date()): Date {
-  const named = /\d{4}|\d{1,2}\/\d{1,2}/.test(answer) ? new Date(answer) : new Date(NaN);
+  const text = answer.trim();
+  const iso = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:$|T|\s)/.exec(text);
+  if (iso) {
+    const [y, m, d] = [Number(iso[1]), Number(iso[2]), Number(iso[3])];
+    const local = new Date(y, m - 1, d);
+    if (local.getFullYear() === y && local.getMonth() === m - 1 && local.getDate() === d) return local;
+  }
+  const slash = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(text);
+  if (slash) {
+    const [m, d, y] = [Number(slash[1]), Number(slash[2]), Number(slash[3])];
+    const local = new Date(y, m - 1, d);
+    if (local.getFullYear() === y && local.getMonth() === m - 1 && local.getDate() === d) return local;
+  }
+  const named = /\d{4}|\d{1,2}\/\d{1,2}/.test(text) ? new Date(text) : new Date(NaN);
   if (!Number.isNaN(named.getTime())) return named;
   const day = new Date(today);
   day.setDate(day.getDate() + START_IN_DAYS);
@@ -464,11 +486,30 @@ export async function fillText(page: FormRoot, index: number, value: string): Pr
       return;
     }
     await pageOf(page).keyboard.press("Escape").catch(() => undefined);
-    // No calendar to click: type the date the way the box shows one.
-    const monthOnly = await box.evaluate((el) => /^mm[\/.-]yy(yy)?$/i.test(((el as HTMLInputElement).placeholder ?? "").trim())).catch(() => false);
+    // No calendar to click: type the date the way the box's placeholder or pattern asks for one.
+    const hint = await box
+      .evaluate((el) => ({
+        placeholder: ((el as HTMLInputElement).placeholder ?? "").trim(),
+        pattern: ((el as HTMLInputElement).pattern ?? "").trim(),
+      }))
+      .catch(() => ({ placeholder: "", pattern: "" }));
+    const yyyy = String(day.getFullYear());
+    const mm = two(day.getMonth() + 1);
+    const dd = two(day.getDate());
+    const isoMatch = /^yyyy([/.-])mm\1dd$/i.exec(hint.placeholder);
+    const euMatch = /^dd([/.-])mm\1(yyyy|yy)$/i.exec(hint.placeholder);
+    const monthMatch = /^mm([/.-])(yyyy|yy)$/i.exec(hint.placeholder);
+    const usMatch = /^mm([/.-])dd\1(yyyy|yy)$/i.exec(hint.placeholder);
+    const formatted = isoMatch || /^\^?\\d\{4\}-\\d\{2\}-\\d\{2\}/.test(hint.pattern)
+      ? `${yyyy}${isoMatch?.[1] ?? "-"}${mm}${isoMatch?.[1] ?? "-"}${dd}`
+      : euMatch
+        ? `${dd}${euMatch[1]}${mm}${euMatch[1]}${euMatch[2]!.length === 2 ? yyyy.slice(-2) : yyyy}`
+        : monthMatch
+          ? `${mm}${monthMatch[1]}${monthMatch[2]!.length === 2 ? yyyy.slice(-2) : yyyy}`
+          : `${mm}${usMatch?.[1] ?? "/"}${dd}${usMatch?.[1] ?? "/"}${usMatch?.[2]?.length === 2 ? yyyy.slice(-2) : yyyy}`;
     await box.click({ timeout: 3000 });
     await box.fill("");
-    await box.pressSequentially(monthOnly ? `${two(day.getMonth() + 1)}/${day.getFullYear()}` : `${two(day.getMonth() + 1)}/${two(day.getDate())}/${day.getFullYear()}`, { delay: 30 });
+    await box.pressSequentially(formatted, { delay: 30 });
     await box.press("Escape").catch(() => undefined);
     return;
   }
@@ -850,7 +891,7 @@ export async function sendButton(root: FormRoot): Promise<Locator | null> {
 }
 
 /** A cookie banner's button that refuses everything it can. */
-const COOKIE_REFUSE = /^(decline all|reject all|decline|reject|refuse all|refuse|deny all|deny|allow necessary only|only necessary|necessary only|strictly necessary only|use necessary cookies only|accept necessary( cookies)?( only)?|accept only necessary( cookies)?|reject non-essential( cookies)?|decline optional cookies|reject optional cookies|continue without accepting)$/i;
+const COOKIE_REFUSE = /^(decline all( non-necessary( cookies)?)?|reject all( non-necessary( cookies)?)?|decline|reject|refuse all|refuse|deny all|deny|allow necessary only|only necessary|necessary only|strictly necessary only|use necessary cookies only|accept necessary( cookies)?( only)?|accept only necessary( cookies)?|reject non-essential( cookies)?|decline optional cookies|reject optional cookies|continue without accepting)$/i;
 /** In a banner with no refuse button: the button that opens its choices, and the one that saves them untouched. */
 const COOKIE_CHOOSE = /^(manage preferences|manage cookies|manage settings|cookie settings|cookies settings|customi[sz]e|show purposes|preferences)$/i;
 const COOKIE_SAVE = /^(allow selection|save (my )?(preferences|choices|settings)|confirm (my )?choices|save and close|save)$/i;

@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { z } from "zod";
 import type { FilledField } from "../../browser/fill.ts";
 import { privateAsk, type FormBrowser, type PictureGuard } from "../../browser/form-browser.ts";
-import { isPrivateChoice, isPrivateQuestion, questionKey } from "../../browser/match.ts";
+import { isPrivateChoice, isPrivateQuestion, PAY_WORDS, questionKey } from "../../browser/match.ts";
 import { describeCheck, mustClear } from "../../browser/person-check.ts";
 import { companyLimit, MAX_PER_COMPANY } from "../../safety/company-limit.ts";
 import { PROTECTED_ANSWER_KEYS, shareableFields, shareableText, showsPrivate, touchesProtectedTopic, type SharedField } from "../../safety/privacy.ts";
@@ -412,7 +412,7 @@ export const changeFormAnswer = tool({
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
   async run({ job_id, question, answer, remember }, ctx) {
     const job = needJob(ctx, job_id);
-    const pay = /\b(salary|compensation|pay expectations?|desired pay)\b/i.test(question) && !privateAsk(question);
+    const pay = PAY_WORDS.test(question) && !privateAsk(question);
     if (!pay && privateAsk(question)) {
       throw new Refusal('This is a work-authorization or personal question. Tukole answers it only from the user\'s own saved words in their facts file ("Private: form answers"), never from the chat. Ask the user to put their answer there, then fill the form again.');
     }

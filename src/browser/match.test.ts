@@ -565,3 +565,21 @@ test("payroll choices use whole places and refuse ambiguous or unrelated towns",
   assert.equal(placeChoice(["NJ", "NY"], "New York"), 1);
   assert.equal(placeChoice(["York, PA", "New York, NY"], "York"), 0);
 });
+
+test("batch 1b matching: standalone First/Last, standalone Province, geo-IP prefilled address/location, and pay requirements/financial expectations", async () => {
+  const { isOpenQuestion } = await import("./match.ts");
+  // #3 standalone Province -> state
+  assert.equal(key("Province"), "state");
+  // #4 standalone First / Last (Personio)
+  assert.equal(key("First"), "first_name");
+  assert.equal(key("Last"), "last_name");
+  // #5 geo-IP prefilled location / address replaced on initial plan; other prefilled boxes left untouched
+  assert.deepEqual(planField(field("Location", "prefilled")), { action: "fill", answerKey: "location" });
+  assert.deepEqual(planField(field("Address", "prefilled")), { action: "fill", answerKey: "home_address" });
+  assert.equal(planField(field("First Name", "prefilled")).action, "leave");
+  // #10a pay requirements / financial expectations treated as pay (private, never drafted as open essay)
+  assert.equal(isPrivateQuestion("Please share your ANNUAL pay requirements in USD"), true);
+  assert.equal(isPrivateQuestion("What are your financial expectations?"), true);
+  assert.equal(isOpenQuestion({ label: "What are your pay requirements?", kind: "text" }), false);
+  assert.equal(isOpenQuestion({ label: "Financial expectations", kind: "text" }), false);
+});

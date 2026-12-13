@@ -28,6 +28,7 @@ import { BrowserMissing, browserMissing, chromiumInstalled, installChromium, lau
 import {
   applyWords,
   CHOICE_KINDS,
+  PAY_WORDS as PAY,
   chooseOption,
   placeChoice,
   searchTextsFor,
@@ -69,7 +70,6 @@ const POLL_MS = 500;
 const NAVIGATION_TIMEOUT_MS = 30_000;
 const SUBMIT_WAIT_MS = 25_000;
 const TYPED_KINDS = new Set(["text", "email", "tel", "url", "textarea", "prefilled", "number", "date"]);
-const PAY = /\b(salary|compensation|pay expectations?|desired pay)\b/i;
 /** Choices that only a work-authorization or personal question offers: a race, a gender, a veteran or disability status. */
 const PRIVATE_CHOICES =
   /\b(white|asian|black|african american|native hawaiian|pacific islander|american indian|alaska native|two or more races|hispanic|latin[oax]|male|female|man|woman|non-?binary|transgender|veteran|disabilit\w*|citizen\w*|green card|permanent resident)\b/i;
@@ -78,7 +78,7 @@ const OWN_ONLY = "this one comes only from the user's own saved answers in facts
 const PRIVATE_VALUE =
   "the answer itself says something about work authorization, citizenship, a visa or sponsorship, or a personal matter (gender, race, veteran or disability status); Tukole never types such words from the chat. The user writes them into the form themselves, in Tukole's window, if they want them there";
 /** Pay words, wherever they are in a text. */
-const PAY_WORDS = /\b(salary|compensation|pay expectations?|desired pay)\b/gi;
+const PAY_WORDS = new RegExp(PAY.source, "gi");
 /** A plain statement about oneself in a private matter's words ("I am a woman", "I'm Asian", "I served in the Army"). */
 const OWN_STATEMENT =
   /\b(?:i am|i'm|i’m|im|i identify as|identify as)\s+(?:an?\s+)?(?:[\w-]+\s+){0,2}?(?:man|woman|male|female|non-?binary|transgender|white|caucasian|asian|black|african american|hispanic|latin[oaxe]|indigenous|native american|middle eastern|pacific islander|veteran|disabled|citizen|permanent resident)\b|\bserved in the (?:u\.?\s?s\.?\s)?(?:army|navy|air force|marines?|marine corps|coast guard|national guard|space force|military|armed forces|reserves?)\b/i;
@@ -1211,9 +1211,9 @@ export class FormBrowser {
     if (at < 0) return { question, done: false, note: `no single question on the form matches that; the questions are: ${fields.map((f) => f.label).filter(Boolean).join(" | ").slice(0, 1500)}` };
     const field = fields[at]!;
     const plan = planField({ ...field, kind: field.kind === "prefilled" ? "text" : field.kind });
-    // Pay is the one personal question typed here: it is never stored and never guessed, so it reaches a form only
-    // when the user names the figure for this form. A question that mixes pay with anything private is not pay.
-    const pay = PAY.test(field.label) && TYPED_KINDS.has(field.kind) && !privateAsk(field.label);
+    // Pay is the one personal question set here (typed or picked from choices): it is never stored and never guessed, so
+    // it reaches a form only when the user names the figure for this form. Mixed with anything private, it is still refused.
+    const pay = PAY.test(field.label) && (TYPED_KINDS.has(field.kind) || CHOICE_KINDS.has(field.kind)) && !privateAsk(field.label);
     // One box of a tick-box question is judged with its question and its sister boxes: "Which describe you: Asian".
     const list = field.kind === "checkbox" ? lists.find((l) => l.boxes.some((b) => b.index === field.index)) : undefined;
     const ownBox = field.kind === "checkbox" ? field.label.slice(field.label.lastIndexOf(": ") + 1) : "";

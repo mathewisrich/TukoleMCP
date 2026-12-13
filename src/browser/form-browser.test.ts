@@ -350,6 +350,15 @@ before(async () => {
       : url.startsWith("/redraw-read") ? REDRAW("read") : url.startsWith("/redraw-hidden") ? REDRAW("hidden") : url.startsWith("/sierra") ? SENDS_ON_CHANGE
       : url.startsWith("/botwall") ? `<!doctype html><html><head><title>Just a moment...</title></head><body><form id="challenge-form"><div id="challenge-stage">Verify you are human</div></form></body></html>`
       : url.startsWith("/quiet-scripts") ? `<!doctype html><html><head><title>Application</title><script src="/captcha-delivery.com/tags.js"></script><script src="/perimeterx/px.js"></script><script src="/px-captcha/main.js"></script></head><body><form><label for="qn">Full Name</label><input id="qn" name="name" required><button type="submit">Submit application</button></form></body></html>`
+      : url.startsWith("/pay-choices") ? `<!doctype html><html><body><form>
+        <label for="pfn">First Name *</label><input id="pfn" name="first_name" required>
+        <label for="pln">Last Name *</label><input id="pln" name="last_name" required>
+        <label for="pem">Email *</label><input id="pem" type="email" required>
+        <label for="sal">Expected salary *</label><select id="sal" required><option value="">Select...</option><option>$120k - $150k</option><option>$150k - $180k</option></select>
+        <label for="req">Please share your pay requirements</label><input id="req" type="text">
+        <label for="fin">Financial expectations</label><input id="fin" type="text">
+        <label for="mix">Expected salary and visa sponsorship</label><select id="mix"><option value="">Select...</option><option>Yes</option><option>No</option></select>
+        <button type="submit">Submit application</button></form></body></html>`
       : null;
     if (page === null) return void res.writeHead(404).end();
     res.writeHead(200, { "content-type": "text/html" }).end(page);
@@ -389,6 +398,7 @@ before(async () => {
       listing("Upload Clerk", `${base}/upload-500`, "Whiskey Uploads"),
       listing("Botwall Clerk", `${base}/botwall`, "Xray Botwall"),
       listing("Quiet Scripts Clerk", `${base}/quiet-scripts`, "Yankee Quiet Protection"),
+      listing("Pay Choices Clerk", `${base}/pay-choices`, "Zulu Pay Choices"),
     ],
     postings: { [`${base}/job`]: "We build models in Python. Requirements: Python, Go.", [`${base}/robot`]: "We build models." },
   };
@@ -829,4 +839,24 @@ test("a bot wall on the page is reported as a robot check the user must clear, n
   assert.ok(quietFilled.ok, quietFilled.text);
   assert.equal(quietFilled.body["form_found"], true, quietFilled.text);
   assert.deepEqual(quietFilled.body["checks_the_user_must_clear"], [], quietFilled.text);
+});
+
+test("pay questions work on choice lists and cover pay requirements & financial expectations, without opening mixed visa questions", { skip: NO_BROWSER, timeout: 120_000 }, async () => {
+  const found = await call("find_jobs", { companies: ["Zulu Pay Choices"] });
+  const jobId = found.body["jobs"][0]["id"] as number;
+  const filled = await call("fill_application", { job_id: jobId });
+  assert.ok(filled.ok && filled.body["form_found"] === true, filled.text);
+
+  const sal = await call("change_form_answer", { job_id: jobId, question: "Expected salary", answer: "$150k - $180k" });
+  assert.ok(sal.ok && sal.body["done"] === true, sal.text);
+
+  const req = await call("change_form_answer", { job_id: jobId, question: "pay requirements", answer: "$160k" });
+  assert.ok(req.ok && req.body["done"] === true && req.body["remembered_for_later_forms"] === false, req.text);
+
+  const fin = await call("change_form_answer", { job_id: jobId, question: "Financial expectations", answer: "$165k" });
+  assert.ok(fin.ok && fin.body["done"] === true && fin.body["remembered_for_later_forms"] === false, fin.text);
+
+  const mix = await call("change_form_answer", { job_id: jobId, question: "Expected salary and visa sponsorship", answer: "No" });
+  assert.equal(mix.ok, false, mix.text);
+  assert.match(mix.text, /work-authorization or personal question/);
 });

@@ -220,3 +220,63 @@ test("on a page that is not a job system Tukole knows, the private answers are l
     await browser.close();
   }
 });
+
+test("batch 1b: dayFor parses YYYY-MM-DD in local time and fillText respects yyyy-mm-dd / dd/mm/yyyy / mm/yyyy placeholders", { skip: NO_BROWSER }, async () => {
+  const { dayFor, fillText } = await import("./forms.ts");
+  const d = dayFor("2026-03-01", new Date(2026, 0, 1));
+  assert.deepEqual([d.getFullYear(), d.getMonth(), d.getDate()], [2026, 2, 1]);
+
+  const browser = await launchChromium();
+  try {
+    const page = await browser.newPage();
+    await page.route("**/*", (route) => route.abort());
+    await page.setContent(`<!doctype html><form>
+      <label for="d1">Start ISO</label><input id="d1" class="datepicker" placeholder="yyyy-mm-dd">
+      <label for="d2">Start EU</label><input id="d2" class="datepicker" placeholder="dd/mm/yyyy">
+      <label for="d3">Start US</label><input id="d3" class="datepicker" placeholder="mm/dd/yyyy">
+      <label for="d4">Start Month</label><input id="d4" class="datepicker" placeholder="mm/yyyy">
+    </form>`);
+    const fields = await readFields(page);
+    for (const f of fields) await fillText(page, f.index, "2026-03-01");
+    assert.deepEqual(
+      await Promise.all(["#d1", "#d2", "#d3", "#d4"].map((s) => page.inputValue(s))),
+      ["2026-03-01", "01/03/2026", "03/01/2026", "03/2026"],
+    );
+  } finally {
+    await browser.close();
+  }
+});
+
+test("batch 1b: Teamtailor cookie decline, BambooHR file-input label, Personio header language switcher & * (required)", { skip: NO_BROWSER }, async () => {
+  const { refuseCookies } = await import("./forms.ts");
+  const { resumeField } = await import("./match.ts");
+  const browser = await launchChromium();
+  try {
+    const page = await browser.newPage();
+    await page.route("**/*", (route) => route.abort());
+    await page.setContent(`<!doctype html>
+      <dialog id="cookie-alert" open aria-label="Cookies">
+        <button type="button" onclick="this.closest('dialog').removeAttribute('open');window.__declined=true">Decline all non-necessary cookies</button>
+        <button type="button" onclick="document.getElementById('cookie-prefs').showModal()">Cookie preferences</button>
+      </dialog>
+      <dialog id="cookie-prefs"><p>Preferences</p></dialog>
+      <header><div class="language-selector"><button type="button" role="combobox" aria-label="Select language, current: English">English</button></div></header>
+      <form>
+        <label for="em">Email<span aria-hidden="true">*</span><span> (required)</span></label><input id="em" type="email">
+        <fieldset><legend>Resume</legend><input id="res" type="file" aria-label="file-input" required></fieldset>
+      </form>`);
+    const refused = await refuseCookies(page);
+    assert.equal(refused, "Decline all non-necessary cookies");
+    assert.equal(await page.evaluate(() => (window as any).__declined === true && !document.getElementById("cookie-prefs")!.hasAttribute("open")), true);
+
+    const fields = await readFields(page);
+    assert.equal(fields.some((f) => /select language/i.test(f.label)), false, "header language switcher ignored");
+    const email = fields.find((f) => f.kind === "email");
+    assert.equal(email?.label, "Email");
+    assert.equal(email?.required, true);
+    const resume = resumeField(fields);
+    assert.equal(resume?.label, "Resume");
+  } finally {
+    await browser.close();
+  }
+});

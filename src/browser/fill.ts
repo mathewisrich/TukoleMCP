@@ -116,7 +116,7 @@ export const unknownSiteNote = (site: string): string =>
   `not put in: the form is on ${site || "a page with no address of its own"}, which is not a job system Tukole knows, so your home address and private answers are left for you; put them in yourself, in Tukole's window, only if you trust the site`;
 
 /** Fields that take typing. A number box ("Start date year", "Years of experience") and a date box are among them. */
-const TYPED = new Set(["text", "email", "tel", "url", "textarea", "number", "date"]);
+const TYPED = new Set(["text", "email", "tel", "url", "textarea", "number", "date", "prefilled"]);
 
 /**
  * In one entry of an education or work list, only these saved answers are used, and only in the first
@@ -395,6 +395,10 @@ async function fillHeld(
     }
     const answer = answers.get(plan.answerKey);
     if (!answer || answer.value === "") {
+      if (field.kind === "prefilled") {
+        leave("already has something typed in; left as it is", plan.answerKey);
+        continue;
+      }
       // No saved detail, but the user may have answered this very question on an earlier form.
       const before = sensitive || inEntry ? undefined : remembered.get(questionKey(field.label));
       if (before !== undefined && TYPED.has(field.kind)) {

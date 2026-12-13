@@ -345,3 +345,27 @@ test("the first school's month and year go into the first education entry only",
     await browser.close();
   }
 });
+
+test("first fill replaces a site's geo-IP prefill in location and address while keeping other prefilled fields", { skip: NO_BROWSER }, async () => {
+  const browser = await launchChromium();
+  try {
+    const page = await browser.newPage();
+    await page.route("**/*", (route) => route.abort());
+    await page.setContent(`<form action="https://example.invalid/apply" method="post">
+      <label for="fn">First name</label><input id="fn" value="Preset First">
+      <label for="loc">Location</label><input id="loc" value="Cleveland, United States of America">
+      <label for="addr">Address</label><input id="addr" value="999 GeoIP Ave">
+    </form>`);
+    const answers = new Map([
+      ...ANSWERS,
+      ["first_name", { label: "First name", value: "Test" }],
+      ["home_address", { label: "Address", value: "100 Example Street" }],
+    ]);
+    await fillForm(page, await readFields(page), answers, new Map());
+    assert.equal(await page.inputValue("#fn"), "Preset First", "non-geo prefill untouched");
+    assert.equal(await page.inputValue("#loc"), "Austin, TX", "geo-IP location replaced");
+    assert.equal(await page.inputValue("#addr"), "100 Example Street", "geo-IP address replaced");
+  } finally {
+    await browser.close();
+  }
+});
