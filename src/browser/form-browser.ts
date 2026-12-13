@@ -1054,8 +1054,10 @@ export class FormBrowser {
     })();
     const known = jobSystemAt(root.url(), this.options.jobSystemHosts) !== null;
     const limits = { jobInUS: jobInUS(job.location ?? ""), privateKeys, ...(known ? {} : { unknownSite: site }) };
-    // A refresh is a review of the same draft. Keep manual selections, including deliberately cleared
-    // answers and unchecked boxes. Only new questions and a missing approved attachment need filling.
+    // A refresh is a review of the same draft. Whatever is in a box stays: the user may have set it by hand.
+    // An empty box is filled again, since a page that re-draws itself can wipe answers and a fact saved since
+    // can answer a question left before. The one exception is an optional box Tukole ticked that is now
+    // unticked: that is the user saying no.
     const keep = new Set<number>();
     const preserved: FilledField[] = [];
     if (previous) {
@@ -1063,7 +1065,8 @@ export class FormBrowser {
       for (const field of fields) {
         const prior = previous.report.find((line) => line.label === field.label && line.kind === field.kind);
         const present = values.get(field.index) != null;
-        if (!present && (!prior || (field.kind === "file" && resumePath))) continue;
+        const unticked = !present && field.kind === "checkbox" && !field.required && prior?.action === "filled";
+        if (!present && !unticked) continue;
         keep.add(field.index);
         if (field.kind === "file" && present && prior?.action === "filled") {
           preserved.push(prior);
@@ -1073,7 +1076,7 @@ export class FormBrowser {
           label: field.label, kind: field.kind, required: field.required, answerKey: prior?.answerKey ?? null,
           sensitive: prior?.sensitive === true || privateAsk(field.label, field.options),
           action: present ? "filled" : "needs_you", ask: !present && (prior?.ask ?? false),
-          note: present ? "kept the answer in the window" : "left as it is in the window",
+          note: present ? "kept the answer in the window" : "left unticked, as it is in the window",
         });
       }
     }
