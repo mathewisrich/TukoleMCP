@@ -59,7 +59,14 @@ class FakeBrowser {
     return { found: true, url: `https://jobs.example.com/${job.id}`, report, checks: this.checks, followed: [], note: "filled", state: this.state };
   }
   async screenshot(jobId: number, file: string): Promise<string | null> {
-    return this.open.has(jobId) ? file : null;
+    if (!this.open.has(jobId)) return null;
+    // A real PNG header (1280 by 900), so a picture that went into the chat would be found by its type.
+    const head = Buffer.alloc(33);
+    Buffer.from("89504e470d0a1a0a0000000d49484452", "hex").copy(head, 0);
+    head.writeUInt32BE(1280, 16);
+    head.writeUInt32BE(900, 20);
+    await writeFile(file, head);
+    return file;
   }
   form(jobId: number): { state: number; found: boolean } | null {
     const state = this.open.get(jobId);
@@ -380,6 +387,11 @@ test("fill: private answers are typed but never shown, and the picture is only a
   assert.match(filled.body["picture_of_the_form"], /\.png$/);
   assert.doesNotMatch(filled.text, /SENTINEL/);
   assert.match(filled.text, /held back/);
+  // The filled form's picture holds the user's answers: it stays a path and never goes into the chat as an image.
+  const again = await client.callTool({ name: "fill_application", arguments: { job_id: 1 } });
+  const picture = String((JSON.parse((again.content as { text: string }[])[0]!.text) as Record<string, unknown>)["picture_of_the_form"]);
+  assert.equal(statSync(picture).size, 33, "the fake saved a real PNG header");
+  assert.deepEqual((again.content as { type: string }[]).map((c) => c.type), ["text"]);
 });
 
 test("change_form_answer refuses work-authorization questions and remembers ordinary ones", async () => {
@@ -615,8 +627,8 @@ test("draft_outreach: a title can name the blocked company, and a claim about th
 
 test("no private value reached any tool result", () => {
   for (const text of seen) assert.doesNotMatch(text, /SENTINEL/);
-  // And the pictures are only paths on this machine: names are claimed as empty files, and the fake saved nothing in them.
-  for (const file of readdirSync(home.formsDir)) assert.equal(statSync(path.join(home.formsDir, file)).size, 0, file);
+  // And the pictures are only paths on this machine: names are claimed as empty files, and the fake saved only a bare PNG header in them.
+  for (const file of readdirSync(home.formsDir)) assert.ok([0, 33].includes(statSync(path.join(home.formsDir, file)).size), file);
 });
 
 test("a resume's picture and a page with no form go into the chat as images; a filled form's picture never does", async () => {
