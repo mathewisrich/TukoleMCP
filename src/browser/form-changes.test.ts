@@ -69,6 +69,14 @@ test("after the press the wire decides first: a refusal, a lost answer and a sen
   // A send by GET leaves no request to read: with the form gone, only a marked box or an alert says it did not go in.
   assert.deepEqual(afterPress({ ...base, wrote: false, answer: undefined, moved: true, formGone: true, newLines: ["Please try again later."] }).problems, []);
   assert.deepEqual(afterPress({ ...base, wrote: false, answer: undefined, moved: true, formGone: true, marked: ["Something went wrong, please try again later"] }).problems, ["Something went wrong, please try again later"]);
+  // The form gone, or shown again under other words, and the page says in a plain sentence that the application could
+  // not be submitted: it did not go in. A loose line ("Something went wrong") alone still does not decide it.
+  for (const line of ["We could not submit your application. Please try again.", "Your application could not be submitted. Please check the answers below."]) {
+    assert.deepEqual(afterPress({ ...base, answer: 200, moved: true, formGone: true, newLines: ["Something went wrong", line] }).problems, [line], line);
+  }
+  assert.deepEqual(afterPress({ ...base, answer: 200, moved: true, formGone: true, newLines: ["Something went wrong", "If your application could not be submitted, contact us."] }).problems, []);
+  // A send by GET whose own answer is 404 at the form's target: turned down.
+  assert.ok(afterPress({ ...base, answer: 404, moved: true, formGone: true, newLines: ["Not Found"] }).problems.length > 0);
   // Under 400 with the form still there: the words decide.
   assert.deepEqual(afterPress({ ...base, answer: 200, newLines: ["Your session has expired."] }).problems, ["Your session has expired."]);
   assert.deepEqual(afterPress({ ...base, answer: 200, newLines: ["We have your details."] }).problems, []);

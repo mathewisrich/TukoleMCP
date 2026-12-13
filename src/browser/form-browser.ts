@@ -524,6 +524,36 @@ export function denies(text: string): boolean {
     .some((sentence) => !sentence.endsWith("?") && !/^if\b/i.test(sentence) && DENIED.test(sentence));
 }
 
+/**
+ * Words that say this application itself did not go in, as a page that replaces the form says it: "We could not submit
+ * your application", "Your application could not be submitted", "Submission failed". Narrower than DENIED: a receipt's
+ * footer ("Having trouble? Try again later") does not match.
+ */
+const NOT_SUBMITTED = new RegExp(
+  [
+    String.raw`\b(?:application|submission|form)\b[^.!?]{0,40}?\b(?:could ?n['’]?t|could not|cannot|can['’]t|was ?n['’]?t|was not|has ?n['’]?t|has not|is ?n['’]?t|is not|did ?n['’]?t|did not|were not|not)\b(?: (?:be|been|yet))* (?:submitted|sent|received|processed|saved|accepted|go through)\b`,
+    String.raw`\b(?:could ?n['’]?t|could not|cannot|can['’]t|unable to|not able to|failed to) (?:submit|send|process) (?:your|the|this|my) (?:application|submission|form)\b`,
+    String.raw`\b(?:submission|application) (?:has )?failed\b|\bnothing was sent\b`,
+  ].join("|"),
+  "i",
+);
+/** A line says this application did not go in, in a sentence that is neither a question nor a condition. */
+export function deniesApplication(text: string): boolean {
+  return text
+    .split(/(?<=[.!?])\s+/)
+    .map((sentence) => sentence.trim())
+    .some((sentence) => !sentence.endsWith("?") && !/^if\b/i.test(sentence) && NOT_SUBMITTED.test(sentence));
+}
+
+/** The answers a form sent by GET carries in its address, as text; a malformed one as it stands. */
+function queryText(url: string): string {
+  try {
+    return [...new URL(url).searchParams.values()].join("&");
+  } catch {
+    return url;
+  }
+}
+
 /** Words that say a box was answered wrongly: "This field is required", "Please enter a valid email". */
 const FIELD_WRONG = /\b(?:is required|are required|required field|invalid|not valid|please (?:enter|select|provide|correct|fix|fill|upload|attach|complete))\b/i;
 /** A class that marks an error as a whole word ("error", "has-error", "field-error"), not "ErrorBoundary" or "no-error". */
@@ -570,8 +600,9 @@ async function problemsOn(root: FormRoot): Promise<string[]> {
  * - The application answered 4xx, or 503 (the server says it did not handle it): turned down.
  * - Answered 500, 502, 504 and the like, or not at all: the site may have saved it before failing (RFC 9110 9.2.2), so
  *   it is not confirmed (lost), never turned down; it counts toward the company's two and is not pressed again.
- * - Answered under 400 with the form no longer on the page: it went. A new alert or status box that denies the send
- *   still counts; a line of page text (a footer's "try again later") does not.
+ * - Answered under 400 with the form no longer on the page: it went, unless a new alert or status box denies the send,
+ *   or the page says in a plain sentence that the application could not be submitted. A loose line of page text (a
+ *   footer's "try again later") does not count.
  * - Answered under 400 with the form still there, or no single request to read: the words decide.
  */
 export function afterPress(seen: {
@@ -592,9 +623,9 @@ export function afterPress(seen: {
   // A 5xx may come after the site saved it: a 503 too, which a platform's router answers while the app keeps working.
   if (answer !== undefined && answer >= 500) return { problems: [], lost: answer };
   if (answer !== undefined && answer >= 400) return { problems: words.length > 0 ? words : [`the site turned the application down (it answered ${answer})`], lost: null };
-  // The form is gone (an ordinary post, or a send by GET that left no request to read): only a marked box or an alert
-  // that denies the send says it did not go in, never a footer line on the page that follows.
-  if (formGone) return { problems: marked.filter(denies), lost: null };
+  // The form is gone, or shown again under other words: a marked box or an alert that denies the send, or a sentence that
+  // says this application could not be submitted, says it did not go in; a footer line on the page that follows does not.
+  if (formGone) return { problems: [...new Set([...marked.filter(denies), ...newLines.filter(deniesApplication)])], lost: null };
   return { problems: words, lost: null };
 }
 
@@ -1250,9 +1281,19 @@ export class FormBrowser {
         return url;
       }
     };
+    // A form sent by GET loads its target in the form's own frame with the answers in the query: that load is the
+    // application, and its answer (a 404 at the target) says whether it was taken.
+    const sendsByGet = (request: WireRequest): boolean => {
+      if (request.method() !== "GET" || !request.isNavigationRequest() || request.frame() !== formFrame || target === null) return false;
+      try {
+        return new URL(request.url()).search.length > 1 && place(request.url()) === place(target);
+      } catch {
+        return false;
+      }
+    };
     const watch = (request: WireRequest): void => {
-      if (!["POST", "PUT", "PATCH"].includes(request.method())) return;
-      const body = (request.postData() ?? "").toLowerCase();
+      if (!["POST", "PUT", "PATCH"].includes(request.method()) && !sendsByGet(request)) return;
+      const body = (request.method() === "GET" ? queryText(request.url()) : (request.postData() ?? "")).toLowerCase();
       const entry: Write = {
         request,
         status: null,
