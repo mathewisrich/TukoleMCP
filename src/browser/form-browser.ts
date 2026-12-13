@@ -34,6 +34,7 @@ import {
   placeChoice,
   searchTextsFor,
   fieldFor,
+  isPasswordField,
   isPrivateAsk,
   isPrivateChoice,
   isPersonCheck,
@@ -42,6 +43,7 @@ import {
   KEPT_EMPTY,
   keptEmpty,
   looksLikeApplication,
+  PASSWORD_LEFT,
   PERSON_CHECK_LEFT,
   planField,
   resumeField,
@@ -798,6 +800,8 @@ export interface FillOutcome {
   found: boolean;
   /** True when an open application page moved to a thank-you or confirmation page (e.g. submitted by hand). */
   alreadySubmitted?: boolean;
+  /** True when the page marks this job as closed / no longer accepting applications, so nothing was typed. */
+  closed?: boolean;
   url: string;
   report: FilledField[];
   checks: PersonCheck[];
@@ -854,6 +858,49 @@ async function uncheckedPersonBoxes(root: FormRoot): Promise<string[] | null> {
 }
 
 const ACCOUNT_NOTE = "This application needs an account. Sign in on the employer's site to continue.";
+const CLOSED_NOTE = "This job is closed and no longer accepting applications, so nothing was typed.";
+
+/**
+ * Whole-sentence markers that this posting itself is closed ("This job is closed and is no longer accepting
+ * applications.", "We are no longer accepting applications for this role.", "Job closed."). Anchored to whole
+ * sentences so sidebars like "Similar jobs: Data Analyst (this position has been filled)." or conditional notes
+ * ("If this job is closed, check back later.") never block an open form.
+ */
+const CLOSED_LEAD = String.raw`(?:(?:sorry|unfortunately|note|notice|attention|update)[,.:!\s]+)*`;
+const CLOSED_POSTING = new RegExp(
+  String.raw`^${CLOSED_LEAD}(?:` +
+    [
+      String.raw`(?:this|the)\s+(?:job|position|role|posting|opening|vacancy|requisition|application)\s+(?:is|has been)\s+(?:now\s+)?(?:closed|filled|expired|archived|no longer (?:open|available|accepting|taking))[^.!?]{0,120}`,
+      String.raw`(?:this|the)\s+(?:job|position|role|posting|opening|vacancy|requisition)\s+has\s+(?:closed|expired|been filled)[^.!?]{0,80}`,
+      String.raw`(?:we(?:'re|’re| are)\s+|this (?:job|position|role|posting|opening|company)\s+is\s+)?no longer (?:accepting|taking)\s+(?:applications|candidates|submissions)(?:\s+for\s+this\s+(?:job|position|role|posting|opening|vacancy))?[^.!?]{0,80}`,
+      String.raw`applications?\s+(?:for\s+(?:this|the)\s+(?:job|position|role|posting|opening|vacancy)\s+)?(?:are|have)\s+(?:now\s+)?(?:closed|no longer (?:being )?accepted)[^.!?]{0,80}`,
+      String.raw`(?:job|position|role|posting|opening|vacancy|application)\s+(?:is\s+)?(?:closed|expired|filled|no longer available|no longer open)`,
+    ].join("|") +
+    String.raw`)[.!]*$`,
+  "i",
+);
+
+/** Whether visible page text marks this job posting as closed. */
+export function looksClosed(text: string): boolean {
+  for (const rawLine of text.split(/\n+/)) {
+    const line = rawLine.replace(/\s+/g, " ").trim();
+    if (!line || line.length > 300) continue;
+    for (const rawSentence of line.split(/(?<=[.!?])\s+/)) {
+      const sentence = rawSentence.trim();
+      if (!sentence || sentence.endsWith("?") || /^(?:if|when|once|should|in case|unless)\b/i.test(sentence)) continue;
+      if (CLOSED_POSTING.test(sentence)) return true;
+    }
+  }
+  return false;
+}
+
+/** Checks visible body text (innerText skips display:none / visibility:hidden templates) on every frame. */
+async function closedPosting(page: Page): Promise<boolean> {
+  const texts = await Promise.all(
+    page.frames().map((frame) => frame.evaluate(() => document.body?.innerText ?? "").catch(() => "")),
+  );
+  return texts.some((t) => looksClosed(t));
+}
 
 /**
  * Whether the approved resume file Tukole attached earlier is still on the form: present in any file input
@@ -1134,10 +1181,17 @@ export class FormBrowser {
       throw new WindowMoved("The application is no longer visible on this page. Call fill_application again to open the application fresh.");
     }
     const followed: string[] = [];
+    let closed = await closedPosting(page);
+    if (closed) {
+      this.forms.delete(job.id);
+      const url = page.url();
+      await page.close().catch(() => undefined);
+      return { found: false, closed: true, url, report: [], checks: [], followed, note: CLOSED_NOTE, state: ++this.stateCounter, ...held() };
+    }
     // The ways in pressed so far, by page and words: one that led nowhere is not pressed again (it could send something each time).
     const pressed = new Set<string>();
     let sendButton: string | null = null;
-    for (let hop = 0; !found && !account && hop < 3; hop++) {
+    for (let hop = 0; !found && !account && !closed && hop < 3; hop++) {
       // A cookie banner drawn over the page swallows the click on the way in: it is refused (never accepted) first.
       if (hop === 0) await refuseCookies(page).catch(() => "");
       let chosen: { way: WayIn; kind: WayKind; root: FormRoot } | null = null;
@@ -1167,9 +1221,17 @@ export class FormBrowser {
       await sleep(1500);
       checkAddress(page.url(), this.options.allowLocal);
       seen.push(...(await pageTexts(page)));
+      closed = await closedPosting(page);
+      if (closed) break;
       found = await applicationOn();
     }
     this.stateCounter++;
+    if (closed) {
+      this.forms.delete(job.id);
+      const url = page.url();
+      await page.close().catch(() => undefined);
+      return { found: false, closed: true, url, report: [], checks: [], followed, note: CLOSED_NOTE, state: this.stateCounter, ...held() };
+    }
     if (!found) {
       const checks = await personChecks(page).catch(() => []);
       const waiting = mustClear(checks);
@@ -1203,28 +1265,33 @@ export class FormBrowser {
     // unticked: that is the user saying no.
     const keep = new Set<number>();
     const preserved: FilledField[] = [];
+    const alreadyFilledKeys = new Set<string>();
+    const sameKind = (a: string, b: string): boolean => a === b || (a === "prefilled" && b === "text") || (a === "text" && b === "prefilled");
     if (previous) {
       const values = await valuesOf(root, fields.map((field) => field.index));
       for (const field of fields) {
-        const prior = previous.report.find((line) => line.label === field.label && line.kind === field.kind);
+        const prior = previous.report.find((line) => line.label === field.label && sameKind(line.kind, field.kind));
         const present = values.get(field.index) != null;
         const unticked = !present && field.kind === "checkbox" && !field.required && prior?.action === "filled";
         if (!present && !unticked) continue;
         keep.add(field.index);
+        const planned = present ? planField({ ...field, kind: field.kind === "prefilled" ? "text" : field.kind }, { inUS: limits.jobInUS }) : null;
+        const key = prior?.answerKey ?? (planned?.action === "fill" ? planned.answerKey : null);
+        if (present && key) alreadyFilledKeys.add(key);
         if (field.kind === "file" && present && prior?.action === "filled") {
           const sameFile = !previous.resumeAttached || (await fileStillAttached(root, previous.resumeAttached));
           preserved.push(sameFile ? prior : { ...prior, note: "kept the answer in the window" });
           continue;
         }
         preserved.push({
-          label: field.label, kind: field.kind, required: field.required, answerKey: prior?.answerKey ?? null,
+          label: field.label, kind: field.kind, required: field.required, answerKey: key,
           sensitive: prior?.sensitive === true || privateAsk(field.label, field.options),
           action: present ? "filled" : "needs_you", ask: !present && (prior?.ask ?? false),
           note: present ? "kept the answer in the window" : "left unticked, as it is in the window",
         });
       }
     }
-    const newlyFilled = await fillForm(root, fields.filter((field) => !keep.has(field.index)), answers, remembered, signal, resumePath, limits);
+    const newlyFilled = await fillForm(root, fields.filter((field) => !keep.has(field.index)), answers, remembered, signal, resumePath, { ...limits, alreadyFilledKeys });
     const report = [...preserved, ...newlyFilled];
     // An answer can make the form show a further question. Look again, and fill only what was not there before.
     for (let pass = 0; pass < 2; pass++) {
@@ -1234,7 +1301,8 @@ export class FormBrowser {
       const done = new Set(tickLists(again).filter((list) => seen.has(list.question)).flatMap((list) => list.boxes.map((b) => b.index)));
       const extra = again.filter((f) => f.label !== "" && !seen.has(f.label) && !done.has(f.index));
       if (extra.length === 0) break;
-      report.push(...(await fillForm(root, extra, answers, remembered, signal, null, limits)));
+      const filledKeys = new Set(report.filter((f) => f.action === "filled" && f.answerKey !== null).map((f) => f.answerKey!));
+      report.push(...(await fillForm(root, extra, answers, remembered, signal, null, { ...limits, alreadyFilledKeys: filledKeys })));
     }
     const checks = await personChecks(page).catch(() => []);
     const personBoxes = (await uncheckedPersonBoxes(root)) ?? [];
@@ -1376,6 +1444,7 @@ export class FormBrowser {
       (CHOICE_KINDS.has(field.kind) && isPrivateChoice(answer));
     if (keptEmpty(field)) return { question: field.label, done: false, note: KEPT_EMPTY };
     if (isPersonCheck(field)) return { question: field.label, done: false, note: PERSON_CHECK_LEFT };
+    if (isPasswordField(field)) return { question: field.label, done: false, note: PASSWORD_LEFT };
     if (own && !pay) return { question: field.label, done: false, note: OWN_ONLY };
     // An ordinary box still never takes private words from the chat ("I am a US citizen and a veteran").
     if (!pay && (TYPED_KINDS.has(field.kind) || field.kind === "combobox") && privateAnswer(answer)) return { question: field.label, done: false, note: PRIVATE_VALUE };

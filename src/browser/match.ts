@@ -49,7 +49,7 @@ const RULES: readonly (readonly [key: string, pattern: RegExp])[] = [
   ["linkedin", /linkedin/],
   ["github", /github/],
   ["website", /^(?!other\b).*\b(website|portfolio|personal (site|url))\b/],
-  ["employed_before", /\b(ever|previously|formerly|before) (been )?(employed|worked)\b|\bpreviously been employed\b|\b(are|were) you (currently |ever )?(a |an )?(current |former )?[\w .&'-]{0,40}\bemployee\b|\bcurrent employee (with|of|at)\b|\bworked (for|at) [\w .&'-]{2,40} before\b/],
+  ["employed_before", /\b(ever|previously|formerly|before) (been )?(employed|worked)\b|\bpreviously been employed\b|\b(are|were) you (currently |ever |formerly |previously )?(a|an) (current |former )?(?:[\w.&'-]+ ){0,4}employee\b|\bcurrent employee (with|of|at)\b|\bworked (for|at) [\w .&'-]{2,40} before\b/],
   ["country", /^country$|country (of residence|where you (currently )?(reside|live))|country (in which|where) you (currently )?(reside|live)|select the country where you/],
   ["current_company", /current (or (previous|most recent) )?(employer|company)|most recent (employer|company)|^(employer|company)( name)?$/],
   ["current_title", /current (or (previous|most recent) )?(job )?title|most recent (job )?title|^(job )?title$/],
@@ -276,6 +276,39 @@ export function isPersonCheck(field: { label: string; name?: string }): boolean 
 /** Why a check that a person is there is left. */
 export const PERSON_CHECK_LEFT =
   "a check that a person is there; only you clear it, in Tukole's window (fill the form again with visible: true). Tukole never ticks, types or solves it";
+
+/** Password or passcode boxes: never filled, never remembered, and never typed into from chat. */
+const PASSWORD_LABEL = /\b(?:pass ?word|passcode|passphrase)\b/i;
+export function isPasswordField(field: { label: string; kind?: string }): boolean {
+  return field.kind === "password" || PASSWORD_LABEL.test(field.label);
+}
+export const PASSWORD_LEFT = "a password or passcode box; Tukole never types into one, so this one is yours in Tukole's window";
+
+/** Signature, initials, or "type your full name to sign/attest/certify" (including BambooHR's "[FULL NAME] below"). */
+const SIGNATURE_LABEL = new RegExp(
+  [
+    String.raw`\b(?:e-?|electronic |digital |applicant |candidate |your )?signature\b`,
+    String.raw`\binitials\b|^(?:applicant |candidate |your )?initial(?:\s+here)?$`,
+    String.raw`\bsign here\b|\bsign your (?:full |legal )?name\b`,
+    String.raw`\b(?:type|enter|write|sign)(?:\s+in)?\s+(?:your\s+)?(?:\[?\s*(?:full|legal|full legal)\s+name\s*\]?|name)\b[^?]{0,60}\b(?:to\s+)?(?:sign|attest|certify|confirm|acknowledge|agree)\b`,
+    String.raw`\b(?:sign|attest|certify)\b[^?]{0,50}\b(?:your\s+)?(?:full |legal )?name\b`,
+    String.raw`\b(?:please\s+)?(?:type|enter|write)\s+(?:your\s+)?\[?\s*(?:full|legal|full legal)\s+name\s*\]?\s+below\b`,
+  ].join("|"),
+  "i",
+);
+export function isSignatureField(field: { label: string }): boolean {
+  return SIGNATURE_LABEL.test(field.label.replace(/\s+/g, " ").trim());
+}
+export const SIGNATURE_LEFT = "a signature, initials or attestation box; signing is your own act, so Tukole leaves it for you";
+
+/** Secondary / alternate / other contact boxes never copy primary email or phone. */
+const SECONDARY_CONTACT = /\b(?:alternate|alternative|alt|secondary|second|2nd|other|additional|backup|another)\b/;
+export const SECONDARY_CONTACT_LEFT = "asks for an alternate, secondary or other email or phone, not your primary one; left for you";
+/** Referral questions never take employed_before or another company's remembered referral. */
+const REFERRAL_ASK = /\b(?:referr(?:ed|al|er|ing)|who referred)\b/;
+const NOT_EMPLOYED_BEFORE = /\b(?:referr\w*|referred|referral|relat(?:ed|ives?)|family|spouse|friend|acquaint\w*|contacted|introduced|recommended|know)\b/;
+export const REFERRAL_LEFT = "a referral question; yours to answer";
+const NON_PHONE = /\bmobile (apps?|applications?|engineer\w*|develop\w*|platforms?|devices?|features?|experience|teams?|products?|games?|web|first)\b|\bcell (biology|culture|line|therapy|types?)\b/;
 /** Words that make a question about a name ask how to say it, not what it is. */
 const PRONOUNCE = /\bpronunciation\b|\bpronounce\b|\bphonetic/;
 /** "Start date month", "End date year", "Graduation year": one part of a school entry's dates. */
@@ -320,6 +353,10 @@ export function planField(field: FormField, job: JobFacts = {}): FieldPlan {
   if (keptEmpty(field)) return { action: "leave", reason: KEPT_EMPTY };
   // A check that a person is there is the user's alone: never ticked, typed, remembered or asked of a model.
   if (isPersonCheck(field)) return { action: "leave", reason: PERSON_CHECK_LEFT };
+  // Never type into a password or passcode box, whatever else its label says.
+  if (isPasswordField(field)) return { action: "leave", reason: isPrivateAsk(field.label, field.options) ? PRIVATE_BOX : PASSWORD_LEFT };
+  // Signing, initials, and name-to-sign / attest boxes are the user's own act: never filled or remembered.
+  if (isSignatureField(field)) return { action: "leave", reason: SIGNATURE_LEFT };
   const plan = planByWords(field, job);
   // The user's own work-authorization, citizenship and personal answers are used only on a
   // plainly worded question with exactly one matching choice. A box that takes typing has no choices,
@@ -399,7 +436,10 @@ function ruleKeyFor(field: FormField, label: string): string | null {
     if (/name/.test(key) && PRONOUNCE.test(label)) continue;
     // "Have you worked here before?" takes the standing Yes or No only from a list of choices. A box asking
     // a former employee to give their employee ID, or to say when or where, is not that question.
-    if (key === "employed_before" && (!CHOICE_KINDS.has(field.kind) || /\b(provide|enter|list|give|share|specify|which|when|where)\b|\b(e?id|number)\b/.test(label))) continue;
+    // Referral and relationship questions ("Were you referred by a current employee?") never take employed_before.
+    if (key === "employed_before" && (!CHOICE_KINDS.has(field.kind) || NOT_EMPLOYED_BEFORE.test(label) || /\b(provide|enter|list|give|share|specify|which|when|where)\b|\b(e?id|number)\b/.test(label))) continue;
+    // Alternate, secondary or other email/phone boxes never copy the user's primary email or phone.
+    if ((key === "email" || key === "phone") && SECONDARY_CONTACT.test(label)) continue;
     // A link goes into a box that asks for one: a short label ("GitHub", "LinkedIn Profile") or one that asks
     // for the address. A long question that names GitHub ("share your open-source work with links") is not one.
     if (LINK_KEYS.has(key) && label.length > 40 && !/\burl\b|\blink to\b|\blink (for|of)\b|\bprofile link\b|\b(web )?address of\b/.test(label)) continue;
@@ -410,7 +450,7 @@ function ruleKeyFor(field: FormField, label: string): string | null {
     if (/\b(referr\w+|referred|references?|recruiter|manager|supervisor|emergency contact|their (full )?name|who (told|referred))\b/.test(label) && /name|email|phone|linkedin/.test(key)) continue;
     // "Have you contributed to a mobile app...?" (seen on an Ashby form) is not a request for a phone number: the phone
     // goes only into a short label or one that asks for a number.
-    if (key === "phone" && (/\bmobile (apps?|applications?|engineer\w*|develop\w*|platforms?|devices?|features?|experience|teams?|products?|games?|web|first)\b|\bcell (biology|culture|line|therapy|types?)\b/.test(label) || (label.length > 40 && !/\b(phone|mobile|cell)( phone)? (number|no\b)|\bphone\b/.test(label)))) continue;
+    if (key === "phone" && (NON_PHONE.test(label) || (label.length > 40 && !/\b(phone|mobile|cell)( phone)? (number|no\b)|\bphone\b/.test(label)))) continue;
     if (key === "location" && /\bpreferences?\b|\bpreferred\b/.test(label)) continue;
     if (key === "location" && label.length > 48 && !/^(current )?(location|city)\b|where do you plan (on|to) work/.test(label)) continue;
     return key;
@@ -441,6 +481,10 @@ function ruleKeyFor(field: FormField, label: string): string | null {
   if (/\bname\b/.test(label) && /\blast\b[^?]{0,15}\bfirst\b/.test(label)) return { action: "leave", reason: "asks for the name last part first; yours to write" };
   const key = ruleKeyFor(field, label);
   if (key) return { action: "fill", answerKey: key };
+  if (SECONDARY_CONTACT.test(label) && (/\be-?mail\b/.test(label) || (/\b(phone|mobile|cell)\b/.test(label) && !NON_PHONE.test(label)))) {
+    return { action: "leave", reason: SECONDARY_CONTACT_LEFT, ask: true };
+  }
+  if (REFERRAL_ASK.test(label)) return { action: "leave", reason: REFERRAL_LEFT };
   if (field.kind === "combobox") return { action: "leave", reason: "a search-and-pick box; choose it yourself", ask: true };
   // A question about this one company is drafted fresh each time. Only the user's own finished
   // answer to this exact question is ever typed in again.

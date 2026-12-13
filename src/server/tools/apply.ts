@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { z } from "zod";
 import type { FilledField } from "../../browser/fill.ts";
 import { privateAsk, WindowMoved, type FormBrowser, type PictureGuard } from "../../browser/form-browser.ts";
-import { isPrivateChoice, isPrivateQuestion, PAY_WORDS, PERSON_CHECK_LEFT, questionKey } from "../../browser/match.ts";
+import { isPasswordField, isPrivateChoice, isPrivateQuestion, isSignatureField, PAY_WORDS, PERSON_CHECK_LEFT, questionKey } from "../../browser/match.ts";
 import { describeCheck, mustClear } from "../../browser/person-check.ts";
 import { companyLimit, MAX_PER_COMPANY } from "../../safety/company-limit.ts";
 import { PROTECTED_ANSWER_KEYS, shareableFields, shareableText, showsPrivate, touchesProtectedTopic, type SharedField } from "../../safety/privacy.ts";
@@ -373,9 +373,11 @@ export const fillApplication = tool({
         ...(out.held ? { sends_stopped_while_filling: out.held } : {}),
         next: out.alreadySubmitted
           ? "Tell the user the page already shows a thank-you or confirmation message (they may have submitted it by hand), so nothing was filled; ask whether to record it as applied with record_application."
-          : waitingNotes.length > 0
-            ? "Tell the user the site shows a robot check they must clear themselves (fill again with visible: true to clear it in Tukole's window), or give them the link to apply on the site."
-            : "Tell the user the form was not found, and give them the link to apply on the site.",
+          : out.closed
+            ? "Tell the user this job is closed and no longer accepting applications, so nothing was typed."
+            : waitingNotes.length > 0
+              ? "Tell the user the site shows a robot check they must clear themselves (fill again with visible: true to clear it in Tukole's window), or give them the link to apply on the site."
+              : "Tell the user the form was not found, and give them the link to apply on the site.",
       };
     }
     return {
@@ -434,9 +436,16 @@ export const changeFormAnswer = tool({
     }
     if (!ctx.browser.form(job.id)) throw new Refusal("That job's form is not open in this session. Fill it first with fill_application.");
     const changed = await ctx.browser.change(job.id, question, answer);
-    // Pay and anything private is never kept for later forms, nor is an answer that is itself a private choice ("Caucasian").
+    // Pay, signatures/initials, passwords and anything private are never kept for later forms, nor is an answer that is itself a private choice ("Caucasian").
     const keep =
-      changed.done && remember !== false && !pay && !isPrivateQuestion(changed.question) && !isPrivateChoice(answer) && !touchesProtectedTopic(`${changed.question} ${answer}`);
+      changed.done &&
+      remember !== false &&
+      !pay &&
+      !isPasswordField({ label: changed.question }) &&
+      !isSignatureField({ label: changed.question }) &&
+      !isPrivateQuestion(changed.question) &&
+      !isPrivateChoice(answer) &&
+      !touchesProtectedTopic(`${changed.question} ${answer}`);
     if (keep) ctx.store.rememberAnswer(questionKey(changed.question), changed.question, answer, ctx.now());
     const guard = pictureGuard(await ctx.profile());
     const picture = await formPicture(ctx.home.formsDir, `${slug(job.company)}-${job.id}-${stamp(ctx.now())}`, (file) => ctx.browser.screenshot(job.id, file, guard));

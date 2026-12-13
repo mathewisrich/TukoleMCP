@@ -8,6 +8,7 @@ import {
   chooseOwnOption,
   countryNames,
   ENTRY_ANSWER_KEYS,
+  isPasswordField,
   isPrivateAsk,
   isPrivateChoice,
   isPrivateQuestion,
@@ -106,6 +107,8 @@ export interface FillLimits {
   unknownSite?: string;
   /** The saved answers the user keeps in a private part of their facts file. */
   privateKeys?: ReadonlySet<string>;
+  /** Answer keys already filled on this form (preserved on a re-fill or earlier pass) so once-per-form keys are not repeated. */
+  alreadyFilledKeys?: ReadonlySet<string>;
 }
 
 /** The saved answers that make up the user's home address. */
@@ -127,6 +130,8 @@ const TYPED = new Set(["text", "email", "tel", "url", "textarea", "number", "dat
 const ENTRY_KEYS: ReadonlySet<string> = ENTRY_ANSWER_KEYS;
 /** Saved answers that may be added to a search box's list when the list does not have them (Kula's Add and select). */
 const ADDABLE_KEYS: ReadonlySet<string> = new Set(["school", "current_company"]);
+/** Current-role keys belong only in the first work-history row, never duplicated into later rows. */
+const ONCE_KEYS: ReadonlySet<string> = new Set(["current_title", "current_company"]);
 
 /** What a field should hold once the fill is done, so it can be read back. */
 type Want =
@@ -260,11 +265,12 @@ async function fillHeld(
   await refuseCookies(root).catch(() => "");
 
   // Every word the filler types goes through here. A box asking about work authorization, citizenship
-  // or a personal matter never gets anything typed into it, whatever plan or remembered answer led here.
+  // or a personal matter (or a password/passcode box) never gets anything typed into it, whatever plan or remembered answer led here.
   const typeInto = async (field: FormField, value: string): Promise<void> => {
-    if (isPrivateQuestion(field.label)) throw new PrivateBox();
+    if (isPrivateQuestion(field.label) || isPasswordField(field)) throw new PrivateBox();
     await fillText(root, field.index, value);
   };
+  const usedOnce = new Set<string>(limits.alreadyFilledKeys ?? []);
   const typedWant = (field: FormField, value: string): Want => (field.kind === "date" ? { how: "date", value, day: dayFor(value) } : { how: "text", value });
 
   const resume = resumeField(fields);
@@ -375,7 +381,8 @@ async function fillHeld(
       continue;
     }
     // In an education or work entry, only the first entry's school, degree, employer and title come from saved answers.
-    if (inEntry && (field.entry! > 0 || !ENTRY_KEYS.has(plan.answerKey))) {
+    // Even without explicit entry markup, current_title / current_company belong only in the first work-history row.
+    if ((inEntry && (field.entry! > 0 || !ENTRY_KEYS.has(plan.answerKey))) || (ONCE_KEYS.has(plan.answerKey) && usedOnce.has(plan.answerKey))) {
       leave("part of an education or work entry; fill it from your resume", plan.answerKey);
       continue;
     }
@@ -545,6 +552,7 @@ async function fillHeld(
         leave("a kind of field Tukole does not fill", plan.answerKey);
         continue;
       }
+      if (ONCE_KEYS.has(plan.answerKey)) usedOnce.add(plan.answerKey);
       filled({ ...base, action: "filled", answerKey: plan.answerKey, note }, field.index, want, TYPED.has(field.kind));
     } catch (err) {
       leave(err instanceof PrivateBox ? "a private question in a box you type into; yours to answer" : "the field would not take the answer", plan.answerKey);

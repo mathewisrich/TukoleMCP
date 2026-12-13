@@ -583,3 +583,85 @@ test("batch 1b matching: standalone First/Last, standalone Province, geo-IP pref
   assert.equal(isOpenQuestion({ label: "What are your pay requirements?", kind: "text" }), false);
   assert.equal(isOpenQuestion({ label: "Financial expectations", kind: "text" }), false);
 });
+
+test("wrong-fill guards: password/passcode, signature/initials/BambooHR, alternate contact, and referral questions", () => {
+  // Password / passcode boxes are left blank with a clear reason and never remembered.
+  for (const [label, kind] of [
+    ["Portfolio Password", "text"],
+    ["Application Passcode", "text"],
+    ["Secret Passphrase", "text"],
+    ["Email", "password"],
+  ] as const) {
+    const plan = planField(field(label, kind));
+    assert.equal(plan.action, "leave", `${label} (${kind})`);
+    assert.match(plan.reason, /password|passcode/i, label);
+    assert.equal(plan.ask, undefined, label);
+  }
+  assert.equal(key("Portfolio URL"), "website");
+
+  // Signature, initials, and name-to-sign / BambooHR attestation boxes go on the user's list, never filled.
+  for (const label of [
+    "Electronic Signature (Type your full name to sign and attest)",
+    "Applicant Initials",
+    "Initials",
+    "Signature",
+    "Digital Signature",
+    "Please type your [FULL NAME] below",
+    "Please type your full name below",
+    "Type your legal name to certify",
+    "Enter your full name to attest",
+  ]) {
+    const plan = planField(field(label, "text"));
+    assert.equal(plan.action, "leave", label);
+    assert.match(plan.reason, /signature|initials|attest|signing/i, label);
+    assert.equal(plan.ask, undefined, label);
+  }
+  // Ordinary name boxes and "Initial start date" are not mistaken for signatures/initials.
+  for (const label of ["Full Name", "Legal Name", "Your Name", "First & Last Name"]) assert.equal(key(label), "full_name", label);
+  assert.equal(key("First Name"), "first_name");
+  assert.notEqual((planField(field("Initial start date", "text")) as { reason?: string }).reason?.match(/signature|initials/i)?.[0], "initials");
+
+  // Alternate / secondary / other email or phone never copies primary email/phone.
+  for (const [label, kind] of [
+    ["Alternate Email", "email"],
+    ["Secondary Email Address", "email"],
+    ["Other Email", "text"],
+    ["Email (alternate)", "email"],
+    ["Secondary Phone Number", "tel"],
+    ["Alternate Phone", "tel"],
+    ["Other Phone", "text"],
+    ["Backup Phone", "tel"],
+  ] as const) {
+    const plan = planField(field(label, kind));
+    assert.equal(plan.action, "leave", label);
+    assert.match(plan.reason, /alternate|secondary|other|primary/i, label);
+  }
+  assert.equal(key("Email", "email"), "email");
+  assert.equal(key("Primary Email", "email"), "email");
+  assert.equal(key("Phone Number", "tel"), "phone");
+  assert.equal(key("Mobile Phone", "tel"), "phone");
+
+  // Referral questions never take employed_before (or the user's own name/email).
+  for (const [label, kind] of [
+    ["Were you referred by a current employee?", "select"],
+    ["Were you referred by an Acme employee?", "combobox"],
+    ["Employee referral", "select"],
+    ["Who referred you?", "text"],
+    ["Referral Name", "text"],
+    ["Are you related to a current employee?", "select"],
+  ] as const) {
+    const plan = planField(field(label, kind));
+    assert.equal(plan.action, "leave", label);
+    assert.notEqual((plan as { answerKey?: string }).answerKey, "employed_before", label);
+  }
+  // Genuine prior-employment questions still match employed_before.
+  for (const label of [
+    "Are you currently a Twitch employee?",
+    "Are you a current employee with Amazon or any Amazon subsidiary?",
+    "Have you previously been employed at Affirm for any length of time?",
+    "Were you ever an Example Corp employee?",
+  ]) {
+    const plan = planField(field(label, "select"));
+    assert.equal(plan.action === "fill" && plan.answerKey, "employed_before", label);
+  }
+});
