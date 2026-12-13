@@ -12,8 +12,13 @@ Tukole is an [MCP](https://modelcontextprotocol.io) server that runs on your own
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![Node.js 22.13+](https://img.shields.io/badge/node-%3E%3D22.13-339933)](https://nodejs.org)
 
+[<img src="https://img.shields.io/badge/Claude-Add_to_Claude-D97757?style=flat-square&logo=claude&logoColor=white" alt="Add to Claude" height="32">](https://github.com/mathewisrich/TukoleMCP/releases/download/v0.2.0/Tukole-0.2.0.mcpb)
 [<img src="https://cursor.com/deeplink/mcp-install-dark.svg" alt="Install in Cursor" height="32">](https://cursor.com/en/install-mcp?name=tukole&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsInR1a29sZS1tY3BAMC4yLjAiXX0%3D)
 [<img src="https://img.shields.io/badge/VS_Code-VS_Code?style=flat-square&label=Install%20Server&color=0098FF" alt="Install in VS Code" height="32">](https://vscode.dev/redirect/mcp/install?name=tukole&config=%7B%22type%22%3A%22stdio%22%2C%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22tukole-mcp%400.2.0%22%5D%7D)
+[<img src="https://img.shields.io/badge/VS_Code_Insiders-VS_Code_Insiders?style=flat-square&label=Install%20Server&color=24bfa5" alt="Install in VS Code Insiders" height="32">](https://insiders.vscode.dev/redirect/mcp/install?name=tukole&config=%7B%22type%22%3A%22stdio%22%2C%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22tukole-mcp%400.2.0%22%5D%7D&quality=insiders)
+[<img src="https://files.lmstudio.ai/deeplink/mcp-install-dark.svg" alt="Add to LM Studio" height="32">](https://lmstudio.ai/install-mcp?name=tukole&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsInR1a29sZS1tY3BAMC4yLjAiXX0%3D)
+[<img src="https://goose-docs.ai/img/extension-install-dark.svg" alt="Install in Goose" height="32">](https://goose-docs.ai/extension?cmd=npx&arg=-y&arg=tukole-mcp%400.2.0&id=tukole&name=Tukole&description=Tukole)
+[<img src="https://kiro.dev/images/add-to-kiro.svg" alt="Add to Kiro" height="32">](https://kiro.dev/launch/mcp/add?name=tukole&config=%7B%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22tukole-mcp%400.2.0%22%5D%7D)
 
 [Start in one click](#start-in-one-click) · [What you can ask](#what-you-can-ask) · [Install](#install) · [Tools](#tools) · [Configuration](#configuration) · [Privacy](#privacy) · [Limits](#limits-and-known-gaps) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
 
@@ -21,9 +26,10 @@ Tukole is an [MCP](https://modelcontextprotocol.io) server that runs on your own
 
 There is no account to make, nothing to sign up for and no key. Pick the app you use:
 
-- **The Claude app (Mac or Windows).** Open [Tukole's download page](https://github.com/mathewisrich/TukoleMCP/releases/latest). Under **Assets**, click the file whose name starts with `Tukole-` and ends in `.mcpb` to download it. Open the downloaded file and click **Install**. Then start a new chat and type **Start Tukole**. The first time Tukole does something, Claude asks you to allow it, and a Mac may ask whether Claude can use your Documents folder, where Tukole keeps your files. Say yes to both. You need nothing else.
+- **The Claude app (Mac or Windows).** Click **Add to Claude** above to download Tukole (or open [Tukole's download page](https://github.com/mathewisrich/TukoleMCP/releases/latest) and, under **Assets**, click the file whose name starts with `Tukole-` and ends in `.mcpb`). Open the downloaded file and click **Install**. Then start a new chat and type **Start Tukole**. The first time Tukole does something, Claude asks you to allow it, and a Mac may ask whether Claude can use your Documents folder, where Tukole keeps your files. Say yes to both. You need nothing else.
 - **Claude Code.** Type `/plugin install tukole --marketplace mathewisrich/TukoleMCP`, then `/tukole:start`.
-- **Cursor or VS Code.** Click **Install in Cursor** or **Install in VS Code** above, then start a new chat and type **Start Tukole**.
+- **Cursor, VS Code, LM Studio, Goose or Kiro.** Click its button above, then start a new chat and type **Start Tukole**.
+- **Codex, Windsurf, Devin Desktop or several apps at once.** Run `npx -y tukole-mcp@0.2.0 init` in a terminal. It finds the apps on your computer, shows what it will change and asks once.
 - **Any AI agent that can run commands on your computer.** Paste this line into it, and it sets Tukole up for you, asking before each step:
 
   ```text
@@ -147,7 +153,7 @@ Or add the config above to `~/.cursor/mcp.json` for all projects, or to `.cursor
 <details>
 <summary><b>VS Code (GitHub Copilot)</b></summary>
 
-Use the **Install in VS Code** button at the top of this page.
+Use the **Install in VS Code** button at the top of this page, or **Install in VS Code Insiders** for the Insiders build.
 
 Or add Tukole yourself to `.mcp.json` at the root of your workspace, or to `~/.copilot/mcp-config.json` for every workspace:
 
@@ -163,6 +169,38 @@ Or add Tukole yourself to `.mcp.json` at the root of your workspace, or to `~/.c
   }
 }
 ```
+
+</details>
+
+<details>
+<summary><b>LM Studio</b></summary>
+
+Use the **Add to LM Studio** button at the top of this page. Or run `npx -y tukole-mcp@0.2.0 init --client lmstudio`, or add the config above in LM Studio under **Program > Install > Edit mcp.json**. Tukole works best with a model that is good at using tools.
+
+</details>
+
+<details>
+<summary><b>Goose</b></summary>
+
+Use the **Install in Goose** button at the top of this page. Or add Tukole to `~/.config/goose/config.yaml`:
+
+```yaml
+extensions:
+  tukole:
+    name: tukole
+    type: stdio
+    cmd: npx
+    args: ["-y", "tukole-mcp@0.2.0"]
+    enabled: true
+    timeout: 300
+```
+
+</details>
+
+<details>
+<summary><b>Kiro</b></summary>
+
+Use the **Add to Kiro** button at the top of this page. Or add the config above to `~/.kiro/settings/mcp.json` for every workspace, or to `.kiro/settings/mcp.json` in one workspace.
 
 </details>
 

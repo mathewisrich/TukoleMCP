@@ -41,6 +41,9 @@ const literal = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\
 const npxConfig = { command: "npx", args: ["-y", pinned] };
 const cursorLink = `https://cursor.com/en/install-mcp?name=tukole&config=${encodeURIComponent(Buffer.from(JSON.stringify(npxConfig)).toString("base64"))}`;
 const vscodeLink = `https://vscode.dev/redirect/mcp/install?name=tukole&config=${encodeURIComponent(JSON.stringify({ type: "stdio", ...npxConfig }))}`;
+const insidersLink = `https://insiders.vscode.dev/redirect/mcp/install?name=tukole&config=${encodeURIComponent(JSON.stringify({ type: "stdio", ...npxConfig }))}&quality=insiders`;
+const lmstudioLink = `https://lmstudio.ai/install-mcp?name=tukole&config=${encodeURIComponent(Buffer.from(JSON.stringify(npxConfig)).toString("base64"))}`;
+const kiroLink = `https://kiro.dev/launch/mcp/add?name=tukole&config=${encodeURIComponent(JSON.stringify(npxConfig))}`;
 
 const problems: string[] = [];
 const changed: string[] = [];
@@ -69,6 +72,11 @@ await update("README.md", (text) =>
   text
     .replace(/https:\/\/cursor\.com\/en\/install-mcp\?name=tukole&config=[A-Za-z0-9%+/=]+/g, cursorLink)
     .replace(/https:\/\/vscode\.dev\/redirect\/mcp\/install\?name=tukole&config=[A-Za-z0-9%._~-]+/g, vscodeLink)
+    .replace(/https:\/\/insiders\.vscode\.dev\/redirect\/mcp\/install\?name=tukole&config=[A-Za-z0-9%._~-]+&quality=insiders/g, insidersLink)
+    .replace(/https:\/\/lmstudio\.ai\/install-mcp\?name=tukole&config=[A-Za-z0-9%+/=]+/g, lmstudioLink)
+    .replace(/https:\/\/kiro\.dev\/launch\/mcp\/add\?name=tukole&config=[A-Za-z0-9%._~-]+/g, kiroLink)
+    .replace(new RegExp(`(goose-docs\\.ai/extension\\?cmd=npx&arg=-y&arg=)${literal(name)}%40${SEMVER}`, "g"), `$1${name}%40${version}`)
+    .replace(new RegExp(`releases/download/v${SEMVER}/Tukole-${SEMVER}\\.mcpb`, "g"), `releases/download/v${version}/Tukole-${version}.mcpb`)
     .replace(new RegExp(`${name}@${SEMVER}`, "g"), pinned)
     .replace(new RegExp(`playwright-core@${SEMVER}`, "g"), `playwright-core@${playwright}`),
 );
