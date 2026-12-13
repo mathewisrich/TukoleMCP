@@ -2,7 +2,7 @@
 
 Every release is listed here, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html): a fix raises the patch number, a new tool or option raises the minor number, and a tool removed or renamed, a breaking change to a tool's parameters, or a higher minimum Node version raises the major number.
 
-## [Unreleased]
+## [0.2.0] - 2026-12-13
 
 ### Added
 
@@ -138,4 +138,5 @@ The first public release.
 - A question known only by its choices ("Which of these describe you" with White, Asian and so on) is never ticked or picked from a remembered answer, and a remembered answer that is itself a private choice ("Asian", "Female") is never put into any list. change_form_answer will not set a search box to such a choice from the chat either, and never keeps one for later forms.
 - Links Tukole reads (get_job with a link, find_people's company pages) connect only to the address that was checked. Before, the name was checked and then looked up again when connecting, so a name that changed its answer in between could lead into the user's own network.
 
+[0.2.0]: https://github.com/mathewisrich/TukoleMCP/releases/tag/v0.2.0
 [0.1.0]: https://github.com/mathewisrich/TukoleMCP/releases/tag/v0.1.0
