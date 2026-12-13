@@ -10,6 +10,7 @@ import type { Store } from "../../store/store.ts";
 export interface ToolContext {
   home: Home;
   store: Store;
+  env?: NodeJS.ProcessEnv;
   /** The facts file, read afresh for each call, so the user's edits count at once. */
   profile: () => Promise<Profile>;
   findLive: FindLive;
@@ -17,6 +18,8 @@ export interface ToolContext {
   readLink: ReadLink;
   people: PeopleDeps;
   browser: FormBrowser;
+  /** A choice made in the local tab takes the same turn as a form tool. */
+  inFormTurn: <T>(work: () => Promise<T>) => Promise<T>;
   /** The names of the web search services a key is set for. Never the keys. */
   searchServices: string[];
   /** Tukole was started as its Claude Desktop extension, whose settings in Claude hold the optional keys. */

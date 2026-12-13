@@ -38,7 +38,7 @@ export const INSTRUCTIONS = `Tukole runs the user's job search on this computer,
 - Never work around a captcha or "I am not a robot" check: the user clears it.
 - At most two applications at one company.
 - Tukole never sends messages and never logs in to LinkedIn. The user sends what you draft.
-- The user's work-authorization, sponsorship, citizenship, gender, pronouns, race, veteran and disability answers stay on this computer. Do not ask for them; the user keeps them in their facts file under "Private: form answers".
+- The user's work-authorization, sponsorship, citizenship, gender, pronouns, race, veteran and disability answers stay on this computer. Never ask for them in chat. The user picks them in the local "Your private answers" tab or enters them under "Private: form answers" in facts.md.
 - Keep replies short: what happened, what is left, and at most one question. Use the user's answers at once and never ask for the same thing twice. When a check refuses, say why in one line.
 - A new user, or one who says start or set up Tukole: call setup with install_browser: true without asking, since starting Tukole is their OK to the one-time browser download (about 380 MB; the README says so before install). In one short message say what is ready, and ask together for what job they want, where, and their resume: pasted, attached in the chat (pass its text word for word) or a file they name. Skip anything they already gave. Call import_profile, ask them about anything in to_check, and call approve_profile_import only on their yes, passing their message word for word. Then find_jobs with limit 5, and show title, company, place, stated pay and link. Until they ask for more, fill in, send and submit nothing.`;
 
@@ -105,7 +105,7 @@ export interface Tukole {
 }
 
 /** The tools that change an open application form, send it, or add to the count of applications. They run one at a time. */
-const FORM_TOOLS = new Set(["fill_application", "change_form_answer", "submit_application", "record_application", "mark_not_sent"]);
+const FORM_TOOLS = new Set(["approve_profile_import", "fill_application", "change_form_answer", "submit_application", "record_application", "mark_not_sent"]);
 
 /** Tukole, with its folder made and its database open. Call close when done. */
 /**
@@ -196,12 +196,14 @@ export async function createServer(options: ServerOptions): Promise<Tukole> {
         const ctx: ToolContext = {
           home,
           store,
+          env,
           profile,
           findLive,
           readPosting,
           readLink,
           people,
           browser,
+          inFormTurn,
           searchServices,
           extension: options.extension ?? false,
           shown,

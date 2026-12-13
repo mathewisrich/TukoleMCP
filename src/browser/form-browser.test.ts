@@ -466,7 +466,8 @@ test("resume, fill, answer, then submit on the user's words: the form is sent on
   assert.deepEqual(filled.body["required_questions_for_the_user"].map((q: { question: string }) => q.question), ["How did you hear about us?"], filled.text);
   const auth = filled.body["fields"].find((f: { question: string }) => /authorized/i.test(f.question));
   assert.equal(auth.done, "filled");
-  assert.match(auth.note, /held back/);
+  assert.equal(auth.note, "answered");
+  assert.equal(auth.value, undefined);
   assert.ok(existsSync(filled.body["picture_of_the_form"]));
   assert.doesNotMatch(filled.text, /SENTINEL/);
   assert.equal(posts.length, 0);
@@ -680,7 +681,7 @@ test("a site that emails a code: submit says plainly it cannot be finished in th
   const jobId = found.body["jobs"][0]["id"] as number;
   const pdf = await call("render_resume_pdf", { job_id: jobId, bullets: [] });
   assert.ok((await call("approve_resume", { resume_id: pdf.body["resume_id"] })).ok, pdf.text);
-  const filled = await call("fill_application", { job_id: jobId });
+  const filled = await call("fill_application", { job_id: jobId, visible: false });
   assert.ok(filled.ok && filled.body["form_found"] === true, filled.text);
   assert.match(filled.body["if_the_site_emails_a_code"], /nobody can type into this hidden browser.*visible: true/);
   const changed = await call("change_form_answer", { job_id: jobId, question: "How did you hear about us?", answer: "A friend" });

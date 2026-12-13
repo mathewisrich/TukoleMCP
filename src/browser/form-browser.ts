@@ -58,7 +58,7 @@ import { escapeRegExp } from "../strings.ts";
 
 /**
  * Application forms in Tukole's own Chromium (launch.ts): downloaded on first
- * use, started hidden by default, and closed when the server stops. The
+ * use, shown by default, and closed when the server stops. The
  * user's own browser is never touched. Pages on LinkedIn, Indeed, Glassdoor,
  * ZipRecruiter and Workday are blocked inside it, even when a form tries to
  * load them, and so are session-replay and form-capture scripts (guard.ts).
@@ -573,9 +573,14 @@ export interface OpenForm {
   seen: string[];
   /** Each question and its answer as the form stood when the user was last shown it; compared just before the press. */
   shownAs: FormAnswers | null;
+  /** Field kinds and options at the fill snapshot, for filtering its public readback. */
+  fieldsAtFill?: FormField[];
   /** Reuse only the same application page, never a page the user navigated to later. */
   filledUrl?: string;
   frameUrl?: string;
+  privateTab?: Page;
+  /** Do not ask again on review for questions already skipped in this draft. */
+  skippedPrivate?: Set<string>;
   /** The user's email as the fill had it: the request that carries it after the press is the application. */
   email?: string | null;
   /** The approved resume file Tukole attached on this open form (carried across re-fills / multi-step pages), or null. */
@@ -849,8 +854,9 @@ async function answerOf(write: Write): Promise<number | null> {
 type FormAnswers = Map<string, string | null>;
 
 /** Each labelled question on the form and what it holds now. */
-async function answersOn(root: FormRoot): Promise<FormAnswers> {
+async function answersOn(root: FormRoot, snapshot?: FormField[]): Promise<FormAnswers> {
   const fields = (await readFields(root)).filter((f) => f.label !== "");
+  snapshot?.push(...fields);
   const values = await valuesOf(root, fields.map((f) => f.index));
   const out: FormAnswers = new Map();
   for (const f of fields) {
@@ -1190,6 +1196,7 @@ export class FormBrowser {
     }
     checkAddress(job.applyUrl, this.options.allowLocal);
     const before = this.form(job.id);
+    await before?.privateTab?.close().catch(() => undefined);
     if (before?.found && before.pressedAt === null) {
       const pageNow = before.page.url();
       const rootDetached = isDetached(before.root);
@@ -1485,7 +1492,8 @@ export class FormBrowser {
     const checks = await personChecks(page).catch(() => []);
     const personBoxes = (await uncheckedPersonBoxes(root)) ?? [];
     seen.push(report.map((f) => f.label).join("\n"));
-    const shownAs = await answersOn(root).catch(() => null);
+    const fieldsAtFill: FormField[] = [];
+    const shownAs = await answersOn(root, fieldsAtFill).catch(() => null);
     const attachedNow = resumePath !== null && newlyFilled.some((f) => f.action === "filled" && /^attached /.test(f.note));
     let resumeAttached: string | null = null;
     if (attachedNow) {
@@ -1493,7 +1501,7 @@ export class FormBrowser {
     } else if (previous?.resumeAttached && (await fileStillAttached(root, previous.resumeAttached))) {
       resumeAttached = previous.resumeAttached;
     }
-    this.forms.set(job.id, { jobId: job.id, page, root, filledUrl: page.url(), frameUrl: root.url(), state: this.stateCounter, pressedAt: null, checks, found: true, report, seen, shownAs, email: answers.get("email")?.value ?? null, resumeAttached });
+    this.forms.set(job.id, { jobId: job.id, page, root, filledUrl: page.url(), frameUrl: root.url(), state: this.stateCounter, pressedAt: null, checks, found: true, report, seen, shownAs, fieldsAtFill, skippedPrivate: previous?.skippedPrivate, email: answers.get("email")?.value ?? null, resumeAttached });
     const filled = report.filter((f) => f.action === "filled").length;
     const leftForSite = report.filter((f) => f.heldForSite === true).map((f) => f.label);
     const baseNote = `filled ${filled} of ${report.length} questions; nothing was submitted`;
@@ -1573,6 +1581,12 @@ export class FormBrowser {
     } finally {
       await unmaskPage(page);
     }
+  }
+
+  /** A local edit needs a new review and cannot reuse an earlier confirmation. */
+  invalidateReview(open: OpenForm): void {
+    open.state = ++this.stateCounter;
+    open.shownAs = null;
   }
 
   /** The required questions still empty, read from the page as it stands now. */
@@ -1858,6 +1872,8 @@ export class FormBrowser {
     } catch {
       return { submitted: false, pressed: false, waitingChecks: [], problems: [], note: "not sent: the form's submit button could not be pressed (it is disabled or something covers it), so nothing went. The user looks at the form in a visible window (fill it again with visible: true)" };
     }
+    await open.privateTab?.close().catch(() => undefined);
+    open.privateTab = undefined;
     // From the press on, every request that writes (POST, PUT, PATCH) is watched with its answer: what went over the
     // wire decides whether the application went, before any words on the page do.
     const writes: Write[] = [];

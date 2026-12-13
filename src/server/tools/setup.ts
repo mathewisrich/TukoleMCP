@@ -166,7 +166,7 @@ export const setup = tool({
       ? [
           "Their facts file is empty. Ask for their resume: they can paste it, attach the file in the chat (pass its text word for word), or say where the file is. Call import_profile; they approve what it proposes.",
           `Or they can open ${ctx.home.factsFile} and fill it in themselves.`,
-          'Work-authorization, sponsorship and personal answers go only in the "Private: form answers" part of that file, typed by the user. Never ask them for these in the chat.',
+          'Users can pick private answers in Tukole’s local window or type them under "Private: form answers" in their facts file. Never ask for them in chat.',
         ]
       : ["Ready. find_jobs finds jobs; tailor_resume and render_resume_pdf make a resume; fill_application fills a form."];
     return {

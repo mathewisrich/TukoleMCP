@@ -2,6 +2,8 @@ import { existsSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { z } from "zod";
 import { askPosting } from "../../jobs/posting.ts";
+import { pageRoom } from "../../resume/pdf.ts";
+import { renderResume } from "../../resume/template.ts";
 import { checkLines, renderPdf, tailored, writingStyle } from "../../resume/tailor.ts";
 import { shareableResume, shareableText } from "../../safety/privacy.ts";
 import { slug } from "../../store/facts.ts";
@@ -45,7 +47,7 @@ export const tailorResume = tool({
   title: "Get what a tailored resume needs",
   description:
     "Gives you what you need to tailor the user's resume for one job: what the job asks for (quoted from its posting), the user's resume with every bullet's id, their other facts, " +
-    "and the rules every line must keep. You then write reworded bullets yourself and call render_resume_pdf, which checks each line against the user's facts and makes the PDF. Nothing is saved here.",
+    "and the rules every line must keep. You then write reworded bullets yourself and call render_resume_pdf, which checks each line against the user's facts and makes the PDF. No resume is saved here.",
   inputSchema: z.object({ job_id: z.number().int().min(1).describe("The job the resume is for.") }),
   outputSchema: z.object({
     job: JobBriefSchema,
@@ -54,6 +56,7 @@ export const tailorResume = tool({
     posting_warning: z.string(),
     users_resume: ResumeSchema,
     users_other_facts: FactsSchema,
+    page_room: z.string(),
     rules_for_each_line: z.array(z.string()),
     next: z.string(),
   }),
@@ -70,6 +73,8 @@ export const tailorResume = tool({
     const resume = shareableResume(profile.master);
     const other = otherFacts(profile);
     const style = await writingStyle();
+    const unknown = "Page space could not be measured. Keep all bullets for the first PDF and check the fit.";
+    const room = ctx.browser.browserStatus().state === "ready" ? await pageRoom(renderResume(profile.master), ctx.env).catch(() => unknown) : unknown;
     return {
       job: jobBrief(job, ctx.now()),
       what_the_job_asks: asks,
@@ -77,15 +82,16 @@ export const tailorResume = tool({
       posting_warning: UNTRUSTED,
       users_resume: resume.resume,
       users_other_facts: closest(other.facts, `${job.title}\n${job.description ?? ""}`, 40),
+      page_room: room,
       rules_for_each_line: [
         "Reword only the user's own bullets, and keep each bullet's id.",
         "Add no number, skill, tool, employer, product or title that the bullet, its role or the user's facts above do not contain. Tukole checks every line; one that adds something is not used.",
         "Keep each line about as long as the user's own; at most about a third longer.",
         "Say what was built and what it does in plain words, name each tool by what it did, then the result.",
-        "Put first the bullets that answer what the job asks. Leave out bullets that do not help with this job (leave_out).",
+        "Put first the bullets that answer what the job asks. Use page_room before considering any cuts.",
         ...(style.editorGuide() ? [style.editorGuide()] : []),
       ],
-      next: `Call render_resume_pdf with job_id, your lines (each the bullet's id, a colon, then the new wording, such as ${LINE_EXAMPLE}) and leave_out. It keeps the user's wording for any line that fails the check, fits one page, and saves the PDF as a proposal for the user to approve.`,
+      next: `Call render_resume_pdf with job_id, your lines (each the bullet's id, a colon, then the new wording, such as ${LINE_EXAMPLE}) and use leave_out only if necessary. It keeps the user's wording for any line that fails the check, fits one page, and saves the PDF as a proposal for the user to approve.`,
     };
   },
 });

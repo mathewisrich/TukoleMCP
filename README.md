@@ -287,7 +287,7 @@ Then use `node` as the command and the full path to `dist/main.js` as its argume
 
 1. Ask your assistant to **set up Tukole**. It makes your folder at `~/Documents/Tukole`.
 2. Give it your resume: "Here is my resume: ~/Documents/resume.pdf. Use it for my Tukole facts." Tukole proposes a facts file and copies every line word for word. Nothing changes until you say yes.
-3. Open `~/Documents/Tukole/facts.md` and check it. If you want forms to answer work-authorization and personal questions for you, type your answers under **Private: form answers** yourself. Do not paste them into the chat.
+3. Open `~/Documents/Tukole/facts.md` and check it. You can type private answers under **Private: form answers** or wait until Tukole opens an application. Keep these answers out of chat.
 4. Before your first resume PDF or form, ask it to **install Tukole's browser**.
 5. Ask for jobs: "Find remote backend jobs at payments companies posted this week."
 
@@ -441,7 +441,7 @@ Parameters:
 <details>
 <summary><code>tailor_resume</code></summary>
 
-Gives you what you need to tailor the user's resume for one job: what the job asks for (quoted from its posting), the user's resume with every bullet's id, their other facts, and the rules every line must keep. You then write reworded bullets yourself and call render_resume_pdf, which checks each line against the user's facts and makes the PDF. Nothing is saved here.
+Gives you what you need to tailor the user's resume for one job: what the job asks for (quoted from its posting), the user's resume with every bullet's id, their other facts, and the rules every line must keep. You then write reworded bullets yourself and call render_resume_pdf, which checks each line against the user's facts and makes the PDF. No resume is saved here.
 
 Parameters:
 
@@ -495,12 +495,12 @@ Parameters:
 <details>
 <summary><code>fill_application</code></summary>
 
-Opens a job's application form in Tukole's own browser (no window, or in a window when visible is true), types in the user's saved answers and attaches their approved resume, then stops. It never submits. It reports what was filled, which questions need the user, any captcha or "I am not a robot" check the user must clear themselves, and the path of a picture of the filled form (the answers to private questions are hidden in it). Refused for a third application at one company (Tukole's rule: at most 2). Answers to work-authorization and personal questions come only from the user's own saved words and are never shown here. Some sites email a verification code once the form is sent. Tukole does not read mail, and nobody can type into the hidden browser, so such an application can be finished only in a window: fill with visible: true and the user types the code there.
+Opens a job's application form in Tukole's own browser (visible by default), types in the user's saved answers and attaches their approved resume, then stops. It never submits. It reports non-private values read from the form, which questions need the user, any captcha or "I am not a robot" check the user must clear themselves, and the path of a picture of the filled form (the answers to private questions are hidden in it). Refused for a third application at one company (Tukole's rule: at most 2). The user can save missing private choices in the local Your private answers tab. Never ask for them in chat. Some sites email a verification code once the form is sent. Tukole does not read mail, and nobody can type into the hidden browser, so such an application can be finished only in a window: fill with visible: true and the user types the code there.
 
 Parameters:
 
 - `job_id` (integer, required): The job whose form to fill.
-- `visible` (boolean, optional): true: open the form in a window the user can see, for example to clear an "I am not a robot" box themselves.
+- `visible` (boolean, optional): Show the window by default for review and private answers. Set false to keep it hidden.
 
 </details>
 
@@ -622,6 +622,7 @@ Tukole's code enforces these rules, and each one has tests. A prompt or a web pa
 
 - **Nothing is made up.** Every resume line and message traces back to a line in your facts file.
 - **Your private answers stay on your computer.** Answers about work authorization, sponsorship, citizenship, gender, pronouns, race and ethnicity, veteran status and disability are your own saved words. They are never sent to the model and never appear in a tool result. Tukole picks them only from a form's list of choices, never types them into a free-text box, and uses them only when the question is plainly worded and exactly one choice matches. Anything else is left for you.
+- **Check the form in Tukole’s window.** On a supported site, the **Your private answers** tab offers missing choices. You can skip any of them. **Save and fill** saves your picks in `facts.md` for this and future forms. Check what the form actually shows, then ask for a fresh review in chat. The application site can see filled answers before you submit.
 - **A form is sent only when you say so**, in your own latest message, after you have seen the form as it stands.
 - **Captchas and "I am not a robot" checks are never worked around.** You clear them yourself in a visible window.
 - **At most two applications at one company.**
@@ -676,7 +677,7 @@ To remove everything, quit your AI client and delete the folder. Tukole's Chromi
 
 ## Privacy Policy
 
-**What the model sees.** Job postings and the lines Tukole quotes from them, your facts except the private ones, form questions, and a summary and picture of each filled form with private answers hidden. Whatever a tool returns goes to your AI client and the model it uses, under that provider's terms.
+**What the model sees.** Job postings and the lines Tukole quotes from them, your facts except the private ones, form questions, and non-private answers read from the form. Pictures of filled applications stay on your computer. Chat gets the local file path. Whatever a tool returns goes to your AI client and the model it uses, under that provider's terms.
 
 **What the model never sees.** Lines in `facts.md` marked private (`[private]` or `(private)` anywhere in the line, or `private:` at its start), anything under a heading with "private" in it, your answers about work authorization, sponsorship, citizenship, gender, pronouns, race and ethnicity, veteran status and disability, lines about your age, a pregnancy, your religion or a criminal record, and your search keys. A line with the word "private" but no mark gets a note in `setup`, by line number, so you can mark it.
 

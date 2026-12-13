@@ -199,6 +199,9 @@ const keyFor = (table: readonly (readonly [string, RegExp])[], label: string): s
   return table.find(([, pattern]) => pattern.test(label.trim()))?.[0] ?? null;
 };
 
+/** The same key for a blank starter line and an answer the user has already given. */
+export const formAnswerKey = (label: string): string | null => keyFor(ANSWER_KEYS, label);
+
 const BULLET = /^ {0,2}[-*•]\s+(.*)$/;
 /**
  * The private mark, the ways people write it: "[private]" or "(private)" anywhere in the line, with spaces inside
@@ -534,7 +537,7 @@ export function parseFacts(markdown: string): Profile {
           notes.push(`line ${it.line}: a form answer needs "question: answer"`);
           continue;
         }
-        const key = keyFor(ANSWER_KEYS, kv.label);
+        const key = formAnswerKey(kv.label);
         if (!key) {
           // By line number only: what the user typed here never reaches a model, in a note either.
           if (kv.value !== "") notes.push(`line ${it.line}: Tukole does not know which form question this line answers, so it is not used`);

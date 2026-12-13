@@ -985,7 +985,7 @@ export async function searchPick(
   root: FormRoot,
   index: number,
   typed: string,
-  options: { choose?: (shown: readonly string[], answer: string) => number; wanted?: string; allowAdd?: boolean; tryUnfiltered?: boolean } = {},
+  options: { choose?: (shown: readonly string[], answer: string) => number; wanted?: string; allowAdd?: boolean; tryUnfiltered?: boolean; clickOnly?: boolean } = {},
 ): Promise<SearchPick> {
   const choose = options.choose ?? searchChoice;
   const wanted = options.wanted ?? typed;
@@ -996,7 +996,7 @@ export async function searchPick(
   let shown: string[] = [];
   try {
     await box.waitFor({ state: "attached", timeout: 3000 });
-    if (opened.typeable) {
+    if (opened.typeable && !options.clickOnly) {
       await box.fill(typed, { timeout: Math.max(8_000, typed.length * 80 + 4_000) });
       didType = true;
       shown = await waitForChoices(root, index, 2000);

@@ -104,3 +104,26 @@ export async function pdfSession<T>(work: (render: (html: string) => Promise<Ren
     await browser.close();
   }
 }
+
+/** Measure the uncut resume at its print width. A wrapped bullet can use several lines. */
+export async function pageRoom(html: string, env: NodeJS.ProcessEnv = process.env): Promise<string> {
+  const browser = await launchChromium(false, env);
+  try {
+    const width = LETTER.width - 2 * MARGIN.x;
+    const page = await browser.newPage({ viewport: { width, height: LETTER.height } });
+    page.setDefaultTimeout(STEP_TIMEOUT_MS);
+    await page.emulateMedia({ media: "print" });
+    await page.setContent(html);
+    const { height, line } = await page.evaluate(async () => {
+      await document.fonts.ready;
+      const bullet = getComputedStyle(document.querySelector("li") ?? document.body);
+      return { height: document.body.getBoundingClientRect().height, line: parseFloat(bullet.lineHeight) + parseFloat(bullet.marginBottom) };
+    });
+    if (!(line > 0 && Number.isFinite(line))) return "Page space could not be measured. Keep all bullets for the first PDF and check the fit.";
+    const room = LETTER.height - 2 * MARGIN.y - height;
+    if (room < 0) return `With all original bullets the resume runs about ${Math.ceil(-room / line)} lines over one page. Tighten wording first, then cut only what is necessary.`;
+    return `The original resume fits on one page with about ${Math.floor(room / line)} single lines left. Keep all bullets on the first pass and omit leave_out.`;
+  } finally {
+    await browser.close();
+  }
+}

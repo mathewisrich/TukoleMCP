@@ -355,6 +355,7 @@ test("get_job with a link the user found adds the job", async () => {
 test("tailoring: the facts and the job come back, then a line that adds a number fails the check", async () => {
   const t = await call("tailor_resume", { job_id: 1 });
   assert.ok(t.ok, t.text);
+  assert.match(t.body["page_room"], /could not be measured.*Keep all/);
   const bullets = t.body["users_resume"]["experience"][0]["bullets"] as { id: string; text: string }[];
   assert.ok(bullets.length >= 1);
   assert.ok(t.body["what_the_job_asks"].length > 0);

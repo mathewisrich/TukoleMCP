@@ -1,7 +1,7 @@
 // page.evaluate() below runs inside the page, so this file needs the browser's types.
 /// <reference lib="dom" />
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -10,6 +10,7 @@ import { after, before, test } from "node:test";
 import type { Client } from "@modelcontextprotocol/client";
 import { offlineFinder, offlineLinkReader, offlinePostingReader, type OfflineJobs } from "../jobs/finder.ts";
 import { createServer as createTukole } from "../server/server.ts";
+import { parseFacts } from "../store/facts.ts";
 import { homePaths, type Home } from "../store/home.ts";
 import { NO_BROWSER } from "../testing/browser.ts";
 import { connectClient } from "../testing/client.ts";
@@ -46,6 +47,9 @@ before(async () => {
   if (NO_BROWSER) return;
   dir = await mkdtemp(path.join(tmpdir(), "tukole-refill-"));
   site = createServer((req, res) => {
+    if (req.method === "POST" && req.url === "/send") {
+      return void res.writeHead(200, { "content-type": "text/html" }).end("<!doctype html><html><body><h1>Application submitted</h1><p>Thank you for applying.</p></body></html>");
+    }
     if (req.method !== "GET") return void res.writeHead(405).end();
     if (!(req.url ?? "").startsWith("/apply")) return void res.writeHead(404).end();
     res.writeHead(200, { "content-type": "text/html" }).end(FORM);
@@ -61,7 +65,11 @@ before(async () => {
     title: "Clerk", company: "Alpha Words", location: "Remote - Austin, TX", remote: true, url: `${base}/apply`, postedAt: NOW.toISOString(), pay: null, yearsRequired: null,
     flags: [], postingRead: true, source: { kind: "listing" as const, feed: "fixture" }, foundBy: ["listings" as const], score: 1, why: [], matched: [],
   };
-  const data: OfflineJobs = { jobs: [listing], postings: {} };
+  const second = {
+    title: "Analyst", company: "Beta Forms", location: "Remote - Austin, TX", remote: true, url: `${base}/apply-beta`, postedAt: NOW.toISOString(), pay: null, yearsRequired: null,
+    flags: [], postingRead: true, source: { kind: "listing" as const, feed: "fixture" }, foundBy: ["listings" as const], score: 1, why: [], matched: [],
+  };
+  const data: OfflineJobs = { jobs: [listing, second], postings: {} };
   browser = new FormBrowser({ allowLocal: true, download: false, env: process.env, jobSystemHosts: ["127.0.0.1"] });
   const made = await createTukole({
     home,
@@ -121,6 +129,147 @@ test("filling again puts back what the page wiped, keeps what the user typed, an
   assert.equal(now["last_name"], "Candidate");
   assert.equal(now["email"], "test@example.com");
   assert.equal(now["phone"], "555-555-0199", "the number the user typed stays");
+  assert.equal(again.body["fields"].find((f: { question: string }) => f.question === "Phone").value, now["phone"], "report the actual phone in the window");
   assert.equal(now["github"], "github.com/test-candidate", "the fact saved since the first fill is used");
   assert.deepEqual(again.body["required_questions_for_the_user"] ?? [], [], again.text);
+});
+
+test("the private tab saves only explicit choices and shows the form's own answers back locally", { skip: NO_BROWSER, timeout: 90_000 }, async () => {
+  const found = await call("find_jobs", { companies: ["Alpha Words"] });
+  const id = found.body["jobs"][0]["id"] as number;
+  await writeFile(home.factsFile, SAMPLE_FACTS.replace("SENTINEL-SPONSOR", "").replace("SENTINEL-AUTH-YES", ""));
+  await call("fill_application", { job_id: id });
+  const page = browser.form(id)!.page;
+  await page.locator("form").evaluate((form) => form.insertAdjacentHTML("afterbegin", `
+    <span id="auth-label">Are you legally authorized to work in the United States?</span>
+    <div class="yesno" aria-labelledby="auth-label">
+      <button type="button" aria-pressed="false" onclick="this.setAttribute('aria-pressed', 'true')">Yes</button>
+      <button type="button" aria-pressed="false">No</button>
+    </div>
+    <label for="gender">Gender</label><select id="gender"><option value="">Select...</option><option>PrivatePick</option><option>Decline</option></select>
+    <fieldset><legend>Will you now or in the future require visa sponsorship?</legend>
+      <label><input type="radio" name="visa" value="yes">Yes</label><label><input type="radio" name="visa" value="no">No</label>
+    </fieldset>
+    <label for="race">Race</label><select id="race"><option value=""></option><option>One</option><option>Two</option></select>
+    <label for="v">Veteran status</label><select id="v"><option value=""></option><option>Same</option><option>Same</option></select>
+    <label for="free">Describe your disability</label><textarea id="free">PrivateText</textarea>
+    <label for="mixed">Authorized to work without sponsorship?</label><select id="mixed"><option value=""></option><option>Yes</option><option>No</option></select>
+    <label for="pw">Password</label><input type="password" id="pw" value="SecretCode">
+    <label for="addr">Home address</label><input id="addr">
+  `));
+  const start = await call("fill_application", { job_id: id });
+  assert.ok(start.ok, start.text);
+  assert.doesNotMatch(start.text, /PrivatePick|PrivateText|SecretCode|SENTINEL/);
+  const tab = page.context().pages().find((p) => p !== page && p.url().startsWith("http://127.0.0.1/private-answers/"));
+  if (process.platform === "linux" && !process.env["DISPLAY"] && !process.env["WAYLAND_DISPLAY"]) {
+    assert.equal(start.body["private_answers_tab_open"], false, "no private dialog in a hidden browser");
+    return;
+  }
+  assert.ok(tab, "the default window opens a local tab");
+  assert.equal(await tab.title(), "Your private answers");
+  assert.equal(await tab.evaluate(() => window.opener), null);
+  assert.deepEqual(await tab.getByLabel("Gender").locator("option").allTextContents(), ["Leave blank", "PrivatePick", "Decline"]);
+  assert.equal(await tab.locator("select").count(), 4);
+  await tab.getByLabel(/legally authorized/).selectOption({ label: "Yes" });
+  const state = browser.form(id)!.state;
+  await page.locator("#gender").evaluate((select) => select.addEventListener("change", () => {
+    (document.getElementById("gh") as HTMLInputElement).value = (select as HTMLSelectElement).value;
+  }));
+  await tab.getByLabel("Gender").selectOption({ label: "PrivatePick" });
+  await tab.getByLabel(/require visa sponsorship/).selectOption({ label: "No" });
+  await tab.getByRole("button", { name: "Save and fill" }).click();
+  await tab.getByRole("heading", { name: "Check your answers" }).waitFor();
+  assert.match(await tab.innerText("body"), /PrivatePick/);
+  assert.equal(await page.inputValue("#gender"), "PrivatePick");
+  assert.equal(await page.locator(".yesno [aria-pressed=true]").innerText(), "Yes");
+  assert.ok(await page.locator('input[value="no"]').isChecked());
+  assert.equal(await page.inputValue("#mixed"), "");
+  assert.equal(await page.inputValue("#race"), "");
+  assert.equal(await page.inputValue("#free"), "PrivateText");
+  assert.notEqual(browser.form(id)!.state, state, "a save invalidates the previous review");
+  const facts = parseFacts(await readFile(home.factsFile, "utf8"));
+  assert.equal(facts.answers.get("authorized_to_work")?.value, "Yes");
+  assert.equal(facts.answers.get("gender")?.value, "PrivatePick");
+  assert.equal(facts.answers.get("requires_sponsorship")?.value, "No");
+  assert.equal(facts.answers.has("race"), false);
+  await tab.waitForEvent("close", { timeout: 20_000 });
+  assert.equal(page.isClosed(), false);
+  const review = await call("fill_application", { job_id: id });
+  assert.ok(review.ok, review.text);
+  assert.equal(review.body["private_answers_tab_open"], false, "review does not ask for the skipped choice again");
+  assert.doesNotMatch(review.text, /PrivatePick|PrivateText|SecretCode|SENTINEL/);
+  assert.doesNotMatch((await call("get_profile_facts")).text, /PrivatePick/);
+  const gender = review.body["fields"].find((f: { question: string }) => f.question === "Gender");
+  for (const f of review.body["fields"]) assert.ok(!["Yes", "No"].includes(f.value));
+  assert.equal(gender.note, "answered");
+  assert.equal(gender.value, undefined);
+
+  // When the site changes its choices after the tab opened, even a real click cannot save a stale answer.
+  const before = await readFile(home.factsFile, "utf8");
+  await page.locator("#v").evaluate((el) => ((el as HTMLSelectElement).options[1]!.text = "Different"));
+  await call("fill_application", { job_id: id });
+  const stale = browser.form(id)!.privateTab!;
+  await stale.getByLabel("Veteran status").selectOption({ label: "Different" });
+  await page.locator("#v").evaluate((el) => ((el as HTMLSelectElement).options[1]!.text = "Changed"));
+  await stale.getByRole("button", { name: "Save and fill" }).click();
+  await stale.getByText(/could not finish/).waitFor();
+  assert.equal(await readFile(home.factsFile, "utf8"), before);
+  assert.equal(await page.inputValue("#v"), "");
+  await call("fill_application", { job_id: id });
+  const skip = browser.form(id)!.privateTab!;
+  const closed = skip.waitForEvent("close");
+  await skip.getByRole("button", { name: "Skip" }).click();
+  await closed;
+  assert.equal(await readFile(home.factsFile, "utf8"), before);
+});
+
+test("PA3b: fresh-review readback withholds private facts, home address and postal code echoed in ordinary boxes", { skip: NO_BROWSER, timeout: 90_000 }, async () => {
+  const found = await call("find_jobs", { companies: ["Beta Forms"] });
+  const id = found.body["jobs"][0]["id"] as number;
+  await writeFile(
+    home.factsFile,
+    `${SAMPLE_FACTS.replace("- Home address: SENTINEL-ADDRESS 100 Example Street\n", "")}\n## Form answers\n- Home address: 999 Secret Lane\n- Postal code: 78701\n## Private\n- Secret token: MY_PRIVATE_FACT_777\n`,
+  );
+  await call("fill_application", { job_id: id });
+  const page = browser.form(id)!.page;
+  await page.locator("form").evaluate((form) => form.insertAdjacentHTML("afterbegin", `
+    <label for="s1">Summary One</label><input id="s1" value="999 Secret Lane">
+    <label for="s2">Summary Two</label><input id="s2" value="MY_PRIVATE_FACT_777">
+    <label for="s3">Summary Three</label><input id="s3" value="78701">
+  `));
+  const review = await call("fill_application", { job_id: id });
+  assert.ok(review.ok, review.text);
+  assert.doesNotMatch(review.text, /999 Secret Lane|MY_PRIVATE_FACT_777|78701/);
+  for (const q of ["Summary One", "Summary Two", "Summary Three"]) {
+    const field = review.body["fields"].find((f: { question: string }) => f.question === q);
+    assert.ok(field, q);
+    assert.equal(field.value, undefined, `${q} must not return echoed private text`);
+  }
+
+  // PA6 nit: submitting while an optional private-answers tab is open closes the tab before sending.
+  if (process.platform === "linux" && !process.env["DISPLAY"] && !process.env["WAYLAND_DISPLAY"]) return;
+  await page.locator("form").evaluate((form) => {
+    form.insertAdjacentHTML("afterbegin", `<label for="vet">Veteran status</label><select id="vet"><option value=""></option><option>I am not a protected veteran</option><option>Decline to answer</option></select>`);
+  });
+  const withTab = await call("fill_application", { job_id: id });
+  assert.equal(withTab.body["private_answers_tab_open"], true);
+  const openBeforeSubmit = browser.form(id)!.privateTab;
+  assert.ok(openBeforeSubmit && !openBeforeSubmit.isClosed());
+  const closedOnSubmit = openBeforeSubmit.waitForEvent("close");
+  const sent = await call("submit_application", { job_ids: [id], users_latest_message: "submit the Beta Forms application" });
+  assert.ok(sent.ok, sent.text);
+  assert.equal(sent.body["results"][0]["submitted"], true);
+  await closedOnSubmit;
+  assert.equal(openBeforeSubmit.isClosed(), true);
+});
+
+test("tailoring reports the printable room before any bullets are cut", { skip: NO_BROWSER }, async () => {
+  const found = await call("find_jobs", { companies: ["Alpha Words"] });
+  const result = await call("tailor_resume", { job_id: found.body["jobs"][0]["id"] });
+  assert.ok(result.ok, result.text);
+  assert.match(result.body["page_room"], /about [1-9]\d* .*lines? left/i);
+  assert.match(result.body["page_room"], /keep all/i);
+  await writeFile(home.factsFile, SAMPLE_FACTS.replace("## Project:", "- Built a retry service in Go.\n".repeat(85) + "\n## Project:"));
+  const long = await call("tailor_resume", { job_id: found.body["jobs"][0]["id"] });
+  assert.match(long.body["page_room"], /lines over one page/);
 });
