@@ -60,3 +60,35 @@ test("a list that pairs employers and roles is refused by the words, since the n
   }
   assert.equal(saysSubmit("Submit both applications", [], ["Acme", "Beta"]).ok, true);
 });
+
+test("names after several leading words are read, and every word of a name must be the job's", () => {
+  const gm = job(1, "Software Engineer", "General Motors");
+  const gd = job(2, "Software Engineer", "General Dynamics");
+  const gmAnalyst = job(3, "Data Analyst", "General Motors");
+  const c1 = job(4, "Software Engineer", "Capital One");
+  const cg = job(5, "Software Engineer", "Capital Group");
+  const scaleAi = job(6, "Software Engineer", "Scale AI");
+  const scale = job(7, "Software Engineer", "Scale");
+  const pm = job(8, "Product Manager", "Acme");
+  const pd = job(9, "Product Designer", "Beta Labs");
+  const da = job(10, "Data Analyst", "Acme");
+  const dbe = job(11, "Database Engineer", "Acme");
+  const known = [gm, gd, gmAnalyst, c1, cg, scaleAi, scale, pm, pd, da, dbe];
+  const left = (words: string, passed: StoredJob[]): number | undefined => passedNotNamed(words, passed, passed, known.map((j) => j.company))?.id;
+  assert.equal(left("Submit both of the General Motors applications", [gm, gd]), 2);
+  assert.equal(left("Submit all of my General Motors ones", [gm, gmAnalyst, gd]), 2);
+  assert.equal(left("Submit both of the General Motors applications", [gm, gmAnalyst]), undefined);
+  assert.equal(left("Submit the Capital One application", [cg]), 5);
+  assert.equal(left("Submit the application at Capital One", [cg]), 5);
+  assert.equal(left("Submit the Capital One application", [c1]), undefined);
+  assert.equal(left("Submit the Scale application", [scaleAi]), 6);
+  assert.equal(left("Submit the Scale AI application", [scale]), 7);
+  assert.equal(left("Submit both Scale applications", [scale, scaleAi]), undefined);
+  assert.equal(left("Submit both Product Manager applications", [pm, pd]), 9);
+  assert.equal(left("Submit both Data applications", [da, dbe]), 11);
+  assert.equal(left("Submit both General applications", [gm, gd]), undefined);
+  assert.equal(left("Submit the Acme analyst application and the Capital One one", [da, c1]), undefined);
+  assert.equal(left("Submit job 4", [c1]), undefined);
+  // A company named only by words of the job's own title does not take the job away.
+  assert.equal(passedNotNamed("Submit the Data Analyst application", [da], [da], ["Data", "Acme"]), null);
+});

@@ -294,6 +294,11 @@ export class Store {
     return row ? jobOf(row) : null;
   }
 
+  /** Every company with a job in the folder, each once. */
+  companies(): string[] {
+    return (this.db.prepare("select distinct company from jobs").all() as { company: string }[]).map((r) => r.company);
+  }
+
   jobsWithStatus(status: JobStatus, limit: number): StoredJob[] {
     return (this.db.prepare("select * from jobs where status = ? order by seen_at desc limit ?").all(status, limit) as Row[]).map(jobOf);
   }

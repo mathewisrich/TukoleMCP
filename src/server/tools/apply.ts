@@ -99,24 +99,92 @@ function orders(words: string): { order: string; tokens: string[] }[] {
   return found;
 }
 
+const nameTokens = (text: string): string[] => text.toLowerCase().replace(/[’']s\b/g, "").split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+/** Words before a name that say whose or how many: "both of my", "all 3", "the". */
+const LEAD = new Set(["the", "my", "our", "your", "this", "that", "these", "those", "both", "all", "each", "every", "of", "a", "an", "one", "two", "three", "four", "five", "other", "first", "second", "third", "last"]);
+const MANY = /^(?:both|all|these|those|each|every|two|three|four|five|[2-9]|\d{2,})$/;
+const SINGULAR = new Set(["it", "one", "application", "app", "form"]);
+/** Words of a company's name that do not tell it from another: "The", "Inc", "Co". */
+const NOT_THE_NAME = new Set(["the", "a", "an", "of", "and", "inc", "llc", "ltd", "corp", "co", "gmbh", "company"]);
+
+/** One name an order gives: its words, and whether the order speaks of a single job. */
+interface Named { words: string[]; one: boolean }
+
 /**
- * A passed job the order leaves out, when it names who or what. Employer and role are read apart: when the order names
- * a passed job's company, every passed job must be at a named company; when it names words of passed titles, every
- * passed job's title must have one. "Submit both Acme applications" with a Beta Labs job passed leaves that job out;
- * so does "Submit both Acme engineer applications" with an engineer job at Beta. "Submit both" names nothing.
+ * The names in the user's orders, each item of a list apart: "both Acme engineer applications" gives [acme, engineer];
+ * "the Beta Labs and Acme ones" gives [beta, labs] and [acme]; "it to Acme" gives [acme]. A company Tukole holds is
+ * read whole first, longest first, so "One" in "Capital One" is part of a name and not "the Acme one".
  */
-export function passedNotNamed(words: string, passed: readonly StoredJob[]): StoredJob | null {
-  const companyWords = (job: StoredJob): string[] => splitWords(job.company).filter((w) => !ORDER_WORDS.has(w));
-  const roleWords = (job: StoredJob): string[] => splitWords(job.title).filter((w) => !ORDER_WORDS.has(w) && !/^\d+$/.test(w) && w.length >= 2);
-  const named = new Set(orders(words).flatMap(({ tokens }) => tokens));
-  const companies = new Set(passed.flatMap(companyWords).filter((w) => named.has(w)));
-  const saysRole = (job: StoredJob): boolean => roleWords(job).some((t) => [...named].some((w) => !ORDER_WORDS.has(w) && !companies.has(w) && (w === t || sayShort(w, t))));
-  const anyRole = passed.some(saysRole);
-  for (const job of passed) {
-    if (companies.size > 0 && !companyWords(job).some((w) => companies.has(w))) return job;
-    if (anyRole && !saysRole(job)) return job;
+function namesInOrders(words: string, companyNames: readonly string[]): Named[] {
+  const companies = [...new Set(companyNames)].map(nameTokens).filter((c) => c.some((w) => !ORDER_WORDS.has(w))).sort((a, b) => b.length - a.length);
+  const found: Named[] = [];
+  for (const { tokens } of orders(words)) {
+    const held = tokens.map(() => false);
+    for (const c of companies) {
+      for (let i = 0; i + c.length <= tokens.length; i++) {
+        if (c.every((w, k) => tokens[i + k] === w && !held[i + k])) held.fill(true, i, i + c.length);
+      }
+    }
+    const isNoun = (k: number): boolean => !held[k] && ORDER_NOUNS.has(tokens[k]!);
+    let i = 0;
+    while (i < tokens.length) {
+      let many = false;
+      for (; i < tokens.length && !held[i] && (LEAD.has(tokens[i]!) || /^\d+$/.test(tokens[i]!)); i++) if (MANY.test(tokens[i]!)) many = true;
+      const items: string[][] = [[]];
+      const add = (k: number, tail: boolean): void => {
+        const t = tokens[k]!;
+        if (!held[k] && (t === "and" || t === "or")) items.push([]);
+        // "One" between a name and the noun is the name's ("the Capital One application").
+        else if (held[k] || !ORDER_WORDS.has(t) || (!tail && t === "one" && k > 0 && (held[k - 1]! || !ORDER_WORDS.has(tokens[k - 1]!)))) items.at(-1)!.push(t);
+      };
+      let noun: string | null = null;
+      for (; i < tokens.length; i++) {
+        if (isNoun(i) && !(tokens[i] === "one" && ORDER_NOUNS.has(tokens[i + 1] ?? ""))) {
+          noun = tokens[i++]!;
+          break;
+        }
+        add(i, false);
+      }
+      // "the applications at Acme": the name after the noun belongs to the same order.
+      if (noun !== null && NAMING.has(tokens[i] ?? "")) for (i++; i < tokens.length; i++) add(i, true);
+      const one = !many && (noun === null || SINGULAR.has(noun)) && items.length === 1;
+      for (const item of items) if (item.length > 0) found.push({ words: item, one });
+      // "the Acme application and the Beta one": a second name follows.
+      if (tokens[i] === "and" || tokens[i] === "or" || tokens[i] === "plus") i++;
+      else break;
+    }
   }
-  return null;
+  return found;
+}
+
+/**
+ * A passed job the words leave out, when they name who or what. Every word of a name must be the job's, so "both General
+ * Motors applications" leaves out General Dynamics and "both Product Manager applications" leaves out Product Designer;
+ * a short form ("eng") counts only for a word no job has whole, so "Data" is not "Database". For a single job, words
+ * that name a company Tukole holds in full mean that company: "the Scale application" is not Scale AI's when a Scale
+ * job is in the user's folder. Companies are read from the whole folder, and the jobs from those passed and the forms
+ * open, so the same words mean the same jobs whatever is passed. "Submit both" names nothing.
+ */
+export function passedNotNamed(words: string, passed: readonly StoredJob[], known: readonly StoredJob[] = passed, folder: readonly string[] = []): StoredJob | null {
+  const all = [...new Map([...passed, ...known].map((job) => [job.id, job])).values()];
+  const companyNames = [...all.map((job) => job.company), ...folder];
+  const named = namesInOrders(words, companyNames);
+  if (named.length === 0) return null;
+  const whole = new Set(all.flatMap((job) => nameTokens(`${job.title} ${job.company}`)));
+  const companyKey = (name: string): string => nameTokens(name).filter((w) => !NOT_THE_NAME.has(w)).join(" ");
+  const companyOf = (job: StoredJob): string => companyKey(job.company);
+  const companies = [...new Set(companyNames.map(companyKey))].filter(Boolean);
+  const fits = (job: StoredJob, { words: names, one }: Named): boolean => {
+    const own = new Set(nameTokens(`${job.title} ${job.company}`));
+    const title = nameTokens(job.title);
+    const said = (w: string): boolean => own.has(w) || (/^\d+$/.test(w) ? w === String(job.id) : !whole.has(w) && title.some((t) => sayShort(w, t)));
+    if (!names.every(said)) return false;
+    if (!one) return true;
+    // A company whose name is only words of this job's title may be the title said ("the Data Analyst application").
+    const fullyNamed = companies.filter((c) => c.split(" ").every((w) => names.includes(w)) && !c.split(" ").every((w) => title.includes(w)));
+    return fullyNamed.length === 0 || fullyNamed.includes(companyOf(job));
+  };
+  return passed.find((job) => !named.some((n) => fits(job, n))) ?? null;
 }
 
 export function wordNotPassed(words: string, passed: readonly StoredJob[]): string | null {
@@ -345,7 +413,7 @@ export const submitApplication = tool({
     if (stray !== null) {
       throw new Refusal(`Not submitted: the user's message asks to send something named "${stray}", which is not in the title, company or id of the ${jobs.length === 1 ? "job" : "jobs"} passed. Pass the job the message names, or ask the user which one they mean.`);
     }
-    const left = passedNotNamed(users_latest_message, jobs);
+    const left = passedNotNamed(users_latest_message, jobs, others, ctx.store.companies());
     if (left !== null) {
       throw new Refusal(`Not submitted: the user's message names some of the jobs passed, and not ${left.title} at ${left.company} (job ${left.id}). Nothing was sent. Pass only the jobs the message names, or ask the user which ones they mean.`);
     }
