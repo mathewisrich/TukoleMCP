@@ -604,12 +604,13 @@ Parameters:
 <details>
 <summary><code>mark_not_sent</code></summary>
 
-Marks an application in the tracker as never having reached the company, on the user's word that it did not go in (an error page, the site's email, no record on the site). Call it only when the user says so. One the site's own page confirmed when it was sent is not changed. The row stays in the tracker as "not sent" and no longer counts toward the limit of 2 at one company, so the job can be filled again; it is submitted again only when the user's latest message says to, as always. Give application_id from list_applications, or job_id.
+Marks an application in the tracker as never having reached the company, on the user's word that it did not go in (an error page, the site's email, no record on the site). Call it only when the user says so, never on your own idea, and pass their latest message exactly as they wrote it in users_latest_message: Tukole checks that it says the application did not go in, and refuses a question, a doubt or anything else. One the site's own page confirmed when it was sent is not changed. The row stays in the tracker as "not sent" and no longer counts toward the limit of 2 at one company, so the job can be filled again; it is submitted again only when the user's latest message says to, as always. Give application_id from list_applications, or job_id.
 
 Parameters:
 
 - `application_id` (integer, optional): The application's id, from list_applications.
 - `job_id` (integer, optional): The job, when the tracker holds one application for it.
+- `users_latest_message` (string, required): The user's latest message, exactly as they wrote it, word for word.
 
 </details>
 

@@ -11,7 +11,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
  * is never edited after it ships.
  */
 
-const MIGRATIONS: readonly string[] = [
+export const MIGRATIONS: readonly string[] = [
   `create table jobs (
      id integer primary key,
      key text not null unique,
@@ -85,6 +85,10 @@ const MIGRATIONS: readonly string[] = [
      made_at text not null,
      applied_at text
    );`,
+  // One live application per job. A row the user marked "not sent" stays as history beside it, so the job can be sent
+  // again and recorded.
+  `drop index applications_one_per_job;
+   create unique index applications_one_live_per_job on applications(job_id) where job_id is not null and stage <> 'not sent';`,
 ];
 
 export type JobStatus = "new" | "saved" | "skipped" | "applied";

@@ -576,11 +576,29 @@ export const submitApplication = tool({
       // Sent and waiting for the code the site emailed: it counts toward the company's two, so a third is never sent meanwhile.
       const waitingCode = !r.submitted && r.pressed && r.needsCode === true;
       const tracked = r.submitted || unconfirmed || waitingCode;
+      // The button has been pressed: nothing from here on may turn that into "did not finish, try again".
+      let unrecorded: string | null = null;
       if (tracked) {
-        ctx.store.addApplication({
-          jobId: job.id, company: job.company, title: job.title, url: job.url, appliedAt: ctx.now().toISOString(), how: "submitted by Tukole on the user's word",
-          confirmed: r.submitted, resumeFile: attached ? (approved?.file ?? null) : null, stage: r.submitted ? "applied" : waitingCode ? "waiting for the emailed code" : "sent, not confirmed",
+        try {
+          ctx.store.addApplication({
+            jobId: job.id, company: job.company, title: job.title, url: job.url, appliedAt: ctx.now().toISOString(), how: "submitted by Tukole on the user's word",
+            confirmed: r.submitted, resumeFile: attached ? (approved?.file ?? null) : null, stage: r.submitted ? "applied" : waitingCode ? "waiting for the emailed code" : "sent, not confirmed",
+          });
+        } catch (err) {
+          unrecorded = err instanceof Error ? (err.message.split("\n")[0] ?? "") : String(err);
+        }
+      }
+      if (unrecorded !== null) {
+        results.push({
+          job_id: job.id,
+          job: `${job.title} at ${job.company}`,
+          submitted: r.submitted,
+          button_pressed: r.pressed,
+          note: `${r.note.replace(/[.\s]+$/, "")}. The button was pressed, but Tukole could not write it to the tracker (${shareableText(unrecorded)}). Do not send this form again; tell the user it went and was not recorded, and record it with record_application if they want it in the tracker`,
+          ...(r.needsCode ? { needs_code: true } : {}),
+          in_the_tracker: false,
         });
+        continue;
       }
       results.push({
         job_id: job.id,

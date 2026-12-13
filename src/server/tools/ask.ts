@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { flagWords } from "../../jobs/flags.ts";
 import { askPosting } from "../../jobs/posting.ts";
+import { NOT_SENT } from "../../safety/company-limit.ts";
 import type { StoredJob } from "../../store/store.ts";
 import { Refusal, UNTRUSTED } from "../refusal.ts";
 import { applicationBrief, ApplicationBriefSchema, checkChosenAddress, forPosting, jobBrief, JobBriefSchema, localDay, needJob, QuoteSchema, withPosting } from "./shared.ts";
@@ -56,7 +57,9 @@ export const getJob = tool({
     job = await withPosting(ctx, job);
     const resume = ctx.store.approvedResume(job.id);
     const fill = ctx.store.latestFill(job.id);
-    const applied = ctx.store.applications().find((a) => a.jobId === job.id);
+    // The live application, if there is one; else the latest the user marked not sent.
+    const rows = ctx.store.applications().filter((a) => a.jobId === job.id);
+    const applied = rows.find((a) => a.stage !== NOT_SENT) ?? rows[0];
     return {
       job: { ...jobBrief(job, now), url: job.url, apply_url: job.applyUrl, ...(job.why.length > 0 ? { why_it_ranks: job.why } : {}) },
       resume: resume ? { resume_id: resume.id, file: resume.file, approved_on: resume.approvedAt ? localDay(resume.approvedAt) : undefined } : "no approved resume for this job yet",

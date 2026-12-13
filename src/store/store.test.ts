@@ -3,7 +3,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { jobKey, Store, type NewJob } from "./store.ts";
+import { DatabaseSync } from "node:sqlite";
+import { jobKey, MIGRATIONS, Store, type NewJob } from "./store.ts";
 
 const job = (url: string, extra: Partial<NewJob> = {}): NewJob => ({
   title: "AI Engineer", company: "Delta AI", location: "Remote", remote: true, url, applyUrl: url, postedAt: null, payMin: null, payMax: null,
@@ -90,6 +91,51 @@ test("one approved resume per job: approving another replaces it", () =>
     assert.equal(store.approvedResume(j.id)!.file, "/tmp/b.pdf");
     assert.equal(store.resume(one.id)!.status, "replaced");
   }));
+
+test("a job marked not sent keeps that row and can hold one live application beside it", () =>
+  withStore((store) => {
+    const now = new Date("2026-12-11T12:00:00Z");
+    const j = store.upsertJob(job("https://x.com/jobs/2"), now);
+    const a = { jobId: j.id, company: "Delta AI", title: "AI Engineer", url: j.url, appliedAt: now.toISOString(), how: "test", confirmed: false, resumeFile: null, stage: "sent, not confirmed" };
+    const first = store.addApplication(a);
+    store.markNotSent(first.id, "not sent");
+    assert.equal(store.job(j.id)!.status, "saved");
+    const again = store.addApplication({ ...a, confirmed: true, stage: "applied" });
+    assert.equal(store.job(j.id)!.status, "applied");
+    assert.deepEqual(store.applications().map((x) => [x.id, x.stage]).sort(), [[first.id, "not sent"], [again.id, "applied"]]);
+    // Still one live application per job.
+    assert.throws(() => store.addApplication(a), /UNIQUE/i);
+  }));
+
+test("a database from 0.1.0 moves forward once: its applications stay, and a job marked not sent can be sent again", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "tukole-store-"));
+  const file = path.join(dir, "tukole.db");
+  try {
+    // As 0.1.0 left it: the first step only.
+    const old = new DatabaseSync(file);
+    old.exec(MIGRATIONS[0]!);
+    old.exec("pragma user_version = 1");
+    old.exec("insert into jobs (key, title, company, location, url, apply_url, found_at, seen_at) values ('k', 'AI Engineer', 'Delta AI', 'Remote', 'https://x.com/jobs/3', 'https://x.com/jobs/3', '2026-12-11T12:00:00Z', '2026-12-11T12:00:00Z')");
+    old.exec("insert into applications (job_id, company, title, applied_at, how, stage) values (1, 'Delta AI', 'AI Engineer', '2026-12-11T12:00:00Z', 'test', 'sent, not confirmed')");
+    old.close();
+    const store = new Store(file);
+    try {
+      assert.equal(store.applications().length, 1);
+      store.markNotSent(1, "not sent");
+      const a = { jobId: 1, company: "Delta AI", title: "AI Engineer", url: "", appliedAt: "2026-12-12T12:00:00Z", how: "test", confirmed: true, resumeFile: null, stage: "applied" };
+      store.addApplication(a);
+      assert.throws(() => store.addApplication(a), /UNIQUE/i);
+      assert.equal(store.applications().length, 2);
+    } finally {
+      store.close();
+    }
+    const check = new DatabaseSync(file);
+    assert.equal((check.prepare("pragma user_version").get() as { user_version: number }).user_version, MIGRATIONS.length);
+    check.close();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
 
 test("the database opens again with its data, and the migration is not run twice", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "tukole-store-"));

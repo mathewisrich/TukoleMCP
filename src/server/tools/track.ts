@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { companyKey, companyLimit, MAX_PER_COMPANY, NOT_SENT } from "../../safety/company-limit.ts";
+import { saysNotSent } from "../../safety/submit-words.ts";
 import { Refusal } from "../refusal.ts";
 import { applicationBrief, ApplicationBriefSchema, needJob } from "./shared.ts";
 import { tool } from "./tool.ts";
@@ -78,13 +79,15 @@ export const markNotSent = tool({
   name: "mark_not_sent",
   title: "Mark an application not sent",
   description:
-    "Marks an application in the tracker as never having reached the company, on the user's word that it did not go in (an error page, the site's email, no record on the site). Call it only when the user says so. " +
+    "Marks an application in the tracker as never having reached the company, on the user's word that it did not go in (an error page, the site's email, no record on the site). Call it only when the user says so, never on your own idea, " +
+    "and pass their latest message exactly as they wrote it in users_latest_message: Tukole checks that it says the application did not go in, and refuses a question, a doubt or anything else. " +
     "One the site's own page confirmed when it was sent is not changed. " +
     `The row stays in the tracker as "${NOT_SENT}" and no longer counts toward the limit of ${MAX_PER_COMPANY} at one company, so the job can be filled again; ` +
     "it is submitted again only when the user's latest message says to, as always. Give application_id from list_applications, or job_id.",
   inputSchema: z.object({
     application_id: z.number().int().min(1).optional().describe("The application's id, from list_applications."),
     job_id: z.number().int().min(1).optional().describe("The job, when the tracker holds one application for it."),
+    users_latest_message: z.string().min(1).max(2000).describe("The user's latest message, exactly as they wrote it, word for word."),
   }),
   outputSchema: z.object({
     marked: z.boolean(),
@@ -92,8 +95,11 @@ export const markNotSent = tool({
     application: ApplicationBriefSchema.optional(),
   }),
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-  async run({ application_id, job_id }, ctx) {
+  async run({ application_id, job_id, users_latest_message }, ctx) {
     if ((application_id === undefined) === (job_id === undefined)) throw new Refusal("Give application_id or job_id, one of them.");
+    // Marking one not sent frees its place in the company's limit, so it takes the user's own words.
+    const words = saysNotSent(users_latest_message);
+    if (!words.ok) throw new Refusal(`Not marked: ${words.why}.`);
     const all = ctx.store.applications();
     const found = application_id !== undefined ? all.filter((a) => a.id === application_id) : all.filter((a) => a.jobId === job_id && a.stage !== NOT_SENT);
     if (found.length === 0) {

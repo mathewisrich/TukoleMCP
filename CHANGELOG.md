@@ -6,7 +6,7 @@ Every release is listed here, newest first. The format follows [Keep a Changelog
 
 ### Added
 
-- mark_not_sent: when you say an application did not go in, it is marked "not sent" in the tracker. The row stays, it stops counting toward the limit of two at that company, and the form goes again only when you say submit. One the site's own page confirmed is kept as it is.
+- mark_not_sent: when you say an application did not go in, it is marked "not sent" in the tracker. It takes your own words, checked like a submit: a question, a doubt or the model's own idea is refused. The row stays, it stops counting toward the limit of two at that company, and the form goes again only when you say submit; the new send gets a row of its own. One the site's own page confirmed is kept as it is.
 - A confirm box before Submit. Where your app can show a form (MCP elicitation, on both the 2026-07-28 protocol and the older handshake), submit_application asks you in your app's own box, naming each application from your folder, before anything is pressed. A no or a closed box presses nothing, and a yes counts once, only for the same forms in the same state, within 15 minutes. It is an extra check after your own words, never in their place; an app that cannot show a form works as before.
 - Tukole for Claude Desktop as one file, `Tukole-X.Y.Z.mcpb`, on each GitHub release. Download it and double-click it: Claude Desktop asks you to confirm, and Tukole is ready. Claude Desktop brings its own Node.js, so there is nothing else to install. Its settings ask only for the Tukole folder (Documents/Tukole unless you pick another) and two optional search keys you can leave empty. The extension is also listed in the MCP Registry.
 - Tukole's browser now downloads under Claude Desktop's built-in Node.js too. That Node cannot start the usual installer, so Tukole fetches the same Chromium build itself, retries a busy server after a pause, and leaves nothing half-installed when the download fails.
@@ -30,6 +30,7 @@ Every release is listed here, newest first. The format follows [Keep a Changelog
 
 ### Fixed
 
+- Once a form's button is pressed, nothing after it can turn the result into "did not finish, try again". If the tracker cannot be written, the result says the form was sent and not recorded, and not to send it again.
 - Places read right: a board's country code is a country ("Toronto, ON, CA" is Canada, not California; "Bangalore, KA, IN" is India, not Indiana; "Berlin, DE" is Germany), and the state or country after a comma counts ("Vancouver, WA" no longer matches Vancouver, BC; "Portland, OR" no longer matches Portland, ME; "Cambridge, MA" no longer matches Cambridge, UK). Searching "United States" no longer keeps jobs that give no place.
 - Dates in the tracker and in job details (applied, filled, approved) are your own calendar day, not the UTC one: an application sent at 8 PM in New York is listed under that day. Posting dates are shown as the job board gave them.
 - A company named with an everyday word ("Sure", "Away", "Now") is read as that company where a name stands, so "Submit the Sure application" never sends another job; "Sure, submit it" is read as before.

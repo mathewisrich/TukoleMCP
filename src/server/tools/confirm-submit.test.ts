@@ -25,7 +25,7 @@ import { createServer as createTukole, type Tukole } from "../server.ts";
  */
 
 const NOW = new Date();
-const COMPANIES = ["Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot"].map((c) => `${c} Confirm`);
+const COMPANIES = ["Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot", "Golf", "Hotel"].map((c) => `${c} Confirm`);
 const FORM = (slugName: string): string => `<!doctype html><html><head><title>Apply: Clerk</title></head><body>
 <h1>Clerk</h1>
 <form action="/send-${slugName}" method="post">
@@ -206,6 +206,53 @@ test("an app that cannot show a form goes on as before: the user's words decide"
   const sent = await app.call("submit_application", { job_ids: [id], users_latest_message: "submit" });
   assert.ok(sent.ok, sent.text);
   assert.equal(sent.body["results"][0]["button_pressed"], true, sent.text);
+  assert.equal(sentTo(company), 1);
+  await app.close();
+});
+
+test("marked not sent, filled and sent again: one more press, one live row, the old row kept, and no third press", { skip: NO_BROWSER, timeout: 120_000 }, async () => {
+  const company = COMPANIES[6]!;
+  const app = await modernApp(null);
+  const id = await filled(app, company);
+  const first = await app.call("submit_application", { job_ids: [id], users_latest_message: "submit" });
+  assert.equal(first.body["results"][0]["button_pressed"], true, first.text);
+  const marked = await app.call("mark_not_sent", { job_id: id, users_latest_message: "It didn't go through" });
+  assert.equal(marked.body["marked"], false, marked.text); // the site confirmed it, so it is kept
+  // One the site did not confirm: the user's word that it did not go in.
+  const row = tukole.store.applications().find((a) => a.jobId === id)!;
+  tukole.store.markNotSent(row.id, "not sent");
+  const refill = await app.call("fill_application", { job_id: id });
+  assert.ok(refill.ok, refill.text);
+  const again = await app.call("submit_application", { job_ids: [id], users_latest_message: "submit" });
+  assert.ok(again.ok, again.text);
+  assert.equal(again.body["results"][0]["button_pressed"], true, again.text);
+  assert.equal(again.body["results"][0]["in_the_tracker"], true, again.text);
+  assert.equal(sentTo(company), 2);
+  assert.deepEqual(tukole.store.applications().filter((a) => a.jobId === id).map((a) => a.stage).sort(), ["applied", "not sent"]);
+  const third = await app.call("submit_application", { job_ids: [id], users_latest_message: "submit" });
+  assert.equal(sentTo(company), 2, third.text);
+  await app.close();
+});
+
+test("a press the tracker cannot record is said plainly, never as \"try again\"", { skip: NO_BROWSER, timeout: 120_000 }, async () => {
+  const company = COMPANIES[7]!;
+  const app = await modernApp(null);
+  const id = await filled(app, company);
+  const add = tukole.store.addApplication;
+  tukole.store.addApplication = () => {
+    throw new Error("disk I/O error");
+  };
+  try {
+    const sent = await app.call("submit_application", { job_ids: [id], users_latest_message: "submit" });
+    assert.ok(sent.ok, sent.text);
+    const result = sent.body["results"][0];
+    assert.equal(result["button_pressed"], true, sent.text);
+    assert.equal(result["in_the_tracker"], false, sent.text);
+    assert.match(result["note"], /The button was pressed, but Tukole could not write it to the tracker \(disk I\/O error\)\. Do not send this form again/);
+    assert.doesNotMatch(sent.text, /try once more/i);
+  } finally {
+    tukole.store.addApplication = add;
+  }
   assert.equal(sentTo(company), 1);
   await app.close();
 });
