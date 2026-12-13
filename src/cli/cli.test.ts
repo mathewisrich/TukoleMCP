@@ -107,7 +107,7 @@ test("when the Tukole folder cannot be made, the server still starts and every t
       timeout: 30_000,
     });
     const replies = run.stdout.trim().split("\n").map((line) => JSON.parse(line) as { id?: number; result?: Record<string, any> });
-    assert.equal(replies.find((r) => r.id === 2)?.result?.["tools"].length, 19);
+    assert.equal(replies.find((r) => r.id === 2)?.result?.["tools"].length, 20);
     const setup = replies.find((r) => r.id === 3)?.result;
     assert.equal(setup?.["isError"], true);
     assert.match(setup?.["content"][0]["text"], /^Tukole is not allowed to save files in .*Tukole\. Let your AI app use that folder \(on a Mac: System Settings > Privacy & Security > Files and Folders\)/);

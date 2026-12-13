@@ -59,7 +59,7 @@ Tukole allows at most two applications at one company. `list_applications` shows
 
 ## Keeping track
 
-`list_applications` lists what the user applied to. Call `record_application` only when the user says they applied somewhere on their own.
+`list_applications` lists what the user applied to. Call `record_application` only when the user says they applied somewhere on their own. When the user says an application did not go in, call `mark_not_sent`: it stays in the tracker, stops counting toward the limit at that company, and goes again only when the user says submit.
 
 ## Rules Tukole keeps
 

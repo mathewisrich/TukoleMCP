@@ -6,7 +6,7 @@ import { after, before, test } from "node:test";
 import { ensureHome, homePaths } from "../../store/home.ts";
 import { Store } from "../../store/store.ts";
 import type { ToolContext } from "./tool.ts";
-import { listApplications } from "./track.ts";
+import { listApplications, markNotSent, recordApplication } from "./track.ts";
 
 let dir: string;
 let store: Store;
@@ -50,7 +50,7 @@ test("summary_only gives the counts without any application or company name, and
 test("a company filter that matches nothing gives zero listed, and the tracker's total", async () => {
   const none = await listApplications.run({ company: "Nobody Inc", summary_only: true }, ctx);
   assert.deepEqual(none, { total: 500, listed: 0, stages: {} });
-  const one = (await listApplications.run({ company: "Company 7", summary_only: true }, ctx)) as { listed: number };
+  const one = (await listApplications.run({ company: "Company 249", summary_only: true }, ctx)) as { listed: number };
   assert.ok(one.listed >= 2, String(one.listed));
 });
 
@@ -61,3 +61,31 @@ test("a recorded moment is shown as the user's own calendar day; the stored time
   assert.equal(localDay("2026-12-12T15:00:00.000Z", "UTC"), "2026-12-12");
   assert.equal(localDay("not a date"), "not a date");
 });
+
+test("an application marked not sent stays in the tracker and stops counting toward the limit at its company", async () => {
+  const at = { ...ctx, now: () => new Date("2026-12-12T15:00:00Z") } as ToolContext;
+  const third = () => recordApplication.run({ company: "Company 249", title: "Role third" }, at);
+  await assert.rejects(third(), /at most 2/);
+  const atCompany = (await listApplications.run({ company: "Company 249" }, at)) as { applications: { id: number; stage: string }[]; companies_at_the_limit: string[] };
+  const first = atCompany.applications[0]!;
+  const marked = (await markNotSent.run({ application_id: first.id }, at)) as { marked: boolean; application: { stage: string } };
+  assert.equal(marked.marked, true);
+  assert.equal(marked.application.stage, "not sent");
+  const after = (await listApplications.run({ company: "Company 249" }, at)) as { listed: number; stages: Record<string, number>; companies_at_the_limit: string[] };
+  assert.equal(after.listed, 2);
+  assert.equal(after.stages["not sent"], 1);
+  assert.ok(!after.companies_at_the_limit.some((c) => c.startsWith("Company 249 ")));
+  // Marking it again changes nothing; a third application there is now within the limit.
+  assert.equal(((await markNotSent.run({ application_id: first.id }, at)) as { marked: boolean }).marked, false);
+  assert.equal(((await third()) as { recorded: boolean }).recorded, true);
+  // One the site confirmed is kept as it is.
+  const confirmed = (await listApplications.run({ company: "Company 0" }, at)) as { applications: { id: number; confirmed_by_the_site: boolean }[] };
+  const receipt = confirmed.applications.find((a) => a.confirmed_by_the_site)!;
+  const kept = (await markNotSent.run({ application_id: receipt.id }, at)) as { marked: boolean; note: string; application: { stage: string } };
+  assert.equal(kept.marked, false);
+  assert.match(kept.note, /confirmed this application/);
+  assert.notEqual(kept.application.stage, "not sent");
+  await assert.rejects(markNotSent.run({}, at), /one of them/);
+  await assert.rejects(markNotSent.run({ application_id: 999_999 }, at), /No application 999999/);
+});
+

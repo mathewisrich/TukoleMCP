@@ -133,7 +133,7 @@ after(async () => {
 });
 
 /** The tools that answer with data, and so send it as structured content with an output schema. */
-const DATA_TOOLS = ["ask_about_job", "check_resume", "find_jobs", "find_people", "get_job", "get_profile_facts", "list_applications", "setup", "submit_application", "tailor_resume"];
+const DATA_TOOLS = ["ask_about_job", "check_resume", "find_jobs", "find_people", "get_job", "get_profile_facts", "list_applications", "mark_not_sent", "setup", "submit_application", "tailor_resume"];
 
 async function call(name: string, args: Record<string, unknown> = {}): Promise<{ ok: boolean; text: string; body: Record<string, any> }> {
   // The client checks each structured result against the tool's output schema, and throws when one does not match.
@@ -157,14 +157,14 @@ test("the tools, with submit marked destructive", async () => {
   const names = tools.map((t) => t.name).sort();
   assert.deepEqual(names, [
     "approve_profile_import", "approve_resume", "ask_about_job", "change_form_answer", "check_resume", "draft_outreach", "fill_application", "find_jobs",
-    "find_people", "get_job", "get_profile_facts", "import_profile", "list_applications", "record_application", "render_resume_pdf", "save_job", "setup",
+    "find_people", "get_job", "get_profile_facts", "import_profile", "list_applications", "mark_not_sent", "record_application", "render_resume_pdf", "save_job", "setup",
     "submit_application", "tailor_resume",
   ]);
   const byName = new Map(tools.map((t) => [t.name, t]));
   // Only these two change something the user cannot take back, so the app asks before each call.
   assert.deepEqual(tools.filter((t) => t.annotations?.destructiveHint).map((t) => t.name).sort(), ["approve_profile_import", "submit_application"]);
   // Nothing that writes for the user or reaches out is marked read-only, and no tool sends a message.
-  for (const name of ["submit_application", "fill_application", "change_form_answer", "record_application", "approve_resume"]) assert.equal(byName.get(name)!.annotations?.readOnlyHint, false, name);
+  for (const name of ["submit_application", "fill_application", "change_form_answer", "record_application", "mark_not_sent", "approve_resume"]) assert.equal(byName.get(name)!.annotations?.readOnlyHint, false, name);
   assert.equal(names.some((n) => /send|email|message|post/.test(n)), false);
   assert.match(byName.get("submit_application")!.description!, /latest message/);
   assert.match(client.getInstructions() ?? "", /nothing running in the background/);

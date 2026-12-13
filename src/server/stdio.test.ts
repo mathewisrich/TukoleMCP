@@ -100,7 +100,7 @@ for (const { who, folder, connect } of CLIENTS) {
     try {
       // Listing the tools first lets the client check each structured result against its tool's output schema.
       const tools = await session.listTools();
-      assert.equal(tools.length, 19);
+      assert.equal(tools.length, 20);
       assert.ok(tools.some((t) => t.name === "submit_application"));
       assert.match(session.instructions ?? "", /nothing running in the background/);
 
@@ -169,30 +169,38 @@ function rawSession(home: string) {
       child.stdin.end();
       return exited;
     },
+    /** Stops the server if a failed check left it running, so the test run can end. */
+    stop: (): void => {
+      if (child.exitCode === null && child.signalCode === null) child.kill();
+    },
   };
 }
 
 for (const revision of ["2025-06-18", "2024-11-05"]) {
   test(`over stdio, a client on revision ${revision} is served, standard output carries only the protocol, and the server ends with the pipe`, async () => {
     const session = rawSession(path.join(dir, `raw-${revision}`, "Tukole"));
-    const opened = await session.request("initialize", { protocolVersion: revision, capabilities: {}, clientInfo: { name: "older-app", version: "1" } });
-    assert.equal(opened["result"]["protocolVersion"], revision);
-    assert.equal(opened["result"]["serverInfo"]["name"], "tukole");
-    assert.match(opened["result"]["instructions"], /nothing running in the background/);
-    session.notify("notifications/initialized");
+    try {
+      const opened = await session.request("initialize", { protocolVersion: revision, capabilities: {}, clientInfo: { name: "older-app", version: "1" } });
+      assert.equal(opened["result"]["protocolVersion"], revision);
+      assert.equal(opened["result"]["serverInfo"]["name"], "tukole");
+      assert.match(opened["result"]["instructions"], /nothing running in the background/);
+      session.notify("notifications/initialized");
 
-    const listed = await session.request("tools/list", {});
-    assert.equal(listed["result"]["tools"].length, 19);
-    const found = await session.request("tools/call", { name: "find_jobs", arguments: { query: "engineer" }, _meta: { progressToken: "find" } });
-    assert.notEqual(found["result"]["isError"], true);
-    assert.ok(found["result"]["structuredContent"]["jobs"].length >= 2);
-    assert.ok(session.notifications.some((n) => n.method === "notifications/progress" && n.params["progressToken"] === "find" && n.params["message"] === "reading company job boards"));
-    const refused = await session.request("tools/call", { name: "get_job", arguments: { job_id: 999 } });
-    assert.equal(refused["result"]["isError"], true);
-    assert.match(refused["result"]["content"][0]["text"], /find_jobs gives job ids/);
+      const listed = await session.request("tools/list", {});
+      assert.equal(listed["result"]["tools"].length, 20);
+      const found = await session.request("tools/call", { name: "find_jobs", arguments: { query: "engineer" }, _meta: { progressToken: "find" } });
+      assert.notEqual(found["result"]["isError"], true);
+      assert.ok(found["result"]["structuredContent"]["jobs"].length >= 2);
+      assert.ok(session.notifications.some((n) => n.method === "notifications/progress" && n.params["progressToken"] === "find" && n.params["message"] === "reading company job boards"));
+      const refused = await session.request("tools/call", { name: "get_job", arguments: { job_id: 999 } });
+      assert.equal(refused["result"]["isError"], true);
+      assert.match(refused["result"]["content"][0]["text"], /find_jobs gives job ids/);
 
-    assert.equal(await session.end(), 0);
-    assert.ok(session.lines.length >= 5);
-    for (const line of session.lines) assert.equal((JSON.parse(line) as { jsonrpc?: string }).jsonrpc, "2.0", line);
+      assert.equal(await session.end(), 0);
+      assert.ok(session.lines.length >= 5);
+      for (const line of session.lines) assert.equal((JSON.parse(line) as { jsonrpc?: string }).jsonrpc, "2.0", line);
+    } finally {
+      session.stop();
+    }
   });
 }

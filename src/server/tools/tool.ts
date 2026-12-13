@@ -31,6 +31,18 @@ export interface ToolContext {
   progress: (message: string) => Promise<void>;
   signal: AbortSignal;
   now: () => Date;
+  /** The user's own confirm box, where their app can show one. Never the only check (apply.ts). */
+  confirm: Confirm;
+}
+
+/** A box the user's app shows them (MCP form elicitation), asked by throwing AskTheUser. */
+export interface Confirm {
+  /** The app declared it can show the user a form. */
+  canAsk: boolean;
+  /** The user's answer to a box whose name starts with prefix, carried by this call when the app asked them; "missing" when not. */
+  answer: (prefix: string) => { kind: "missing" } | { kind: "answered"; key: string; accepted: boolean; content: Record<string, unknown> };
+  /** The boxes asked in this session and not yet answered: what each covered, and when it was asked. */
+  pending: Map<string, { covers: string; at: number }>;
 }
 
 /**

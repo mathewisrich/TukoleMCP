@@ -343,6 +343,16 @@ export class Store {
     return (this.db.prepare("select * from applications order by applied_at desc, id desc").all() as Row[]).map(applicationOf);
   }
 
+  /** Marks an application as never having reached the company. The row stays, so the tracker keeps its history. */
+  markNotSent(id: number, stage: string): StoredApplication | null {
+    const row = this.db.prepare("select * from applications where id = ?").get(id) as Row | undefined;
+    if (!row) return null;
+    this.db.prepare("update applications set stage = ? where id = ?").run(stage, id);
+    const jobId = row["job_id"] === null ? null : Number(row["job_id"]);
+    if (jobId !== null) this.setJobStatus(jobId, "saved");
+    return applicationOf(this.db.prepare("select * from applications where id = ?").get(id) as Row);
+  }
+
   addApplication(a: Omit<StoredApplication, "id">): StoredApplication {
     const result = this.db
       .prepare("insert into applications (job_id, company, title, url, applied_at, how, confirmed, resume_file, stage) values (?, ?, ?, ?, ?, ?, ?, ?, ?)")

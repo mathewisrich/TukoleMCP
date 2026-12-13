@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { McpServer, type CallToolResult } from "@modelcontextprotocol/server";
+import { inputRequired, inputResponse, McpServer, type CallToolResult, type ClientCapabilities } from "@modelcontextprotocol/server";
 import { FormBrowser } from "../browser/form-browser.ts";
 import {
   loadOffline,
@@ -23,6 +23,7 @@ import { failureText, toServerLog } from "./explain.ts";
 import { startedAsExtension } from "./extension.ts";
 import { registerPrompts } from "./prompts.ts";
 import { TOOLS } from "./tools.ts";
+import { AskTheUser } from "./refusal.ts";
 import type { ToolContext } from "./tools/tool.ts";
 
 /** The package's version, read from package.json two folders up: the same from src/ and from the built dist/. */
@@ -103,7 +104,7 @@ export interface Tukole {
 }
 
 /** The tools that change an open application form, send it, or add to the count of applications. They run one at a time. */
-const FORM_TOOLS = new Set(["fill_application", "change_form_answer", "submit_application", "record_application"]);
+const FORM_TOOLS = new Set(["fill_application", "change_form_answer", "submit_application", "record_application", "mark_not_sent"]);
 
 /** Tukole, with its folder made and its database open. Call close when done. */
 /**
@@ -134,6 +135,7 @@ export async function createServer(options: ServerOptions): Promise<Tukole> {
   const shown = new Map<number, number>();
   // Kept in memory for the life of the server, like shown: never written to disk.
   const importedLines = new Set<string>();
+  const pending = new Map<string, { covers: string; at: number }>();
   const profile = async (): Promise<Profile> => {
     await ensureHome(home);
     return parseFacts(await readFile(home.factsFile, "utf8"));
@@ -154,6 +156,11 @@ export async function createServer(options: ServerOptions): Promise<Tukole> {
       const { name, title, description, inputSchema, outputSchema, annotations } = definition;
       server.registerTool(name, { title, description, inputSchema, ...(outputSchema ? { outputSchema } : {}), annotations }, async (args, call): Promise<CallToolResult> => {
         const token = call.mcpReq._meta?.progressToken;
+        // What the app can do: on a 2026-07-28 request it says so in the request itself; on an older one, at connect.
+        const declared = (call.mcpReq.envelope as Record<string, unknown> | undefined)?.["io.modelcontextprotocol/clientCapabilities"] as ClientCapabilities | undefined;
+        const elicitation = (declared ?? server.server.getClientCapabilities())?.elicitation as Record<string, unknown> | undefined;
+        // A bare "elicitation: {}" is form support; an app that lists only "url" cannot show a form.
+        const canAsk = elicitation !== undefined && (Object.keys(elicitation).length === 0 || "form" in elicitation);
         let step = 0;
         const ctx: ToolContext = {
           home,
@@ -170,6 +177,17 @@ export async function createServer(options: ServerOptions): Promise<Tukole> {
           importedLines,
           signal: call.mcpReq.signal,
           now: options.now ?? (() => new Date()),
+          confirm: {
+            canAsk,
+            pending,
+            answer: (prefix) => {
+              const keys = Object.keys(call.mcpReq.inputResponses ?? {}).filter((k) => k.startsWith(prefix));
+              if (keys.length !== 1) return { kind: "missing" };
+              const got = inputResponse(call.mcpReq.inputResponses, keys[0]!);
+              if (got.kind !== "elicit") return { kind: "missing" };
+              return { kind: "answered", key: keys[0]!, accepted: got.action === "accept", content: got.content ?? {} };
+            },
+          },
           progress: async (message) => {
             if (token === undefined) return;
             step++;
@@ -180,6 +198,11 @@ export async function createServer(options: ServerOptions): Promise<Tukole> {
           const result = FORM_TOOLS.has(name) ? await inFormTurn(() => definition.run(args, ctx)) : await definition.run(args, ctx);
           return toolResult(name, result, outputSchema, options.log ?? toServerLog);
         } catch (err) {
+          // The user's own box: the app shows it and calls again with the answer (both protocol eras; the SDK sends
+          // an older app a plain elicitation request).
+          if (err instanceof AskTheUser) {
+            return inputRequired({ inputRequests: { [err.key]: inputRequired.elicit({ message: err.message, requestedSchema: err.requestedSchema }) } }) as unknown as CallToolResult;
+          }
           // A refusal or a failure is a result the model reads and acts on, never a protocol error. An unexpected
           // failure is said in plain words, and its details go to the server's log.
           return { isError: true, content: [{ type: "text", text: failureText(err, definition, options.log ?? toServerLog) }] };

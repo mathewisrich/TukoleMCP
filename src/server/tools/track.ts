@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { companyKey, companyLimit, MAX_PER_COMPANY } from "../../safety/company-limit.ts";
+import { companyKey, companyLimit, MAX_PER_COMPANY, NOT_SENT } from "../../safety/company-limit.ts";
 import { Refusal } from "../refusal.ts";
 import { applicationBrief, ApplicationBriefSchema, needJob } from "./shared.ts";
 import { tool } from "./tool.ts";
@@ -29,6 +29,7 @@ export const listApplications = tool({
     // Counted the way the rule counts: "Acme Pay" and "Acme Pay, Inc." are one company.
     const perCompany = new Map<string, { name: string; n: number }>();
     for (const a of all) {
+      if (a.stage === NOT_SENT) continue;
       const key = companyKey(a.company);
       perCompany.set(key, { name: perCompany.get(key)?.name ?? a.company, n: (perCompany.get(key)?.n ?? 0) + 1 });
     }
@@ -72,3 +73,49 @@ export const recordApplication = tool({
     return { recorded: true, applications_at_this_company: limit.atCompany + 1, application: applicationBrief(made) };
   },
 });
+
+export const markNotSent = tool({
+  name: "mark_not_sent",
+  title: "Mark an application not sent",
+  description:
+    "Marks an application in the tracker as never having reached the company, on the user's word that it did not go in (an error page, the site's email, no record on the site). Call it only when the user says so. " +
+    "One the site's own page confirmed when it was sent is not changed. " +
+    `The row stays in the tracker as "${NOT_SENT}" and no longer counts toward the limit of ${MAX_PER_COMPANY} at one company, so the job can be filled again; ` +
+    "it is submitted again only when the user's latest message says to, as always. Give application_id from list_applications, or job_id.",
+  inputSchema: z.object({
+    application_id: z.number().int().min(1).optional().describe("The application's id, from list_applications."),
+    job_id: z.number().int().min(1).optional().describe("The job, when the tracker holds one application for it."),
+  }),
+  outputSchema: z.object({
+    marked: z.boolean(),
+    note: z.string(),
+    application: ApplicationBriefSchema.optional(),
+  }),
+  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  async run({ application_id, job_id }, ctx) {
+    if ((application_id === undefined) === (job_id === undefined)) throw new Refusal("Give application_id or job_id, one of them.");
+    const all = ctx.store.applications();
+    const found = application_id !== undefined ? all.filter((a) => a.id === application_id) : all.filter((a) => a.jobId === job_id && a.stage !== NOT_SENT);
+    if (found.length === 0) {
+      throw new Refusal(application_id !== undefined ? `No application ${application_id} is in the tracker.` : `The tracker holds no application for job ${job_id} that counts.`);
+    }
+    if (found.length > 1) throw new Refusal(`The tracker holds ${found.length} applications for job ${job_id}. Give application_id (list_applications).`);
+    const one = found[0]!;
+    if (one.stage === NOT_SENT) return { marked: false, note: "This application is already marked not sent.", application: applicationBrief(one) };
+    // The site's own page said it was received: that record is kept as it is, so it is never sent twice.
+    if (one.confirmed) {
+      return {
+        marked: false,
+        note: "Not changed: the site's own page confirmed this application when it was sent, so the tracker keeps it as applied and it still counts. If the user is sure it did not arrive, they can check their account on the site or write to the company.",
+        application: applicationBrief(one),
+      };
+    }
+    const marked = ctx.store.markNotSent(one.id, NOT_SENT)!;
+    return {
+      marked: true,
+      note: `Marked not sent. It no longer counts toward the limit of ${MAX_PER_COMPANY} at ${one.company}. The form can be filled again and goes in only when the user says submit.`,
+      application: applicationBrief(marked),
+    };
+  },
+});
+

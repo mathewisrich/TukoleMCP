@@ -24,7 +24,7 @@ const GROUPS: readonly (readonly [string, readonly string[]])[] = [
   ["Resume", ["tailor_resume", "check_resume", "render_resume_pdf", "approve_resume"]],
   ["Applications", ["fill_application", "change_form_answer", "submit_application"]],
   ["People", ["find_people", "draft_outreach"]],
-  ["Tracking", ["list_applications", "record_application"]],
+  ["Tracking", ["list_applications", "record_application", "mark_not_sent"]],
 ];
 
 const START = "<!-- tools:start -->";

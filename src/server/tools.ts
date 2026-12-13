@@ -5,7 +5,7 @@ import { draftOutreach, findPeople } from "./tools/people.ts";
 import { approveResume, checkResume, renderResumePdf, tailorResume } from "./tools/resume.ts";
 import { approveProfileImport, getProfileFacts, importProfile, setup } from "./tools/setup.ts";
 import type { Tool } from "./tools/tool.ts";
-import { listApplications, recordApplication } from "./tools/track.ts";
+import { listApplications, markNotSent, recordApplication } from "./tools/track.ts";
 
 /**
  * Every tool Tukole serves, in the order a client lists them. Each group lives in its own file under tools/, with
@@ -31,4 +31,5 @@ export const TOOLS: readonly Tool[] = [
   draftOutreach,
   listApplications,
   recordApplication,
+  markNotSent,
 ];
