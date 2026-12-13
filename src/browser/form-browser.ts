@@ -295,8 +295,12 @@ async function wayInOn(root: FormRoot, pressed: ReadonlySet<string> = new Set())
       };
       clear(document);
     }).catch(() => undefined);
-    const best = await findWayIn(root, (words) => (skip(words) ? 0 : applyWords(words))).catch(() => null);
-    if (!best) break;
+    const senders: string[] = [];
+    const best = await findWayIn(root, (words) => (skip(words) ? 0 : applyWords(words)), senders).catch(() => null);
+    if (!best) {
+      first ??= senders[0] ?? null;
+      break;
+    }
     const marked = await markedWays(root);
     const kind: WayKind = best.href ? "link" : (marked.find((m) => m.mark === best.mark)?.kind ?? "button");
     let pick: { way: WayIn; kind: WayKind } = { way: best, kind };

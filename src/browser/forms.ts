@@ -1075,7 +1075,7 @@ export interface WayIn {
  * plainly lead to the application form ("Apply for this role", "Apply now"), or null. A tab
  * that shows the form ("Application form") counts when it is not open yet.
  */
-export async function findWayIn(page: FormRoot, score: (words: string) => number): Promise<WayIn | null> {
+export async function findWayIn(page: FormRoot, score: (words: string) => number, senders?: string[]): Promise<WayIn | null> {
   const seen = await page.evaluate(() => {
     const deepAll = (n: ParentNode, sel: string): Element[] => {
       const out: Element[] = [];
@@ -1171,6 +1171,8 @@ export async function findWayIn(page: FormRoot, score: (words: string) => number
     const byShape = wordScore === 0 && one.opens && !notThisForm(one.words) && !sendsThisForm;
     const points = wordScore + (href && /\bapply\b|application/i.test(href) ? 1 : 0) + (byShape ? 3 : 0);
     if (!sendsThisForm && (wordScore > 0 || byShape) && (!best || points > best.points)) best = { ...one, href, points };
+    // Such a button is never a way in, but its name is passed back so the user is told why it was not pressed.
+    else if (sendsThisForm && wordScore > 0) senders?.push(one.words);
   }
   return best ? { words: best.words, href: best.href, mark: String(best.at) } : null;
 }
