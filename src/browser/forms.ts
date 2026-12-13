@@ -1105,6 +1105,13 @@ export async function findWayIn(page: FormRoot, score: (words: string) => number
       if (el.getAttribute("role") === "tab" && el.getAttribute("aria-selected") === "true") return;
       // Site header/nav "Apply" links pointing off-host (e.g. university admissions in iCIMS headers) are not this job's application.
       if (el instanceof HTMLAnchorElement) {
+        try {
+          const dest = new URL(el.href, location.href);
+          // On an iCIMS job page, an off-host "Apply" is the school's own admissions link, not this job.
+          if (/(^|\.)icims\.com$/i.test(location.hostname) && /^https?:$/i.test(dest.protocol) && dest.host !== location.host) return;
+        } catch {
+          // Unparseable href falls through to normal link rules.
+        }
         const chrome =
           closestDeep(el, "header, nav, [role='banner'], [role='navigation']") ||
           (/(^|\.)icims\.com$/i.test(location.hostname) && closestDeep(el, "[class*='header' i], [id*='header' i], [class*='navbar' i], [id*='navbar' i]"));
@@ -1128,7 +1135,11 @@ export async function findWayIn(page: FormRoot, score: (words: string) => number
       const bare = href ? href.split(/[?#]/)[0]!.replace(/\/+$/, "") : "";
       // Teamtailor marks its apply button with this class even when the site renamed it ("Drive for 725").
       // A link to this posting's own /apply page is the form, whatever language the words are in.
-      const opens = /\bjob-apply\b/.test(String(el.className)) || (bare !== "" && here !== "" && bare === `${here}/apply`);
+      const jobApply = /\bjob-apply\b/.test(String(el.className));
+      const opens = jobApply || (bare !== "" && here !== "" && bare === `${here}/apply`);
+      // Teamtailor's renamed button has no address. The form itself is a GET of this job's /applications/new page.
+      const path = location.pathname.replace(/\/+$/, "");
+      const applicationPage = !href && jobApply && /\/jobs\/[^/]+$/.test(path) ? new URL(`${path}/applications/new`, location.origin).href : null;
       const holding = (el as HTMLButtonElement).form ?? closestDeep(el, "form");
       const formAsks = holding
         ? deepAll(holding, "input, textarea, select").filter(
@@ -1156,7 +1167,7 @@ export async function findWayIn(page: FormRoot, score: (words: string) => number
           }
         }
       }
-      out.push({ words, href, at, opens, inForm, amongAnswers, isTab });
+      out.push({ words, href: applicationPage ?? href, at, opens, inForm, amongAnswers, isTab });
     });
     return out;
   });
@@ -1166,6 +1177,8 @@ export async function findWayIn(page: FormRoot, score: (words: string) => number
     // A link that only jumps down the same page, or runs a script, is pressed, not followed.
     const href = one.href && /^https:\/\//i.test(one.href) && !one.href.includes("#") ? one.href : null;
     const wordScore = score(one.words);
+    // A negative score means this way in was already pressed. The apply class must not bring it back.
+    if (wordScore < 0) continue;
     // A button inside a form that already asks for an answer, or in a block that already shows two answers, sends that form. A link can still be the way in.
     const sendsThisForm = !one.isTab && one.href === null && (one.inForm || one.amongAnswers);
     const byShape = wordScore === 0 && one.opens && !notThisForm(one.words) && !sendsThisForm;

@@ -10,6 +10,7 @@ Every release is listed here, newest first. The format follows [Keep a Changelog
 - Cookie banners that say "Refuser les cookies facultatifs", "Avslå alle ikke-nødvendige informasjonskapsler" or "Notwendigen zustimmen" are declined.
 - An address box a site filled with a city is replaced with your saved location when you have not saved a street address. A street the site guessed is cleared when you have not saved an address.
 - A name or email box a page clears while a later field is opened is typed again once. A box that throws the answer away every time it loses focus is still left for you.
+- A renamed Teamtailor apply button opens that job's application page (a GET of /applications/new) once. Pressing it again on the same page stops. On an iCIMS job page, an off-host Apply link is left, and a link to the iCIMS sign-in page is reported as needing an account.
 
 ## [0.3.0] - 2026-12-13
 

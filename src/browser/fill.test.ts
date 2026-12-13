@@ -392,6 +392,38 @@ test("an application form's own send button is never taken for the way into it",
     assert.equal(await findWayIn(page, applyWords), null);
     await page.setContent(`<button type="button">Postuler</button>`);
     assert.equal((await findWayIn(page, applyWords))?.words, "Postuler");
+    // A way in already pressed scores below zero, so its apply class cannot be pressed again.
+    await page.setContent(`<button class="z-career-floating-job-apply-button">Drive for 725</button>`);
+    assert.equal(await findWayIn(page, () => -1), null);
+  } finally {
+    await browser.close();
+  }
+});
+
+test("a renamed Teamtailor button points at the job's application page, and an iCIMS off-host Apply does not", { skip: NO_BROWSER }, async () => {
+  const { accountWallUrl } = await import("./form-browser.ts");
+  assert.equal(accountWallUrl("https://abudhabi-nyu.icims.com/jobs/18833/chemist/login?loginOnly=1"), true);
+  assert.equal(accountWallUrl("https://abudhabi-nyu.icims.com/jobs/18833/chemist/job"), false);
+  assert.equal(accountWallUrl("https://www.udst.edu.qa/admissions/how-apply"), false);
+  const browser = await launchChromium();
+  try {
+    const page = await browser.newPage();
+    await page.route("https://jobs.example.invalid/**", (route) => route.fulfill({
+      status: 200,
+      contentType: "text/html",
+      body: `<button class="z-career-floating-job-apply-button">Drive for 725</button>`,
+    }));
+    await page.goto("https://jobs.example.invalid/jobs/1722099-delivery-driver");
+    assert.equal((await findWayIn(page, applyWords))?.href, "https://jobs.example.invalid/jobs/1722099-delivery-driver/applications/new");
+    await page.route("https://careers.example.icims.com/**", (route) => route.fulfill({
+      status: 200,
+      contentType: "text/html",
+      body: `<a href="https://www.example.edu/admissions/how-apply">Apply for this job</a><a href="https://careers.example.icims.com/jobs/4916/chemistry/login?loginOnly=1">Apply</a>`,
+    }));
+    await page.goto("https://careers.example.icims.com/jobs/4916/chemistry/job");
+    const way = await findWayIn(page, applyWords);
+    assert.equal(way?.words, "Apply");
+    assert.match(way?.href ?? "", /\/login/);
   } finally {
     await browser.close();
   }

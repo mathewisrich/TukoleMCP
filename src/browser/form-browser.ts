@@ -296,7 +296,7 @@ async function wayInOn(root: FormRoot, pressed: ReadonlySet<string> = new Set())
       clear(document);
     }).catch(() => undefined);
     const senders: string[] = [];
-    const best = await findWayIn(root, (words) => (skip(words) ? 0 : applyWords(words)), senders).catch(() => null);
+    const best = await findWayIn(root, (words) => (skip(words) ? -1 : applyWords(words)), senders).catch(() => null);
     if (!best) {
       first ??= senders[0] ?? null;
       break;
@@ -960,6 +960,16 @@ async function uncheckedPersonBoxes(root: FormRoot): Promise<string[] | null> {
 }
 
 const ACCOUNT_NOTE = "This application needs an account. Sign in on the employer's site to continue.";
+
+/** An iCIMS address whose path is the sign-in page. The guest apply link redirects here. */
+export function accountWallUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    return /(^|\.)icims\.com$/i.test(parsed.hostname) && /\/login(?:\/|$)/i.test(parsed.pathname);
+  } catch {
+    return false;
+  }
+}
 const CLOSED_NOTE = "This job is closed and no longer accepting applications, so nothing was typed.";
 
 /**
@@ -1340,8 +1350,10 @@ export class FormBrowser {
     }
     // The ways in pressed so far, by page and words: one that led nowhere is not pressed again (it could send something each time).
     const pressed = new Set<string>();
+    const seenPages = new Set<string>();
     let sendButton: string | null = null;
     for (let hop = 0; !found && !account && !closed && hop < 3; hop++) {
+      const beforePage = bareAddress(page.url());
       // A cookie banner drawn over the page swallows the click on the way in: it is refused (never accepted) first.
       if (hop === 0) await refuseCookies(page).catch(() => "");
       let chosen: { way: WayIn; kind: WayKind; root: FormRoot } | null = null;
@@ -1360,6 +1372,10 @@ export class FormBrowser {
       if (!chosen) break;
       followed.push(chosen.way.words);
       pressed.add(pressedKey(chosen.root, chosen.way.words));
+      if (chosen.way.href && accountWallUrl(chosen.way.href)) {
+        account = true;
+        break;
+      }
       if (chosen.way.href) {
         if (WORKDAY_HOST.test(new URL(chosen.way.href).hostname.replace(/\.$/, ""))) {
           account = true;
@@ -1370,10 +1386,18 @@ export class FormBrowser {
       } else await pressWayIn(chosen.root, chosen.way, chosen.kind);
       await sleep(1500);
       checkAddress(page.url(), this.options.allowLocal);
+      if (accountWallUrl(page.url())) {
+        account = true;
+        break;
+      }
       seen.push(...(await pageTexts(page)));
       closed = await closedPosting(page);
       if (closed) break;
       found = await applicationOn();
+      const afterPage = bareAddress(page.url());
+      // The same button on a page we already stood on is not a new way in. Pressing it again can send the form.
+      if (!found && (afterPage === beforePage || seenPages.has(afterPage))) break;
+      seenPages.add(afterPage);
     }
     this.stateCounter++;
     if (closed) {
