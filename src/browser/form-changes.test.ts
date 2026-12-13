@@ -49,14 +49,14 @@ test("after the press the wire decides first: a refusal, a lost answer and a sen
   const base = { wrote: true, moved: false, formGone: false, marked: [] as string[], newLines: [] as string[] };
   // Nothing went over the wire and the page stayed: nothing was sent.
   assert.equal(afterPress({ ...base, wrote: false, answer: undefined }).problems.length, 1);
-  // A 4xx or a 503 is the site turning it down.
-  for (const answer of [400, 403, 422, 429, 503]) {
+  // A 4xx is the site turning it down.
+  for (const answer of [400, 403, 422, 429]) {
     const r = afterPress({ ...base, answer });
     assert.equal(r.lost, null, String(answer));
     assert.ok(r.problems.length > 0, String(answer));
   }
-  // A 500, 502 or 504, or no answer at all, may come after the site saved it: not confirmed, never turned down.
-  for (const answer of [500, 502, 504, null]) {
+  // A 500, 502, 503 or 504, or no answer at all, may come after the site saved it: not confirmed, never turned down.
+  for (const answer of [500, 502, 503, 504, null]) {
     const r = afterPress({ ...base, answer, newLines: ["Your application could not be submitted."] });
     assert.deepEqual(r.problems, [], String(answer));
     assert.equal(r.lost, answer ?? 0);
@@ -66,6 +66,9 @@ test("after the press the wire decides first: a refusal, a lost answer and a sen
   assert.deepEqual(afterPress({ ...base, answer: 200, moved: true, formGone: true, marked: ["Something went wrong, please try again later"] }).problems, ["Something went wrong, please try again later"]);
   // The same form shown again at the post's address, its boxes marked: it has moved but not gone, and it did not go in.
   assert.deepEqual(afterPress({ ...base, answer: 200, moved: true, marked: ["Email: This field is required."] }).problems, ["Email: This field is required."]);
+  // A send by GET leaves no request to read: with the form gone, only a marked box or an alert says it did not go in.
+  assert.deepEqual(afterPress({ ...base, wrote: false, answer: undefined, moved: true, formGone: true, newLines: ["Please try again later."] }).problems, []);
+  assert.deepEqual(afterPress({ ...base, wrote: false, answer: undefined, moved: true, formGone: true, marked: ["Something went wrong, please try again later"] }).problems, ["Something went wrong, please try again later"]);
   // Under 400 with the form still there: the words decide.
   assert.deepEqual(afterPress({ ...base, answer: 200, newLines: ["Your session has expired."] }).problems, ["Your session has expired."]);
   assert.deepEqual(afterPress({ ...base, answer: 200, newLines: ["We have your details."] }).problems, []);

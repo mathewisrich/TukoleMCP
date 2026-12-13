@@ -587,9 +587,12 @@ export function afterPress(seen: {
   const words = [...new Set([...marked, ...newLines.filter(denies)])];
   if (!wrote && !moved) return { problems: words.length > 0 ? words : ["nothing was sent to the site when the button was pressed"], lost: null };
   if (answer === null) return { problems: [], lost: 0 };
-  if (answer !== undefined && answer >= 500 && answer !== 503) return { problems: [], lost: answer };
+  // A 5xx may come after the site saved it: a 503 too, which a platform's router answers while the app keeps working.
+  if (answer !== undefined && answer >= 500) return { problems: [], lost: answer };
   if (answer !== undefined && answer >= 400) return { problems: words.length > 0 ? words : [`the site turned the application down (it answered ${answer})`], lost: null };
-  if (answer !== undefined && formGone) return { problems: marked.filter(denies), lost: null };
+  // The form is gone (an ordinary post, or a send by GET that left no request to read): only a marked box or an alert
+  // that denies the send says it did not go in, never a footer line on the page that follows.
+  if (formGone) return { problems: marked.filter(denies), lost: null };
   return { problems: words, lost: null };
 }
 
@@ -623,7 +626,10 @@ async function answerOf(write: Write): Promise<number | null> {
   for (let next = last.redirectedTo(); next !== null; next = next.redirectedTo()) last = next;
   if (last === write.request) return write.status;
   const answered = await Promise.race([last.response().catch(() => null), new Promise<null>((done) => setTimeout(() => done(null), 2000))]);
-  return answered?.status() ?? null;
+  const end = answered?.status() ?? null;
+  // The site answered the application itself with a redirect; a 404 or 500 on the page it points to is about that page.
+  if (end !== null && end >= 400 && write.status !== null && write.status >= 300 && write.status < 400) return write.status;
+  return end;
 }
 
 /** A form's questions and their present answers, by question. Compared, never shown: a private answer is in it. */
@@ -1215,7 +1221,13 @@ export class FormBrowser {
     // From the press on, every request that writes (POST, PUT, PATCH) is watched with its answer: what went over the
     // wire decides whether the application went, before any words on the page do.
     const writes: Write[] = [];
-    const email = open.email ?? null;
+    // The email the form holds at the press, read from its own box (the user may have changed it), compared without case.
+    const emails = new Set<string>(open.email ? [open.email.trim().toLowerCase()] : []);
+    const typed = await root
+      .locator('input[type="email"], input[autocomplete="email"], input[name*="email" i], input[id*="email" i]')
+      .evaluateAll((els) => els.map((el) => (el as HTMLInputElement).value))
+      .catch(() => [] as string[]);
+    for (const value of typed) if (value.includes("@")) emails.add(value.trim().toLowerCase());
     const formFrame = "mainFrame" in root ? root.mainFrame() : root;
     // Where the form sends: the button's formaction overrides the form's action; no action sends to the page itself.
     const target = await button
@@ -1237,11 +1249,11 @@ export class FormBrowser {
     };
     const watch = (request: WireRequest): void => {
       if (!["POST", "PUT", "PATCH"].includes(request.method())) return;
-      const body = request.postData() ?? "";
+      const body = (request.postData() ?? "").toLowerCase();
       const entry: Write = {
         request,
         status: null,
-        carries: email !== null && email !== "" && (body.includes(email) || body.includes(encodeURIComponent(email))),
+        carries: [...emails].some((e) => body.includes(e) || body.includes(encodeURIComponent(e).toLowerCase())),
         navigates: request.isNavigationRequest() && request.frame() === formFrame,
         multipart: /multipart\/form-data/i.test(request.headers()["content-type"] ?? ""),
         toTarget: target !== null && place(request.url()) === place(target),
@@ -1318,8 +1330,14 @@ export class FormBrowser {
     // was answered under 400 and the form is still there do the page's words decide.
     const main = application();
     const moved = page.url() !== formUrl;
-    // Gone means the form is no longer on the page: the same form shown again at the post's address has not gone.
-    const formGone = !(await button.first().isVisible().catch(() => false));
+    // Gone means the form's own questions are no longer shown with a button to send: the same form shown again at the
+    // post's address has not gone, and a receipt with a search box, a "Submit another application" button or a
+    // newsletter box in the form's place has.
+    const asked = [...(open.shownAs?.keys() ?? [])];
+    const shownNow = await answersOn(root).catch(() => null);
+    const askedAgain = shownNow === null ? 0 : asked.filter((q) => shownNow.has(q)).length;
+    const sendShown = await button.first().isVisible().catch(() => false);
+    const formGone = asked.length === 0 ? !sendShown : !(sendShown && askedAgain * 2 >= asked.length);
     const marked = (await problemsOn(root)).filter((p) => !problemsBefore.has(p));
     const { problems, lost } = afterPress({ wrote: writes.length > 0, answer: main === undefined ? undefined : await answerOf(main), moved, formGone, marked, newLines });
     const later = mustClear(await personChecks(page).catch(() => []));
