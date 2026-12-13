@@ -46,6 +46,10 @@ export type Verdict =
   | { kind: "accept"; matched: string[] };
 
 const DAY_MS = 86_400_000;
+/** With no date asked for, a job whose board gives a date older than this is left out. No date is not "old". */
+const DEFAULT_MAX_AGE_DAYS = 60;
+/** Yearly pay above this, in US dollars, is kept and called out. It is often a typo or a made-up figure. */
+const SUSPECT_YEARLY_USD = 900_000;
 const BLOCKING: readonly JobFlag[] = ["citizenship", "clearance", "citizen_or_pr", "no_sponsorship"];
 /** Titles of people who do the work, as opposed to sell, recruit or run it. A field may be found in such a posting's text. */
 const MAKER = /(?<![a-z])(?:engineer|engineering|developer|scientist|researcher|research|linguist|annotator|specialist|expert|architect|programmer|mts|member of technical staff)s?(?![a-z])/i;
@@ -95,18 +99,21 @@ export function judge(c: Candidate, plan: Plan, now: Date, factsNow: () => Facts
   const wantsIntern = plan.level === "intern" || Boolean(plan.titleHas?.test("intern") || plan.titleHas?.test("internship"));
   if (!wantsIntern && ENTRY.intern.test(title)) return reject("an internship");
   if (plan.level === "entry") {
+    // A title that says "new grad" is not enough: a required PhD, or 2 or more years, still leaves it out.
+    // A plain title that states no years stays. Many new-grad postings never say "new grad".
+    // "1+ years of SQL" is not that: the fewest years a posting names sits in senior ones too, so those stay out
+    // unless the posting also says it is for new graduates.
+    if (!plan.wantsDoctorate && DOCTORATE_WORD.test(title)) return reject("title is for PhD graduates");
+    if (!plan.wantsDoctorate && text !== null && phdOnly(text)) return reject("asks for a PhD");
+    const years = text === null ? null : (factsNow()?.yearsRequired ?? null);
+    if (years !== null && years >= 2) return reject(`asks for ${years}+ years`);
     if (ENTRY.strong.test(title)) matched.push("entry level");
     else if (ENTRY.seniorish.test(title)) return reject("title is past entry level");
     else if (ENTRY.title.test(title) || ENTRY.firstRung.test(title)) matched.push("entry level");
     else if (text === null) needs.push("entry level");
-    else {
-      // A plain title ("Software Engineer") counts only when its posting says it is for new graduates or the
-      // first years ("0-2 years"). The fewest years a posting names is no sign: "1+ years of SQL" sits in senior ones too.
-      const years = factsNow()?.yearsRequired ?? null;
-      if (years !== null && years > 2) return reject(`asks for ${years}+ years`);
-      if (!saysEntry(text)) return reject("posting does not say it is for new graduates");
-      matched.push("entry level");
-    }
+    else if (ENTRY.text.test(text) && !saysEntry(text)) return reject("posting does not say it is for new graduates");
+    else if (saysEntry(text) || years === null) matched.push("entry level");
+    else return reject("posting does not say it is for new graduates");
   } else if (plan.level === "intern") {
     if (!ENTRY.intern.test(title)) return reject("not an internship");
   } else if (plan.level && plan.levelTerm && !plan.levelTerm.test(title)) {
@@ -182,12 +189,17 @@ export function judge(c: Candidate, plan: Plan, now: Date, factsNow: () => Facts
     if (country && !opensTo(country, remoteJob ? openWhere(c) : c.location)) return reject(remoteJob ? `not open to people in ${country.label}` : `not in ${country.label}`);
   }
 
-  // Dates. A board that gives no date cannot pass a date filter.
+  // Dates. A board that gives no date cannot pass a date filter the user asked for.
+  // With none asked for, a known date older than 60 days is left out. Asking for older jobs (olderThanDays) or a
+  // window (postedWithinDays) lifts that. A missing date is not treated as old.
   if (plan.postedWithinDays !== null || plan.olderThanDays !== null) {
     if (!c.postedAt) return reject("the board gives no posting date");
     const age = (now.getTime() - c.postedAt.getTime()) / DAY_MS;
     if (plan.postedWithinDays !== null && age > plan.postedWithinDays) return reject(`posted ${Math.floor(age)} days ago`);
     if (plan.olderThanDays !== null && age <= plan.olderThanDays) return reject(`posted ${Math.floor(age)} days ago`);
+  } else if (c.postedAt) {
+    const age = (now.getTime() - c.postedAt.getTime()) / DAY_MS;
+    if (age > DEFAULT_MAX_AGE_DAYS) return reject(`posted ${Math.floor(age)} days ago`);
   }
 
   // Pay: the board's figure, or the posting's, compared only in the currency asked for. Nothing is converted.
@@ -263,6 +275,35 @@ function remoteOpen(plan: Plan, location: string): boolean {
 
 const ENTRY_ALL = new RegExp(ENTRY.text.source, "gi");
 const TURNED = /\b(?:not|no|never|isn['’]?t|aren['’]?t|won['’]?t|nor)\b/i;
+const DOCTORATE_WORD = /\b(?:ph\.?\s*d\.?|doctorate|doctoral)\b/i;
+const DOCTORATE = new RegExp(DOCTORATE_WORD.source, "gi");
+
+/**
+ * The posting requires a doctorate. Only the few words just before the degree count as a turn
+ * ("no PhD required"), so an earlier "no" in the same sentence does not ("No relocation offered; a PhD is required").
+ * "PhD preferred" does not count.
+ */
+function phdOnly(text: string): boolean {
+  let seen = 0;
+  for (const m of text.matchAll(DOCTORATE)) {
+    if (++seen > 8) break;
+    const near = text.slice(Math.max(0, m.index - 24), m.index);
+    const before = near.slice(Math.max(near.lastIndexOf(";"), near.lastIndexOf(","), near.lastIndexOf("."), near.lastIndexOf("\n"), near.lastIndexOf("!"), near.lastIndexOf("?")) + 1);
+    const after = text.slice(m.index + m[0].length, m.index + m[0].length + 32);
+    if (TURNED.test(before) || TURNED.test(after)) continue;
+    if (/\b(?:preferred|plus|optional|equivalent)\b/i.test(after)) continue;
+    const around = text.slice(Math.max(0, m.index - 16), m.index + m[0].length + 40);
+    if (/\b(?:required|mandatory|necessary)\b|\bmust have\b|\brequires an?\b/i.test(around)) return true;
+  }
+  return false;
+}
+
+/** Yearly US-dollar pay over $900,000. The job stays; the search says the figure looks suspect. */
+export function payIsSuspect(pay: Pay | null): boolean {
+  if (!pay) return false;
+  return (pay.currency || "USD").toUpperCase() === "USD" && Math.max(pay.min, pay.max) > SUSPECT_YEARLY_USD;
+}
+
 /** The posting says the job is for new graduates or the first years, and its sentence does not turn it around ("not intended for new graduates"). */
 function saysEntry(text: string): boolean {
   let seen = 0;

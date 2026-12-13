@@ -167,6 +167,16 @@ test("new grad: the title says so, or the posting does; years alone are not enou
   assert.equal(verdict("new grad software engineer", candidate({ description: "Not for interns. This is an early-career role." })), "accept");
   assert.equal(verdict("new grad software engineer", candidate({ title: "Associate Legal Engineer", description: "Early career." })), "reject");
   assert.equal(verdict("new grad software engineer", candidate({ title: "GTM Engineer", description: "1-2 years as an SDR." })), "reject");
+  // A new-grad title does not keep a PhD or a role that asks for 2 or more years. A plain title with no years stays.
+  assert.equal(verdict("new grad software engineer", candidate({ title: "New Grad Software Engineer", description: "A PhD is required." })), "reject");
+  assert.equal(verdict("new grad software engineer", candidate({ title: "AI Research Engineer, New PhD Graduate", description: "Build models." })), "reject");
+  assert.equal(verdict("new grad software engineer", candidate({ title: "New Grad Software Engineer", description: "No relocation offered; a PhD is required." })), "reject");
+  assert.equal(verdict("new grad PhD software engineer", candidate({ title: "AI Research Engineer, New PhD Graduate", description: "A PhD is required." })), "accept");
+  assert.equal(verdict("new grad software engineer", candidate({ title: "New Grad Software Engineer", description: "Requires 2+ years of experience." })), "reject");
+  assert.equal(verdict("new grad software engineer", candidate({ title: "Software Engineer", description: "Build tools for support." })), "accept");
+  assert.equal(verdict("new grad software engineer", candidate({ description: "0-2 years of experience." })), "accept");
+  assert.equal(verdict("new grad software engineer", candidate({ title: "Software Engineer, New College Grad", description: "Build tools for support." })), "accept");
+  assert.equal(verdict("new grad software engineer", candidate({ description: "PhD preferred. A bachelor's degree is required." })), "accept");
 });
 
 test("a domain asked for at a named company must be in the title", () => {
@@ -194,6 +204,11 @@ test("pay, dates and visa wording come from the board or the posting, never gues
   assert.equal(verdict("engineer posted this week", candidate({ postedAt: daysAgo(10) })), "reject");
   assert.equal(verdict("engineer posted this week", candidate({ postedAt: null })), "reject");
   assert.equal(verdict("engineer older than 30 days", candidate({ postedAt: daysAgo(45) })), "accept");
+  // No date asked for: a known date over 60 days is left out. No date is kept. Asking for older jobs lifts the cap.
+  assert.equal(verdict("engineer", candidate({ postedAt: daysAgo(400) })), "reject");
+  assert.equal(verdict("engineer", candidate({ postedAt: daysAgo(59) })), "accept");
+  assert.equal(verdict("engineer", candidate({ postedAt: null })), "accept");
+  assert.equal(verdict("engineer older than 60 days", candidate({ postedAt: daysAgo(400) })), "accept");
   assert.equal(verdict("engineer sponsors visa", candidate({ description: "We are unable to sponsor visas." })), "reject");
   assert.equal(verdict("engineer sponsors visa", candidate({ description: "Visa sponsorship is available for this role." })), "accept");
   assert.equal(verdict("engineer", candidate({ description: "Must be a U.S. citizen." }), { excludeCitizenOnlyAndNoSponsorship: true }), "reject");

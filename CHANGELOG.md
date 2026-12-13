@@ -2,6 +2,15 @@
 
 Every release is listed here, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html): a fix raises the patch number, a new tool or option raises the minor number, and a tool removed or renamed, a breaking change to a tool's parameters, or a higher minimum Node version raises the major number.
 
+## [Unreleased]
+
+### Changed
+
+- find_jobs leaves out a job whose board gives a date more than 60 days old, unless you ask for older jobs or for jobs posted within a number of days. A job whose board gives no date stays.
+- A search for a new grad leaves out a role that requires a PhD, including a title such as "New PhD Graduate", and a role that asks for 2 or more years. "New college grad" and "0-2 years" stay. A plain title that states no years now counts. "1+ years" without words that the role is for new graduates still stays out. Asking for PhD roles keeps them.
+- When every board has been read and fewer jobs matched than you asked for, the result says the boards ran out.
+- Pay over $900,000 is still listed, and the result says that pay looks suspect.
+
 ## [0.2.0] - 2026-12-13
 
 ### Added

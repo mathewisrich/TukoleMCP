@@ -738,6 +738,8 @@ export interface Plan {
   inCountry: Country | null;
   postedWithinDays: number | null;
   olderThanDays: number | null;
+  /** The user asked for PhD or doctorate roles, so those titles are kept. */
+  wantsDoctorate: boolean;
   minPay: number | null;
   /** The currency of minPay, as a code ("USD", "GBP"). Pay stated in any other currency is not compared with it. */
   payCurrency: string;
@@ -1049,6 +1051,7 @@ export function makePlan(request: LiveRequest, companyName: CompanyName = () => 
     inCountry,
     postedWithinDays,
     olderThanDays,
+    wantsDoctorate: /\b(?:ph\.?\s*d\.?|doctorate|doctoral)\b/i.test(`${request.query ?? ""} ${(request.titleHas ?? []).join(" ")}`),
     minPay,
     payCurrency,
     sponsorsVisa,

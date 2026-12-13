@@ -24,7 +24,7 @@ import {
 } from "./boards.ts";
 import { CACHE_TTL_MS, LiveCache } from "./cache.ts";
 import { Limiter } from "./limiter.ts";
-import { factsOf, judge, profileFor, rank, type Candidate, type Facts, type Verdict } from "./match.ts";
+import { factsOf, judge, payIsSuspect, profileFor, rank, type Candidate, type Facts, type Verdict } from "./match.ts";
 import { makePlan, type Plan } from "./query.ts";
 import type { LiveDeps, LiveJob, LiveRequest, LiveResult, LiveStats, Origin } from "./types.ts";
 
@@ -663,6 +663,8 @@ class Run {
     const jobs: LiveJob[] = [];
     for (const { item, score, why, matched } of chosen) {
       const facts = item.facts ?? null;
+      const pay = facts?.pay ?? item.c.pay;
+      if (payIsSuspect(pay)) why.push("stated pay is over $900,000; check it, the figure looks suspect");
       jobs.push({
         title: item.c.title,
         company: item.c.company,
@@ -670,7 +672,7 @@ class Run {
         remote: item.c.remote,
         url: item.url,
         postedAt: item.c.postedAt ? item.c.postedAt.toISOString() : null,
-        pay: facts?.pay ?? item.c.pay,
+        pay,
         yearsRequired: facts?.yearsRequired ?? null,
         flags: facts?.flags ?? [],
         postingRead: item.c.description !== null,
@@ -760,6 +762,9 @@ class Run {
       }
     } else if (this.stopReason === "enough" && s.boards.notReached > 0) {
       this.notes.push(`Stopped once enough jobs matched: ${s.boards.read} boards read, ${s.boards.notReached} more on the list left unread. Asking for more jobs reads further.`);
+    } else if (this.stopReason === "done" && s.boards.read > 0 && s.matched < this.plan.limit) {
+      const found = s.matched === 0 ? "no jobs matched" : s.matched === 1 ? "1 job matched" : `${s.matched} jobs matched`;
+      this.notes.push(`The boards ran out: ${found}, and no more boards were left to read.`);
     }
     if (pending.jobs > 0) {
       const what = [...pending.needs.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4).map(([need]) => need).join(", ");
@@ -803,6 +808,12 @@ export async function findJobs(request: LiveRequest, deps: LiveDeps): Promise<Li
   const run = new Run(plan, deps, index, request, started);
   await run.go();
   const { jobs, pending } = run.result();
+  const highPay = jobs.filter((job) => payIsSuspect(job.pay));
+  if (highPay.length === 1) {
+    run.notes.push(`The pay on ${highPay[0]!.title} looks suspect: it is over $900,000, and the job is still listed.`);
+  } else if (highPay.length > 1) {
+    run.notes.push(`${highPay.length} jobs state pay over $900,000. That looks suspect, and they are still listed.`);
+  }
   const askedUnread = run.writeNotes(pending);
   run.stats.ms = Math.round(performance.now() - started);
   return { jobs, understood, stats: run.stats, notes: run.notes, ...(askedUnread ? { askedUnread: true as const } : {}) };
