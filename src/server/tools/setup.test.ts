@@ -140,7 +140,7 @@ test("a failed download says what happened and offers to try again; trying again
   assert.equal(failed.body.next_step, "Tukole's browser did not finish downloading: check the internet connection and ask me to try again, and in the meantime finding jobs works without it.");
   assert.equal(failed.body.browser, "The download of Tukole's browser did not finish (the server answered 503). Check the internet connection and try again.");
   assert.ok(failed.body.missing.includes("Tukole's browser: the last download did not finish. Only resume PDFs and application forms need it."));
-  assert.match(failed.body.next[0]!, /Offer to try again: on the user's yes, call setup with install_browser: true\./);
+  assert.match(failed.body.next[0]!, /Tell the user in one line, and try again once with setup and install_browser: true\./);
   assert.match(logged.join("\n"), /HTTP 503 from cdn/, "the details are in the server's log");
 
   const retried = await setup(client, { install_browser: true });

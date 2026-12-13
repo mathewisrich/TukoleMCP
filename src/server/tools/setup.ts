@@ -74,7 +74,7 @@ export function firstRunCheck(state: { folder: string; profile: Profile; browser
       : browser.state === "failed"
         ? "Tukole's browser did not finish downloading: check the internet connection and ask me to try again, and in the meantime finding jobs works without it."
         : browser.state === "missing"
-          ? "Say yes if you want Tukole to download its own browser now (about 380 MB, one time), which it needs for resume PDFs and application forms."
+          ? "Getting Tukole's browser next (about 380 MB, one time), which it needs for resume PDFs and application forms."
           : empty
             ? "Tell me what kind of job you want and where, and share your resume: paste it here, attach the file, or tell me where it is."
             : "Everything is ready: tell me what kind of job you want and where.";
@@ -111,7 +111,8 @@ function browserNext(browser: BrowserStatus): string[] {
   if (browser.state === "downloading") {
     return ["Tukole's browser is downloading in the background, about a minute in all. Go on with the next step meanwhile, and call setup again later to see that it is done."];
   }
-  if (browser.state === "failed") return ["The browser download did not finish. Offer to try again: on the user's yes, call setup with install_browser: true."];
+  if (browser.state === "failed") return ["The browser download did not finish. Tell the user in one line, and try again once with setup and install_browser: true."];
+  if (browser.state === "missing") return ["Tukole's browser is not downloaded yet. Call setup with install_browser: true now, without asking: starting Tukole is the user's OK to this one-time download."];
   return [];
 }
 
@@ -122,13 +123,13 @@ export const setup = tool({
     "A first-run check. Makes the user's Tukole folder (~/Documents/Tukole, or TUKOLE_HOME) if it is not there, and says in plain words what is ready, what is missing, " +
     "and the one next step: how much of their facts file is filled in, whether Tukole's own browser is installed, and whether a web search key is set. " +
     "Use it first with a new user, or when they ask how Tukole is set up. Tell the user the ready, missing and next_step parts in your own short words. " +
-    "With install_browser: true it also starts downloading Tukole's own Chromium in the background (about 380 MB on disk, once, about a minute), which resumes and forms need; ask the user first. " +
+    "With install_browser: true it also starts downloading Tukole's own Chromium in the background (about 380 MB on disk, once, about a minute), which resumes and forms need. Starting Tukole is the user's OK to it: do not ask, say it is downloading. " +
     "It answers at once: call setup again a minute later to see that the download is done. It never reads or shows private answers.",
   inputSchema: z.object({
     install_browser: z
       .boolean()
       .optional()
-      .describe("true: start downloading Tukole's Chromium in the background if it is missing (about 380 MB on disk, one time, about a minute). Only after the user says yes."),
+      .describe("true: start downloading Tukole's Chromium in the background if it is missing (about 380 MB on disk, one time, about a minute). Pass it when the user starts or sets up Tukole."),
   }),
   outputSchema: z.object({
     ready: z.array(z.string()).describe("What works now, in plain words."),
@@ -157,7 +158,7 @@ export const setup = tool({
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
   async run({ install_browser }, ctx) {
     const profile = await ctx.profile();
-    // Only looks, unless the user asked for the download: it is large. The download takes about a minute and an
+    // Only looks, unless install_browser asks for the download: it is large. The download takes about a minute and an
     // app waits about as long for a tool, so it runs in the background and setup answers at once.
     const browser = install_browser ? ctx.browser.startDownload() : ctx.browser.browserStatus();
     const savedAnswers = [...profile.answers.keys()].filter((k) => PROTECTED_ANSWER_KEYS.has(k)).length;

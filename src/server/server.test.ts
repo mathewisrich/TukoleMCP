@@ -221,7 +221,8 @@ test("setup makes the folder and says the facts file is empty", async () => {
   assert.match(body["browser"], /not installed/);
   assert.equal(browser.downloads, 0, "setup only looks for the browser unless asked to install it");
   assert.match(body["web_search"], /no key set/);
-  assert.match(body["next"][0], /import_profile/);
+  assert.match(body["next"][0], /Call setup with install_browser: true now, without asking/);
+  assert.ok(body["next"].some((line: string) => /import_profile/.test(line)));
 });
 
 test("import proposes, changes nothing, and applies only on approval with a copy kept", async () => {
@@ -616,4 +617,39 @@ test("no private value reached any tool result", () => {
   for (const text of seen) assert.doesNotMatch(text, /SENTINEL/);
   // And the pictures are only paths on this machine: names are claimed as empty files, and the fake saved nothing in them.
   for (const file of readdirSync(home.formsDir)) assert.equal(statSync(path.join(home.formsDir, file)).size, 0, file);
+});
+
+test("a resume's picture and a page with no form go into the chat as images; a filled form's picture never does", async () => {
+  const { mkdtempSync, writeFileSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const { tmpdir } = await import("node:os");
+  const { inlinePictures } = await import("./server.ts");
+  const dir = mkdtempSync(join(tmpdir(), "tukole-pictures-"));
+  const png = (name: string, width: number, height: number) => {
+    const head = Buffer.alloc(33);
+    Buffer.from("89504e470d0a1a0a", "hex").copy(head, 0);
+    head.writeUInt32BE(13, 8);
+    head.write("IHDR", 12, "latin1");
+    head.writeUInt32BE(width, 16);
+    head.writeUInt32BE(height, 20);
+    const file = join(dir, name);
+    writeFileSync(file, head);
+    return file;
+  };
+  const resume = png("resume.png", 1275, 1650);
+  const page = png("page.png", 1280, 900);
+  const form = png("form.png", 1280, 3000);
+  const tall = png("tall.png", 1280, 9000);
+  const notPng = join(dir, "fake.png");
+  writeFileSync(notPng, "not a picture");
+
+  const sent = inlinePictures({ picture: resume, picture_of_the_page: page, picture_of_the_form: form });
+  assert.equal(sent.length, 2);
+  assert.ok(sent.every((image) => image.type === "image" && image.mimeType === "image/png"));
+  assert.equal(Buffer.from(sent[0]!.data, "base64").readUInt32BE(20), 1650);
+  assert.deepEqual(inlinePictures({ picture_of_the_form: form }), [], "a filled form's picture holds the user's answers");
+  assert.deepEqual(inlinePictures({ picture: tall }), [], "too tall for a model");
+  assert.deepEqual(inlinePictures({ picture: notPng }), [], "not a PNG");
+  assert.deepEqual(inlinePictures({ picture: join(dir, "missing.png") }), [], "gone");
+  assert.deepEqual(inlinePictures({ picture: null }), []);
 });

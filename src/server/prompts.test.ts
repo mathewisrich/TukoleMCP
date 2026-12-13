@@ -68,13 +68,13 @@ test("the start prompt is listed with a title and a description, and takes no ar
   );
 });
 
-test("the start prompt walks a newcomer through setup, the browser, their job, their resume and five jobs, in that order", async () => {
+test("the start prompt runs setup with the download, asks for the job and resume together, then shows five jobs, in that order", async () => {
   const { messages } = await client.getPrompt({ name: "start" });
   assert.equal(messages.length, 1);
   assert.equal(messages[0]!.role, "user");
   const text = (messages[0]!.content as { text: string }).text;
   assert.equal(text, START_PROMPT.text);
-  const order = [/1\. Call setup/, /install_browser: true/, /what kind of job I want and where/, /import_profile/, /approve_profile_import only if I say/, /find_jobs .* limit: 5/, /title, company, place, pay if the posting states it, and the link/];
+  const order = [/1\. Call setup with install_browser: true/, /I agree to it, so don't ask/, /what kind of job I want and where/, /import_profile/, /approve_profile_import only if I say/, /find_jobs .* limit: 5/, /title, company, place, pay if the posting states it, and the link/];
   let at = 0;
   for (const step of order) {
     const found = text.slice(at).search(step);
@@ -103,8 +103,9 @@ test("the starter prompt is short, safe, and works with Tukole added or not yet"
 });
 
 test("the server's instructions carry the same first-run walk-through", () => {
-  assert.match(INSTRUCTIONS, /A new user, or one who says start or set up Tukole: go one step at a time/);
-  assert.match(INSTRUCTIONS, /setup with install_browser: true only on their yes/);
+  assert.match(INSTRUCTIONS, /A new user, or one who says start or set up Tukole: call setup with install_browser: true without asking/);
+  assert.match(INSTRUCTIONS, /ask together for what job they want, where, and their resume/);
+  assert.match(INSTRUCTIONS, /never ask for the same thing twice/);
   assert.match(INSTRUCTIONS, /attached in the chat \(pass its text word for word\)/);
   assert.match(INSTRUCTIONS, /ask them about anything in to_check/);
   assert.match(INSTRUCTIONS, /find_jobs with limit 5/);
@@ -119,7 +120,7 @@ test("setup answers a newcomer with what is ready, what is missing and one next 
   assert.match(body.ready[0]!, /^Your Tukole folder, at .*Tukole$/);
   assert.match(body.ready[1]!, /^Finding jobs: works now, with no account or key$/);
   assert.deepEqual(body.missing.map((m) => m.split(":")[0]), ["Your resume", "Tukole's browser"]);
-  assert.match(body.next_step, /^Say yes if you want Tukole to download its own browser now/);
+  assert.match(body.next_step, /^Getting Tukole's browser next \(about 380 MB, one time\)/);
 });
 
 test("the first-run check: one plain next step for each state", () => {

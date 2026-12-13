@@ -263,7 +263,7 @@ jobs:
       - name: Wait until npm serves the new version
         run: |
           version="${GITHUB_REF_NAME#v}"
-          for attempt in $(seq 1 30); do
+          for attempt in $(seq 1 120); do
             if [ "$(npm view "tukole-mcp@$version" version --prefer-online 2>/dev/null)" = "$version" ]; then
               exit 0
             fi

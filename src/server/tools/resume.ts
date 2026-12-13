@@ -172,7 +172,7 @@ export const renderResumePdf = tool({
       kept_the_users_wording: rendered.lines.filter((l) => l.status === "kept the user's wording").map((l) => ({ id: l.id, why: shareableText(l.why ?? "failed the fact check") })),
       left_out_to_fit_one_page: rendered.leftOutToFit,
       status: "proposed: it is attached to no application until the user approves it",
-      next: `Tell the user where the PDF is (${saved.file}) so they can open it. If they approve it, call approve_resume with resume_id ${saved.id}.`,
+      next: `A picture of the resume comes with this result: show it to the user, and tell them where the PDF is (${saved.file}). Do not ask for access to Tukole's folders. If they approve it, call approve_resume with resume_id ${saved.id}.`,
     };
   },
 });

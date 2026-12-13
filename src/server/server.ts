@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { inputRequired, inputResponse, McpServer, type CallToolResult, type ClientCapabilities } from "@modelcontextprotocol/server";
 import { FormBrowser } from "../browser/form-browser.ts";
@@ -39,7 +39,8 @@ export const INSTRUCTIONS = `Tukole runs the user's job search on this computer,
 - At most two applications at one company.
 - Tukole never sends messages and never logs in to LinkedIn. The user sends what you draft.
 - The user's work-authorization, sponsorship, citizenship, gender, pronouns, race, veteran and disability answers stay on this computer. Do not ask for them; the user keeps them in their facts file under "Private: form answers".
-- A new user, or one who says start or set up Tukole: go one step at a time in plain words and wait for their answer each time. Call setup and say what is ready and what is missing. Offer the browser download once (setup with install_browser: true only on their yes). Ask what job they want and where. Ask for their resume: pasted, attached in the chat (pass its text word for word) or a file they name. Call import_profile, ask them about anything in to_check, and call approve_profile_import only on their yes, passing their message word for word. Then find_jobs with limit 5, and show title, company, place, stated pay and link. Until they ask for more, fill in, send and submit nothing.`;
+- Keep replies short: what happened, what is left, and at most one question. Use the user's answers at once and never ask for the same thing twice. When a check refuses, say why in one line.
+- A new user, or one who says start or set up Tukole: call setup with install_browser: true without asking, since starting Tukole is their OK to the one-time browser download (about 380 MB; the README says so before install). In one short message say what is ready, and ask together for what job they want, where, and their resume: pasted, attached in the chat (pass its text word for word) or a file they name. Skip anything they already gave. Call import_profile, ask them about anything in to_check, and call approve_profile_import only on their yes, passing their message word for word. Then find_jobs with limit 5, and show title, company, place, stated pay and link. Until they ask for more, fill in, send and submit nothing.`;
 
 export interface ServerOptions {
   home: Home;
@@ -118,7 +119,37 @@ export function toolResult(name: string, result: unknown, outputSchema: { safePa
     log(`${name}: the result does not fit the tool's output schema; it was returned as text only`);
     return { isError: true, content: [{ type: "text", text: `The result below is complete, but it does not fit this tool's declared shape, so it comes as text only:\n${text}` }] };
   }
-  return { content: [{ type: "text", text }], ...(outputSchema ? { structuredContent: result as Record<string, unknown> } : {}) };
+  const images = inlinePictures(result);
+  return { content: [{ type: "text", text }, ...images], ...(outputSchema ? { structuredContent: result as Record<string, unknown> } : {}) };
+}
+
+/**
+ * The pictures that go into the chat with a result, so the app shows them and never asks to open the user's folders:
+ * a resume's picture, and the page found where no form was. A filled form's picture never goes: it holds the
+ * user's answers. Only a PNG small enough for a model to take (under 4 MB, at most 7,900 pixels a side) goes.
+ */
+const INLINE_PICTURES = ["picture", "picture_of_the_page"] as const;
+const PNG_SIGNATURE = "89504e470d0a1a0a";
+
+export function inlinePictures(result: unknown): { type: "image"; data: string; mimeType: "image/png" }[] {
+  if (typeof result !== "object" || result === null) return [];
+  const images: { type: "image"; data: string; mimeType: "image/png" }[] = [];
+  for (const key of INLINE_PICTURES) {
+    const file = (result as Record<string, unknown>)[key];
+    if (typeof file !== "string" || !file.endsWith(".png")) continue;
+    try {
+      if (statSync(file).size >= 4_000_000) continue;
+      const bytes = readFileSync(file);
+      if (bytes.subarray(0, 8).toString("hex") !== PNG_SIGNATURE) continue;
+      const width = bytes.readUInt32BE(16);
+      const height = bytes.readUInt32BE(20);
+      if (width > 7900 || height > 7900) continue;
+      images.push({ type: "image", data: bytes.toString("base64"), mimeType: "image/png" });
+    } catch {
+      // A picture that cannot be read stays a path in the text.
+    }
+  }
+  return images;
 }
 
 export async function createServer(options: ServerOptions): Promise<Tukole> {

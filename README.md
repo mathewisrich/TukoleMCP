@@ -4,8 +4,8 @@
 
 Tukole is an [MCP](https://modelcontextprotocol.io) server that runs on your own computer. Ask Claude, Cursor, VS Code or ChatGPT for jobs in plain words, and Tukole reads them live from the companies' own job boards. It tailors your resume using only facts you wrote, fills application forms in a browser of its own, and sends a form only when you tell it to.
 
-> [!IMPORTANT]
-> This page describes the code on `main`, which is ahead of the latest release. npm has version 0.1.0 only, so the 0.2.0 install commands, `tukole-mcp init` and the Claude Desktop extension below will work once 0.2.0 is published. Until then, put 0.1.0 in place of 0.2.0 in the config.
+> [!TIP]
+> After you install Tukole, start a new chat and type **Start Tukole**. That one message sets everything up.
 
 [![npm](https://img.shields.io/npm/v/tukole-mcp)](https://www.npmjs.com/package/tukole-mcp)
 [![CI](https://github.com/mathewisrich/TukoleMCP/actions/workflows/ci.yml/badge.svg)](https://github.com/mathewisrich/TukoleMCP/actions/workflows/ci.yml)
@@ -38,7 +38,7 @@ There is no account to make, nothing to sign up for and no key. Pick the app you
 
 Every way except the Claude app needs Node.js, a free program. Get it at [nodejs.org](https://nodejs.org): download the version marked LTS and install it like any app.
 
-**Start Tukole** checks that everything is ready and offers to download Tukole's browser: a separate copy of Chromium that only Tukole uses, to make resume PDFs and fill in application forms (about 380 MB, once, and only if you say yes). Then it asks what job you want and where, takes your resume, and shows you five jobs. It only looks until you ask for more.
+**Start Tukole** checks that everything is ready and downloads Tukole's browser: a separate copy of Chromium that only Tukole uses, to make resume PDFs and fill in application forms (about 380 MB, once). Typing Start Tukole is your OK to that download. Then it asks what job you want and where, takes your resume, and shows you five jobs. It only looks until you ask for more.
 
 ## What you can ask
 
