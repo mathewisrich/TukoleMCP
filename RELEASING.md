@@ -91,7 +91,7 @@ npm's staged publishing can ask you to approve each publish in your browser, whi
    npm publish --access public   # builds dist/ first; npm opens your browser to approve the publish
    ```
 
-3. Check that it is there with `npm view tukole-mcp@X.Y.Z version`, then approve the waiting **Publish to npm** job. It sees the version on npm, publishes nothing and passes, and the GitHub release and the MCP Registry follow.
+3. Check that it is there with `npm view tukole-mcp@X.Y.Z version`, then approve the waiting **Publish to npm** job. It sees the version on npm and stops on purpose, since the package you published was never compared with the tag. Use **Re-run all jobs**: the build job compares the package on npm with the tag, skips the npm job when they match, and the GitHub release and the MCP Registry follow.
 
 If the npm job already failed, publish by hand the same way and use **Re-run all jobs**. If you publish before you push the tag, the workflow sees the version on npm and skips the npm job without asking you.
 
