@@ -480,7 +480,7 @@ test("an application is marked not sent only on the user's plain word that this 
   for (const words of [
     "it didn't go in", "It didn't go through", "it did not go in", "It never went through", "it didnt go thru", "the submit failed", "It bounced. Nothing was sent.",
     "it errored out and nothing was submitted", "That didn't work, it's not in their system.", "Please mark that one as not sent, it failed.", "Claude, mark it not sent.",
-    "no record of it on their site", "The Resend Three application didn't go through.", "job 3 never went in", "mark job 3 not sent", "No, it didn't go through",
+    "no record of it on their site", "The Resend Three application didn't go through.", "It didn't go through. Can you send it again?", "It didn't go through, please resend it.", "It didn't go through :(", "They told me they never got my application.", "job 3 never went in", "mark job 3 not sent", "No, it didn't go through",
   ]) assert.equal(saysNotSent(words, target, companies).ok, true, words);
   for (const words of [
     "", "did it go in?", "Didn't it go through?", "I'm not sure it went in", "maybe it didn't go through", "it looks like it didn't go through, but wait until I confirm",
