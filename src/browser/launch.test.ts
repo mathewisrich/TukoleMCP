@@ -1,3 +1,4 @@
+/// <reference lib="dom" />
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -8,6 +9,8 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
+import { NO_BROWSER } from "../testing/browser.ts";
+import { disableFeaturesConfig, launchChromium, launchOptions } from "./launch.ts";
 
 /**
  * Downloading Tukole's Chromium, from a stand-in for Playwright's download server on 127.0.0.1, so nothing reaches
@@ -235,4 +238,55 @@ test("a browser cut off while it unpacked, without Playwright's complete mark, d
   assert.equal(await installedIn(browsers), false, "the program alone is half a browser");
   await writeFile(path.join(browsers, name, marker), "");
   assert.equal(await installedIn(browsers), true);
+});
+
+test("launchOptions extends Playwright's disabled features with WebRtcHideLocalIpsWithMdns, and fails safe when unreadable", () => {
+  const real = disableFeaturesConfig();
+  assert.ok(real !== null, "Playwright's _innerDefaultArgs must still return --disable-features= on this playwright-core");
+  const opts = launchOptions(false);
+  const args = opts.args ?? [];
+  assert.ok(args.includes("--webrtc-ip-handling-policy=disable_non_proxied_udp"));
+  const features = args.find((arg) => arg.startsWith("--disable-features="))?.slice("--disable-features=".length).split(",") ?? [];
+  assert.ok(features.includes("MediaRouter"), "Playwright's MediaRouter disable flag is kept");
+  assert.ok(features.includes("WebRtcHideLocalIpsWithMdns"), "mDNS responder is disabled");
+  assert.deepEqual(opts.ignoreDefaultArgs, [real.defaultArg]);
+
+  assert.equal(disableFeaturesConfig(() => []), null);
+  assert.equal(disableFeaturesConfig(() => { throw new Error("changed"); }), null);
+});
+
+test("launched Chromium keeps RTCPeerConnection, emits no ICE candidates, and keeps MediaRouter + mDNS disabled", { skip: NO_BROWSER }, async () => {
+  const pageServer = createServer((_req, res) => res.writeHead(200, { "content-type": "text/html" }).end("<!doctype html><p>ok</p>"));
+  await new Promise<void>((resolve) => pageServer.listen(0, "127.0.0.1", resolve));
+  const browser = await launchChromium();
+  try {
+    const page = await browser.newPage();
+    await page.goto("chrome://version");
+    const cmdLine = await page.locator("#command_line").innerText();
+    assert.match(cmdLine, /--webrtc-ip-handling-policy=disable_non_proxied_udp/);
+    const featureMatches = [...cmdLine.matchAll(/--disable-features=([^\s]+)/g)];
+    assert.ok(featureMatches.length >= 1);
+    const activeDisabled = featureMatches.at(-1)![1]!.split(",");
+    assert.ok(activeDisabled.includes("MediaRouter"), cmdLine);
+    assert.ok(activeDisabled.includes("WebRtcHideLocalIpsWithMdns"), cmdLine);
+
+    await page.goto(`http://127.0.0.1:${(pageServer.address() as AddressInfo).port}/`);
+    const rtc = await page.evaluate(async () => {
+      if (typeof RTCPeerConnection !== "function") return { defined: false, candidates: -1 };
+      const pc = new RTCPeerConnection();
+      const candidates: string[] = [];
+      pc.onicecandidate = (e) => {
+        if (e.candidate?.candidate) candidates.push(e.candidate.candidate);
+      };
+      pc.createDataChannel("probe");
+      await pc.setLocalDescription(await pc.createOffer());
+      await new Promise((r) => setTimeout(r, 400));
+      pc.close();
+      return { defined: true, candidates: candidates.length };
+    });
+    assert.deepEqual(rtc, { defined: true, candidates: 0 });
+  } finally {
+    await browser.close();
+    await new Promise<void>((resolve) => pageServer.close(() => resolve()));
+  }
 });

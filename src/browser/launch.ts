@@ -24,6 +24,47 @@ import { chromium, type Browser, type LaunchOptions } from "playwright-core";
  */
 const NO_SCREEN_WAIT = ["--disable-frame-rate-limit", "--disable-gpu-vsync"];
 
+/**
+ * Stops WebRTC from probing local network interfaces or binding mDNS multicast sockets (UDP :5353), which triggers
+ * macOS's local-network permission prompt under the MCP host app without breaking pages that check for
+ * RTCPeerConnection.
+ */
+const NO_WEBRTC_LOCAL_PROBE = "--webrtc-ip-handling-policy=disable_non_proxied_udp";
+const WEBRTC_MDNS_FEATURE = "WebRtcHideLocalIpsWithMdns";
+
+let cachedDisableFeatures: { arg: string; defaultArg: string } | null | undefined;
+
+/** Reads Playwright's Chromium default args via its private _innerDefaultArgs helper. */
+function playwrightDefaultArgs(): string[] | undefined {
+  const bundle = require("playwright-core/lib/coreBundle") as {
+    server?: {
+      createPlaywright(options: { sdkLanguage: string }): {
+        chromium?: { _innerDefaultArgs?(options: Record<string, unknown>): string[] };
+      };
+    };
+  };
+  return bundle.server?.createPlaywright({ sdkLanguage: "javascript" }).chromium?._innerDefaultArgs?.({});
+}
+
+export function disableFeaturesConfig(readArgs: () => string[] | undefined = playwrightDefaultArgs): { arg: string; defaultArg: string } | null {
+  const useCache = readArgs === playwrightDefaultArgs;
+  if (useCache && cachedDisableFeatures !== undefined) return cachedDisableFeatures;
+  let result: { arg: string; defaultArg: string } | null = null;
+  try {
+    // Uses Playwright's private _innerDefaultArgs() so disabling WebRtcHideLocalIpsWithMdns extends its --disable-features list rather than replacing it.
+    const defaultArg = readArgs()?.find((arg) => arg.startsWith("--disable-features="));
+    if (defaultArg) {
+      const features = defaultArg.slice("--disable-features=".length).split(",").filter(Boolean);
+      if (!features.includes(WEBRTC_MDNS_FEATURE)) features.push(WEBRTC_MDNS_FEATURE);
+      result = { arg: `--disable-features=${features.join(",")}`, defaultArg };
+    }
+  } catch {
+    // If Playwright removes or changes _innerDefaultArgs, return null so launchOptions leaves Playwright's defaults untouched.
+  }
+  if (useCache) cachedDisableFeatures = result;
+  return result;
+}
+
 /** About how much room Playwright's Chromium takes on disk once unpacked. */
 export const CHROMIUM_SIZE = "about 380 MB";
 
@@ -51,7 +92,13 @@ export function chromiumInstalled(env: NodeJS.ProcessEnv = process.env): boolean
  */
 export function launchOptions(visible: boolean, env: NodeJS.ProcessEnv = process.env): LaunchOptions {
   const own = ownChromium(env);
-  return { headless: !visible, args: [...NO_SCREEN_WAIT], ...(own ? { executablePath: own } : { channel: "chromium" }) };
+  const features = disableFeaturesConfig();
+  return {
+    headless: !visible,
+    args: [...NO_SCREEN_WAIT, NO_WEBRTC_LOCAL_PROBE, ...(features ? [features.arg] : [])],
+    ...(features ? { ignoreDefaultArgs: [features.defaultArg] } : {}),
+    ...(own ? { executablePath: own } : { channel: "chromium" }),
+  };
 }
 
 /** Why Chromium cannot be started, and what to do about it. */
