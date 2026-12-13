@@ -335,3 +335,77 @@ test("leading stars, role=group aria-labelledby, CookieScript necessary button, 
     await browser.close();
   }
 });
+
+test("Rippling custom questions wrapped 6-7 levels above input/combobox with preceding <p> prompt are labelled, while trailing helper <p> is ignored", { skip: NO_BROWSER }, async () => {
+  const browser = await launchChromium();
+  try {
+    const page = await browser.newPage();
+    await page.route("**/*", (route) => route.abort());
+    await page.setContent(`<!doctype html>
+      <form action="https://example.invalid/submit" method="post">
+        <div class="marginY--36">
+          <div class="paddingX--16">
+            <div class="marginBottom--4"><p class="css-i4dt0z">Do you have a Highschool Diploma?</p></div>
+          </div>
+          <div class="css-2a15f5" data-testid="field">
+            <div class="wrap-a"><div class="wrap-b"><div class="wrap-c">
+              <div id="field-55" role="combobox" aria-label="Select" aria-required="true" tabindex="0">Select</div>
+            </div></div></div>
+          </div>
+        </div>
+        <div class="marginY--36">
+          <div class="paddingX--16">
+            <div class="marginBottom--4"><p class="css-i4dt0z">What is your LinkedIn Profile?</p></div>
+          </div>
+          <div class="css-2a15f5" data-testid="field">
+            <div class="wrap-a"><div class="wrap-b">
+              <input id="field-73" name="CH-Y056Q8A" type="text" required>
+            </div></div>
+          </div>
+        </div>
+        <div class="marginY--36">
+          <div data-testid="field">
+            <input id="field-help" name="custom_notes" type="text">
+            <p class="help">Trailing helper text should not replace field name</p>
+          </div>
+        </div>
+        <button type="submit">Submit application</button>
+      </form>
+      <ul id="diploma-menu" role="listbox" style="display:none"><li role="option">Yes</li><li role="option">No</li></ul>
+      <script>
+        const cb = document.getElementById("field-55");
+        const menu = document.getElementById("diploma-menu");
+        cb.addEventListener("click", () => {
+          cb.setAttribute("aria-controls", "diploma-menu");
+          cb.setAttribute("aria-expanded", "true");
+          menu.style.display = "block";
+        });
+        menu.querySelectorAll("[role=option]").forEach((opt) => {
+          opt.addEventListener("click", () => {
+            cb.textContent = opt.textContent;
+            menu.style.display = "none";
+          });
+        });
+      </script>`);
+
+    const fields = await readFields(page);
+    assert.deepEqual(
+      fields.map((f) => [f.label, f.kind, f.required]),
+      [
+        ["Do you have a Highschool Diploma?", "combobox", true],
+        ["What is your LinkedIn Profile?", "text", true],
+        ["custom_notes", "text", false],
+      ],
+    );
+
+    const answers = new Map([
+      ["linkedin", { label: "LinkedIn", value: "https://linkedin.com/in/test-candidate" }],
+    ]);
+    const remembered = new Map([["do you have a highschool diploma", "Yes"]]);
+    await fillForm(page, fields, answers, remembered, undefined, undefined, { jobInUS: true });
+    assert.equal(await page.textContent("#field-55"), "Yes");
+    assert.equal(await page.inputValue("#field-73"), "https://linkedin.com/in/test-candidate");
+  } finally {
+    await browser.close();
+  }
+});

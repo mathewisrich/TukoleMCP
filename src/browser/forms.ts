@@ -136,6 +136,16 @@ export async function readFields(page: FormRoot): Promise<FormField[]> {
       return "";
     };
 
+    // Showing on the page: not inside a closed tab panel or any other hidden block. display:none on a block is
+    // not inherited, so a box's own style says nothing about the panel around it; checkVisibility does.
+    const visible = (el: Element | null | undefined): boolean => {
+      if (!el) return false;
+      const check = (el as Element & { checkVisibility?: (options?: Record<string, boolean>) => boolean }).checkVisibility;
+      if (typeof check === "function") return check.call(el, { visibilityProperty: true, checkVisibilityCSS: true });
+      const style = getComputedStyle(el);
+      return style.display !== "none" && style.visibility !== "hidden" && el.getClientRects().length > 0;
+    };
+
     const labelOf = (el: Element): string => {
       const input = el as HTMLInputElement;
       const own = input.labels && input.labels.length > 0 ? real(labelText(input.labels[0]!)) : "";
@@ -174,6 +184,32 @@ export async function readFields(page: FormRoot): Promise<FormField[]> {
       // A list with no words of its own inside a phone number's block (Rippling's, showing "+1 US") is that number's
       // country code, whatever name the page made up for it.
       if ((el.getAttribute("role") === "combobox" || el.tagName === "SELECT") && closestDeep(el, "[data-testid*='phone' i], [class*='phone' i], [id*='phone' i]")) return "Phone country code";
+      // Rippling wraps custom question prompts in a <p> up to 7 ancestors above [data-testid="field"].
+      // Checked after placeholder (so placeholder-only inputs keep it) and only before the field (never trailing help/error <p>).
+      for (let node: Element | null = hostUp(el), depth = 0; node && depth < 8 && singleField(node); node = hostUp(node), depth++) {
+        let hit = false;
+        let prompt = "";
+        const scan = (root: ParentNode): void => {
+          for (const ch of Array.from(root.children)) {
+            if (prompt || hit) return;
+            if (ch === el) {
+              hit = true;
+              return;
+            }
+            if (ch.tagName === "P" && !containsDeep(ch, el) && visible(ch)) {
+              const text = real(textOf(ch));
+              if (text && text.length <= 200) {
+                prompt = text;
+                return;
+              }
+            }
+            if (ch.shadowRoot) scan(ch.shadowRoot);
+            scan(ch);
+          }
+        };
+        scan(node);
+        if (prompt) return prompt;
+      }
       return madeUp ? "" : real(name);
     };
 
@@ -208,16 +244,6 @@ export async function readFields(page: FormRoot): Promise<FormField[]> {
         }
       }
       return "";
-    };
-
-    // Showing on the page: not inside a closed tab panel or any other hidden block. display:none on a block is
-    // not inherited, so a box's own style says nothing about the panel around it; checkVisibility does.
-    const visible = (el: Element | null | undefined): boolean => {
-      if (!el) return false;
-      const check = (el as Element & { checkVisibility?: (options?: Record<string, boolean>) => boolean }).checkVisibility;
-      if (typeof check === "function") return check.call(el, { visibilityProperty: true, checkVisibilityCSS: true });
-      const style = getComputedStyle(el);
-      return style.display !== "none" && style.visibility !== "hidden" && el.getClientRects().length > 0;
     };
 
     // Not part of the application: a cookie banner's own tick boxes, a phone box's country search, a page's "autofill from resume".
@@ -1066,6 +1092,20 @@ export async function findWayIn(page: FormRoot, score: (words: string) => number
       if (box.width < 8 || box.height < 8 || style.visibility === "hidden" || style.display === "none") return;
       // An open tab leads nowhere new.
       if (el.getAttribute("role") === "tab" && el.getAttribute("aria-selected") === "true") return;
+      // Site header/nav "Apply" links pointing off-host (e.g. university admissions in iCIMS headers) are not this job's application.
+      if (el instanceof HTMLAnchorElement) {
+        const chrome =
+          closestDeep(el, "header, nav, [role='banner'], [role='navigation']") ||
+          (/(^|\.)icims\.com$/i.test(location.hostname) && closestDeep(el, "[class*='header' i], [id*='header' i], [class*='navbar' i], [id*='navbar' i]"));
+        if (chrome && !closestDeep(el, "main, [role='main']")) {
+          try {
+            const dest = new URL(el.href, location.href);
+            if (/^https?:$/i.test(dest.protocol) && dest.host !== location.host) return;
+          } catch {
+            // Unparseable href falls through to normal link rules.
+          }
+        }
+      }
       const button = el as HTMLButtonElement;
       const form = (el.tagName === "BUTTON" && button.type === "submit") ? (button.form ?? closestDeep(el, "form")) : null;
       const asks = form ? deepAll(form, "input:not([type='hidden']):not([type='submit']):not([type='button']):not([type='image']):not([type='reset']), textarea, select") : [];

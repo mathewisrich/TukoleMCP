@@ -83,6 +83,9 @@ const GUEST_PLUS_SIGNIN = `<!doctype html><html><head><meta charset="utf-8"><tit
 </body></html>`;
 
 let site: Server;
+let offHostSite: Server;
+let offHostBase = "";
+let offHostHits = 0;
 let dir: string;
 let tukole: Tukole;
 let client: Client;
@@ -127,6 +130,18 @@ before(async () => {
     if (url.startsWith("/workday-wall")) return void res.writeHead(200, { "content-type": "text/html" }).end(WORKDAY_WALL);
     if (url.startsWith("/eightfold-job")) return void res.writeHead(200, { "content-type": "text/html" }).end(EIGHTFOLD_JOB);
     if (url.startsWith("/icims-login")) return void res.writeHead(200, { "content-type": "text/html" }).end(ICIMS_LOGIN);
+    if (url.startsWith("/icims-header-offhost")) {
+      return void res.writeHead(200, { "content-type": "text/html" }).end(`<!doctype html><html><head><meta charset="utf-8"><title>Academic Careers - iCIMS</title></head><body>
+        <header><nav><a href="${offHostBase}/admissions/how-apply">Apply</a></nav></header>
+        <main><h1>00001561 - Chemistry</h1><p>This posting has moved or no longer has an application form here.</p></main>
+      </body></html>`);
+    }
+    if (url.startsWith("/icims-wall-header")) {
+      return void res.writeHead(200, { "content-type": "text/html" }).end(`<!doctype html><html><head><meta charset="utf-8"><title>Academic Careers - iCIMS</title></head><body>
+        <header><nav><a href="${offHostBase}/admissions/how-apply">Apply</a></nav></header>
+        <iframe src="/icims-login"></iframe>
+      </body></html>`);
+    }
     if (url.startsWith("/guest-with-signin")) return void res.writeHead(200, { "content-type": "text/html" }).end(GUEST_PLUS_SIGNIN);
     if (url.startsWith("/create-account")) {
       typedOrClicked.push("GET /create-account");
@@ -134,6 +149,12 @@ before(async () => {
     }
     res.writeHead(404).end();
   });
+  offHostSite = createServer((_req, res) => {
+    offHostHits++;
+    res.writeHead(200, { "content-type": "text/html" }).end("<h1>Admissions How To Apply</h1>");
+  });
+  await new Promise<void>((resolve) => offHostSite.listen(0, "127.0.0.1", resolve));
+  offHostBase = `http://127.0.0.1:${(offHostSite.address() as AddressInfo).port}`;
   await new Promise<void>((resolve) => site.listen(0, "127.0.0.1", resolve));
   const base = `http://127.0.0.1:${(site.address() as AddressInfo).port}`;
 
@@ -163,6 +184,8 @@ before(async () => {
       listing("Workday Wall Role", "/workday-wall", "Workday Wall Co"),
       listing("Eightfold To Workday Role", "/eightfold-job", "Eightfold Co"),
       listing("iCIMS Login Role", "/icims-login", "Icims Co"),
+      listing("iCIMS Off-Host Header Closed Role", "/icims-header-offhost", "Icims Header Closed Co"),
+      listing("iCIMS Off-Host Header Login Role", "/icims-wall-header", "Icims Header Wall Co"),
       listing("Guest Form Role", "/guest-with-signin", "Guest Banner Co"),
     ],
     postings: {},
@@ -185,6 +208,7 @@ after(async () => {
   await client?.close();
   await tukole?.close();
   await new Promise<void>((resolve) => (site ? site.close(() => resolve()) : resolve()));
+  await new Promise<void>((resolve) => (offHostSite ? offHostSite.close(() => resolve()) : resolve()));
   if (dir) await rm(dir, { recursive: true, force: true });
 });
 
@@ -251,4 +275,28 @@ test("3.4 guest form beside a sign-in banner and header password box is filled w
   assert.equal(vals.ln, "Candidate");
   assert.equal(vals.em, "test@example.com");
   assert.equal(vals.hdrPass, "");
+});
+
+test("3.5 iCIMS posting with off-host header Apply link and no form stops cleanly without following header link", { skip: NO_BROWSER, timeout: 60_000 }, async () => {
+  offHostHits = 0;
+  const pagesBefore = openPageCount();
+  const id = await jobIdFor("Icims Header Closed Co");
+  const fill = await call("fill_application", { job_id: id });
+  assert.equal(fill.body["form_found"], false, fill.text);
+  assert.equal(offHostHits, 0, "off-host header Apply link must never be followed");
+  assert.deepEqual(fill.body["reached_by"] ?? [], []);
+  assert.match(String(fill.body["note"] ?? ""), /no application form/i);
+  assert.ok(openPageCount() <= pagesBefore);
+});
+
+test("3.6 iCIMS posting with off-host header Apply link and iCIMS sign-in frame stops with needs an account", { skip: NO_BROWSER, timeout: 60_000 }, async () => {
+  offHostHits = 0;
+  const pagesBefore = openPageCount();
+  const id = await jobIdFor("Icims Header Wall Co");
+  const fill = await call("fill_application", { job_id: id });
+  assert.equal(fill.body["form_found"], false, fill.text);
+  assert.equal(offHostHits, 0, "off-host header Apply link must never be followed");
+  assert.deepEqual(fill.body["reached_by"] ?? [], []);
+  assert.match(fill.text, /needs an account/i);
+  assert.ok(openPageCount() <= pagesBefore);
 });
