@@ -184,7 +184,7 @@
         "action": "instructions",
         "steps": [
           "Tukole needs a free program called Node.js. Get the LTS version at https://nodejs.org and install it like any app.",
-          "Open `~/.config/goose/config.yaml` and, under `extensions:`, add `tukole: { name: tukole, type: stdio, cmd: npx, args: [\"-y\",\"tukole-mcp@0.2.0\"], enabled: true, timeout: 300 }`",
+          "Open Goose's settings file (`~/.config/goose/config.yaml` on Mac and Linux, `%APPDATA%\\Block\\goose\\config\\config.yaml` on Windows) and, under `extensions:`, add `tukole: { name: tukole, type: stdio, cmd: npx, args: [\"-y\",\"tukole-mcp@0.2.0\"], enabled: true, timeout: 300 }`",
           "Then quit Goose completely and open it again."
         ],
         "note": "Nothing opened? Add it this way."

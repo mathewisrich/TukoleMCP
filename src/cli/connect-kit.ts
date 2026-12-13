@@ -298,7 +298,7 @@ export function connectKit(version: string): ConnectKit {
           action: "instructions",
           steps: [
             "Tukole needs a free program called Node.js. Get the LTS version at https://nodejs.org and install it like any app.",
-            `Open \`~/.config/goose/config.yaml\` and, under \`extensions:\`, add \`${SERVER}: { name: ${SERVER}, type: stdio, cmd: ${command}, args: ${JSON.stringify(args)}, enabled: true, timeout: 300 }\``,
+            `Open Goose's settings file (\`~/.config/goose/config.yaml\` on Mac and Linux, \`%APPDATA%\\Block\\goose\\config\\config.yaml\` on Windows) and, under \`extensions:\`, add \`${SERVER}: { name: ${SERVER}, type: stdio, cmd: ${command}, args: ${JSON.stringify(args)}, enabled: true, timeout: 300 }\``,
             "Then quit Goose completely and open it again.",
           ],
           note: "Nothing opened? Add it this way.",
