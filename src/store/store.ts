@@ -299,6 +299,22 @@ export class Store {
     return (this.db.prepare("select distinct company from jobs").all() as { company: string }[]).map((r) => r.company);
   }
 
+  /**
+   * The saved jobs, newest first, a page at a time: after is where the last page ended (its last job's seen_at and id),
+   * so jobs seen at the same moment are neither repeated nor skipped. next is where this page ends, when more follow.
+   */
+  savedJobs(limit: number, after: { seenAt: string; id: number } | null): { jobs: StoredJob[]; next: { seenAt: string; id: number } | null; total: number } {
+    const rows = (
+      after
+        ? this.db.prepare("select * from jobs where status = 'saved' and (seen_at, id) < (?, ?) order by seen_at desc, id desc limit ?").all(after.seenAt, after.id, limit + 1)
+        : this.db.prepare("select * from jobs where status = 'saved' order by seen_at desc, id desc limit ?").all(limit + 1)
+    ) as Row[];
+    const page = rows.slice(0, limit);
+    const last = page.at(-1);
+    const total = Number((this.db.prepare("select count(*) as n from jobs where status = 'saved'").get() as { n: number }).n);
+    return { jobs: page.map(jobOf), next: rows.length > limit && last ? { seenAt: String(last["seen_at"]), id: Number(last["id"]) } : null, total };
+  }
+
   jobsWithStatus(status: JobStatus, limit: number): StoredJob[] {
     return (this.db.prepare("select * from jobs where status = ? order by seen_at desc limit ?").all(status, limit) as Row[]).map(jobOf);
   }

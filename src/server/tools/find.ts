@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { fromLive } from "../../jobs/finder.ts";
 import type { JobStatus } from "../../store/store.ts";
+import { Refusal } from "../refusal.ts";
 import { jobBrief, JobBriefSchema, needJob } from "./shared.ts";
 import { tool } from "./tool.ts";
 
@@ -43,7 +44,8 @@ export const findJobs = tool({
     posting_lacks: phrases.optional().describe('Leave out postings whose text says any of these phrases, such as ["on-call", "security clearance"].'),
     limit: z.number().int().min(1).max(50).optional().describe("How many to list, 1 to 50. Default 15."),
     fresh: z.boolean().optional().describe("true: read every board again instead of using what was read in the last few minutes."),
-    saved_only: z.boolean().optional().describe("true: list the jobs the user saved (save_job), without searching."),
+    saved_only: z.boolean().optional().describe("true: list the jobs the user saved (save_job), without searching, newest first, up to limit (default 50)."),
+    saved_after: z.string().max(80).optional().describe("With saved_only: the next_saved_after a saved list ended with, to list the saved jobs after it."),
   }),
   outputSchema: z.object({
     listed: z.number().int(),
@@ -52,6 +54,8 @@ export const findJobs = tool({
       .optional()
       .describe("What the search read. Not given with saved_only."),
     read_as: z.record(z.string(), z.unknown()).optional().describe("How Tukole understood the request. Not given with saved_only."),
+    total_saved: z.number().int().optional().describe("With saved_only: how many jobs are saved in all."),
+    next_saved_after: z.string().optional().describe("With saved_only, when more saved jobs follow: pass it as saved_after to list them."),
     notes: z.array(z.string()).optional(),
     about_the_text: z.string().optional(),
     jobs: z.array(
@@ -66,9 +70,22 @@ export const findJobs = tool({
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
   async run(args, ctx) {
     const now = ctx.now();
+    if (args.saved_after !== undefined && !args.saved_only) throw new Refusal("saved_after goes with saved_only: true. Nothing was searched.");
     if (args.saved_only) {
-      const saved = ctx.store.jobsWithStatus("saved", args.limit ?? 50);
-      return { listed: saved.length, jobs: saved.map((j) => jobBrief(j, now)), ...(saved.length === 0 ? { notes: ["No jobs are saved yet. save_job saves one."] } : {}) };
+      // A place in the saved list: the last job's seen_at and id, as next_saved_after gave them.
+      const at = args.saved_after === undefined ? null : /^(\d{4}-\d{2}-\d{2}T[\d:.]+Z)~(\d+)$/.exec(args.saved_after);
+      if (args.saved_after !== undefined && at === null) throw new Refusal("saved_after is not a place Tukole gave. Pass the next_saved_after of the last saved list, or leave it out to start from the newest.");
+      const page = ctx.store.savedJobs(args.limit ?? 50, at ? { seenAt: at[1]!, id: Number(at[2]) } : null);
+      const next = page.next ? `${page.next.seenAt}~${page.next.id}` : null;
+      const notes =
+        page.total === 0
+          ? ["No jobs are saved yet. save_job saves one."]
+          : page.jobs.length === 0
+            ? ["No more saved jobs after this place in the list."]
+            : next
+              ? [`${page.total} jobs are saved; pass saved_after with saved_only to list the ones after these.`]
+              : [];
+      return { listed: page.jobs.length, total_saved: page.total, ...(next ? { next_saved_after: next } : {}), jobs: page.jobs.map((j) => jobBrief(j, now)), ...(notes.length > 0 ? { notes } : {}) };
     }
     await ctx.progress("reading company job boards");
     // Where the user lives, from their facts file: a remote search keeps the jobs open to people in that country.

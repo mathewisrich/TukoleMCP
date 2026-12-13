@@ -388,7 +388,8 @@ Parameters:
 - `posting_lacks` (list of strings, optional): Leave out postings whose text says any of these phrases, such as ["on-call", "security clearance"].
 - `limit` (integer, optional): How many to list, 1 to 50. Default 15.
 - `fresh` (boolean, optional): true: read every board again instead of using what was read in the last few minutes.
-- `saved_only` (boolean, optional): true: list the jobs the user saved (save_job), without searching.
+- `saved_only` (boolean, optional): true: list the jobs the user saved (save_job), without searching, newest first, up to limit (default 50).
+- `saved_after` (string, optional): With saved_only: the next_saved_after a saved list ended with, to list the saved jobs after it.
 
 </details>
 
