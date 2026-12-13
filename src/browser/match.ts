@@ -175,6 +175,8 @@ export function jobInUS(location: string): boolean {
 /**
  * The words of a check that a person is there, drawn as an ordinary field of the form: "I'm not a robot", "Type the
  * characters you see in the picture", "What is 3 + 4?". Such a field is never ticked, typed or picked by Tukole.
+ * The words count wherever they stand in the label ("Verify security code", "Add 3+4 and enter the result"), because
+ * a check that is missed could be answered from the chat.
  */
 /** "human" as a word about being a person, not "human resources", "human factors" or "human-centered design". */
 const HUMAN = String.raw`human(?![- ]?(?:resources?|factors|rights|capital|services|centered|centred|in[- ]the[- ]loop|computer|interest|interface))\b`;
@@ -183,7 +185,7 @@ const PERSON_CHECK = new RegExp(
   [
     String.raw`captcha|\bnot an? (?:ro)?bot\b|\bare you an? (?:ro)?bot\b|\bare you ${PERSON}\b|^(?:i am|i'm|i’m|im) ${PERSON}\.?$|\b(?:i am|i'm|i’m|im) (?:an? )?(?:real|actual|live) (?:person|human)\b`,
     String.raw`\b(?:prove|verify|confirm|show)(?: that)? you(?:'re|’re| are)? (?:not (?:an? )?(?:ro)?bot|${PERSON}|not (?:an? )?(?:automated|machine|computer|script|program))\b`,
-    String.raw`\b${HUMAN} (?:verification|check|test)\b|\b(?:robot|bot|spam) (?:check|test|verification|question|protection)\b|\banti-?(?:spam|bot|robot)\b|\bsecurity (?:question|check|code)\b`,
+    String.raw`\b${HUMAN} (?:verification|check|test)\b|\b(?:robot|bot|spam) (?:check|test|verification|question|protection)\b|\banti[- ]?(?:spam|bot|robot)\b|\bsecurity (?:question|check|code)\b`,
     String.raw`\b(?:characters?|letters?|numbers?|digits?|words?|code|text) (?:that )?you see\b|\b(?:characters?|letters?|code|text|word) (?:shown|displayed) (?:in|on|above|below)\b`,
     String.raw`\b(?:type|enter) the (?:characters?|letters?|text|words?|numbers?) (?:(?:in|from|on) the (?:picture|image)|(?:shown )?(?:above|below))\b|\b(?:type|enter) the code (?:(?:in|from|on) the (?:picture|image)|shown (?:above|below|in the (?:picture|image)))\b`,
     String.raw`\b(?:what is|what's|solve|how much is|calculate) \d+ ?(?:\+|plus|x|×|\*|times|minus) ?\d+\b|\b\d+ ?(?:\+|plus|×) ?\d+\b|\b(?:sum|total|product) of \d+ and \d+\b`,
@@ -192,11 +194,80 @@ const PERSON_CHECK = new RegExp(
 );
 /** A label that is only about robots or being human ("Robot", "Human?", "Not a robot", "Human or robot"), nothing more. */
 const PERSON_CHECK_SHORT = /^(?:human|robots?|bots?|not an? (?:ro)?bot|(?:i am |i'm |i’m )?(?:an? )?human|human or (?:an? )?(?:ro)?bot|(?:ro)?bot or (?:an? )?human)$/;
+/**
+ * Ordinary questions that carry a check's words, each as a whole label. Read as a check such a question cannot be
+ * answered at all and holds the form back, so these are taken out. A label is ordinary only when all of it is one of
+ * these, built from the pieces listed here, with nothing after it but end marks and one listed note in brackets. Any
+ * other word, number or ending leaves the label a check ("Percentage in 10+2 (to stop spam)", "Shift pattern 2+2+3
+ * totals", "Are you a person with a pulse?"): it is left for the user, never guessed at.
+ */
+const SUMS = String.raw`\d+ ?\+ ?\d+(?: ?\+ ?\d+)?`;
+const SUM_CHOICES = String.raw`${SUMS}(?:(?:,| or| and|,? or|,? and) ${SUMS}){0,3}`;
+/** A pattern of work: days or weeks on and off, written as a sum ("Rotation 14+14", "a 4+4 shift"). */
+const ROTA = String.raw`(?:(?:work(?:ing)? )?(?:shift|rotation|rota|roster|schedule|hitch)(?: pattern)?|(?:work(?:ing)?|hybrid) pattern)s?`;
+/** A word about schooling. Beside "10+2" it makes that the school level it is in India, not a sum. */
+const SCHOOLING = String.raw`(?:percentage|percent|marks|cgpa|aggregate|board|stream|year of passing|passing year)`;
+const SCHOOL_LEVEL = String.raw`\(?10 ?\+ ?2(?: ?\+ ?[34])?\)?`;
+/** Vetting of the applicant. "A security check", never "the security check", which may be the one on this page. */
+const VETTING = String.raw`(?:an? |any )?(?:background(?: check| screening)?(?: (?:and|&|or|\/))? )?security check`;
+/** Work on such systems, as a thing the applicant has done. Never the name of a check itself ("bot check", "security code"). */
+const CHECK_TECH = String.raw`(?:anti[- ]?spam|anti[- ]?bot|bot protection|spam protection|security code reviews?)(?: (?:or|and) (?:fraud|abuse|risk))?(?: (?:systems?|tools?|software|products?|solutions?|vendors?|filters?|filtering|engineering))?`;
+const ORDINARY = new RegExp(
+  String.raw`^[^a-z0-9]*(?:` +
+    [
+      // A kind of person, not a person or a program.
+      String.raw`are you (?:an? )?(?:person with (?:a |any )?(?:disability|disabilities)|people[- ](?:managers?|leaders?|leads?|person|oriented|focused))`,
+      // A school level, with a word about schooling beside it.
+      String.raw`${SCHOOLING}(?: (?:obtained |secured |scored )?(?:in|of|for))?:? ${SCHOOL_LEVEL}|${SCHOOL_LEVEL} ${SCHOOLING}(?: name)?|education:? ${SCHOOL_LEVEL}`,
+      // A pattern of work, and years or months written as a sum.
+      String.raw`(?:your |the )?(?:preferred |current |usual )?${ROTA}:? \(?${SUM_CHOICES}\)?|(?:can you|are you able to|are you willing to|are you comfortable with|would you) (?:work |do )?(?:an? |the )?${SUM_CHOICES}[- ]${ROTA}(?: offshore| onshore)?|which ${ROTA} do you prefer,? ${SUM_CHOICES}`,
+      String.raw`(?:total |relevant |overall )?experience:? ${SUMS} (?:years|yrs)|notice period:? ${SUMS} (?:months|weeks)|are you enrolled in an? ${SUMS} (?:program(?:me)?|degree|course)`,
+      // Vetting the applicant agrees to or has been through.
+      String.raw`(?:(?:are you|would you be) (?:willing|able|prepared|happy) to (?:undergo|consent to|agree to|submit to)|(?:do you |i )?(?:consent|agree) to|have you (?:ever |previously |recently |already )?(?:passed|held|undergone|completed|had)) ${VETTING}(?: (?:before|in the (?:last|past) (?:\d+|two|three|five|seven|ten) years))?`,
+      String.raw`background (?:check )?(?:and|&|or|\/) security check(?: consent| clearance)?`,
+      // The applicant's own work on such systems.
+      String.raw`(?:(?:please )?describe your |do you have |years of |your )?experience (?:with|in|of) ${CHECK_TECH}|${CHECK_TECH} experience|have you (?:ever )?(?:built|worked on|worked with|used|led|run|designed|managed|implemented|developed|shipped) ${CHECK_TECH}`,
+    ].join("|") +
+    String.raw`)[\s?.!:*]*(?:\((?:in )?(?:years?|yrs?|months?|%|percent|percentage|optional|required|if any|if applicable|or equivalent|offshore|onshore|days|weeks|yes ?\/ ?no)\)[\s?.!:*]*)?$`,
+);
+
+/** The label ends here, but for marks and one remark in brackets: "?", " *", " (required)". */
+const ENDS = String.raw`[\s?.!:*]*(?:\([^)]*\)[\s?.!:*]*)?$`;
+/**
+ * A box the form asks everyone to leave empty, a trap for programs that fill every box: "Leave this field empty",
+ * "If you are human, leave this field blank", "Do not fill in this field". The label says nothing else, so
+ * "Middle name (leave this blank if none)" is an ordinary question. Tukole leaves such a box empty, lets nobody
+ * answer it from the chat, and does not hold the form for it.
+ */
+const IF_HUMAN = String.raw`(?:if|when) you(?:'re|’re| are) (?:not (?:an? )?(?:ro)?bot|${PERSON})(?: (?:seeing|reading) this(?: field)?)?`;
+/** What such a label may open with: the trap named for what it is ("Anti-spam: leave this field empty"). */
+const TRAP_NAMED = String.raw`(?:(?:anti-?spam|honey-?pot|(?:spam|(?:ro)?bot) (?:check|filter|protection|trap|prevention))\s*(?::| [-–—])\s*)?`;
+const KEPT_EMPTY_WORDS = new RegExp(
+  String.raw`^${TRAP_NAMED}(?:please )?(?:${IF_HUMAN},? (?:please )?)?(?:` +
+    [
+      String.raw`(?:leave|keep) (?:(?:this|the|that|it)(?: (?:field|box|input|space|line|one))? )?(?:blank|empty|unchanged|unchecked|unticked)`,
+      String.raw`(?:do not|don't|don’t|dont) (?:fill|write|type|enter|put)(?: anything)? (?:(?:in|into|out) )?(?:(?:this|the|that) (?:field|box|input)|(?:this|it) (?:in|out))`,
+      String.raw`(?:do not|don't|don’t|dont) (?:check|tick) (?:this|the|that) box`,
+      String.raw`(?:this|the) (?:field|box|input) (?:is for validation purposes and )?(?:should|must) be left (?:blank|empty|unchanged)`,
+    ].join("|") +
+    String.raw`)(?: ${IF_HUMAN}| unless you(?:'re|’re| are) (?:an? )?(?:ro)?bot)?${ENDS}`,
+);
+
+/** Whether the form asks everyone to leave this box empty. */
+export function keptEmpty(field: { label: string }): boolean {
+  return KEPT_EMPTY_WORDS.test(field.label.toLowerCase().replace(/\s+/g, " ").trim());
+}
+
+/** Why a box the form asks everyone to leave empty is left. */
+export const KEPT_EMPTY = "nothing to do: the form asks everyone to leave this box empty, so Tukole leaves it empty and nothing is typed, ticked or picked in it";
 
 /** Whether a field of the form is a check that a person is there, by its words or its name in the page. */
 export function isPersonCheck(field: { label: string; name?: string }): boolean {
+  if (keptEmpty(field)) return false;
+  if (/captcha/i.test(field.name ?? "")) return true;
   const l = field.label.toLowerCase().replace(/\s+/g, " ").trim();
-  return PERSON_CHECK.test(l) || PERSON_CHECK_SHORT.test(l.replace(/[^\p{L}\p{N}' ’]+/gu, " ").replace(/\s+/g, " ").trim()) || /captcha/i.test(field.name ?? "");
+  if (ORDINARY.test(l)) return false;
+  return PERSON_CHECK.test(l) || PERSON_CHECK_SHORT.test(l.replace(/[^\p{L}\p{N}' ’]+/gu, " ").replace(/\s+/g, " ").trim());
 }
 
 /** Why a check that a person is there is left. */
@@ -242,6 +313,8 @@ export interface JobFacts {
 }
 
 export function planField(field: FormField, job: JobFacts = {}): FieldPlan {
+  // A box the form asks everyone to leave empty stays empty.
+  if (keptEmpty(field)) return { action: "leave", reason: KEPT_EMPTY };
   // A check that a person is there is the user's alone: never ticked, typed, remembered or asked of a model.
   if (isPersonCheck(field)) return { action: "leave", reason: PERSON_CHECK_LEFT };
   const plan = planByWords(field, job);
@@ -668,8 +741,8 @@ export function tickLists(fields: readonly FormField[]): TickList[] {
   const named = new Map<string, TickList>();
   const loose: FormField[] = [];
   for (const field of fields) {
-    // A check that a person is there ("I'm not a robot") is never part of a list that may be ticked.
-    if (field.kind !== "checkbox" || field.label === "" || isPersonCheck(field)) continue;
+    // A check that a person is there ("I'm not a robot") is never part of a list that may be ticked, nor is a box to leave empty.
+    if (field.kind !== "checkbox" || field.label === "" || isPersonCheck(field) || keptEmpty(field)) continue;
     const cut = field.label.lastIndexOf(": ");
     if (cut >= 10) {
       const question = field.label.slice(0, cut);

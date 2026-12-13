@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { chooseOption, chooseOwnOption, isPersonCheck, isPrivateQuestion, jobInUS, PERSON_CHECK_LEFT, planField, resumeField, type FormField } from "./match.ts";
+import { chooseOption, chooseOwnOption, isPersonCheck, isPrivateQuestion, jobInUS, KEPT_EMPTY, keptEmpty, PERSON_CHECK_LEFT, planField, resumeField, tickLists, type FormField } from "./match.ts";
 
 const field = (label: string, kind = "text", options: string[] = []): FormField => ({ index: 0, label, kind, required: false, options });
 /** A job in the US: a work-authorization question that names no place is then about the US. */
@@ -464,6 +464,78 @@ test("a check that a person is there is known in plain words, and a question abo
   for (const label of ["Describe your experience with robots", "Robot Framework experience?", "Human-centered design experience?", "Are you a human resources professional?", "Human factors experience (years)", "Have you worked with trading bots?", "Favorite robot?", "I am a person with a disability", "5+ years of Python"]) {
     assert.equal(isPersonCheck({ label }), false, label);
   }
+});
+
+test("a robot check's words count wherever they stand in the label", () => {
+  for (const label of [
+    "Security code", "Security Code *", "Verify security code", "Confirm the security code", "Required security question", "Step 3: Security check", "Security code verification",
+    "Please complete the security check to access the form", "Security question: What is the capital of France?", "Enter the security code we sent to your email",
+    "Anti-spam", "Required anti-spam field", "This question is for anti-spam purposes", "Please pass the bot check first", "What colour is the sky? (anti-spam)", "Spam protection question",
+    "3 + 4", "3+4", "What is 3 + 4?", "Please add 3+4", "Math question: 3+4", "Add 3+4 and enter the result", "Enter 3+4 below", "3 + 4 is:", "Type the total of 2+2 in this box",
+    "10 + 2 = ?", "10 + 2", "10+2", "Add 10+2", "Enter 10+2 below", "1+2+3", "3+4 days is how many?",
+    "Are you human?", "Are you a real person?", "Are you a human or a robot?", "Are you a real person or a script?", "Are you a human visitor?", "Are you a human? If so, type yes.",
+    "Can you read the security code?", "Have you entered the security code?", "Type the first word of this sentence", "Type the text you see",
+    "Security check-in code", "Experience with our bot check", "Anti spam: what color is grass?",
+  ]) assert.equal(isPersonCheck({ label }), true, label);
+});
+
+test("an ordinary question that carries a robot check's words is no robot check when the whole label is a known one", () => {
+  for (const label of [
+    // Vetting the applicant agrees to or has been through, and their own work on such systems.
+    "Are you willing to undergo a background and security check?", "Have you passed a security check in the last five years?", "Background and security check consent",
+    "I consent to a background and security check", "Have you passed a background security check?", "Do you consent to a security check?",
+    "Experience with security code review?", "Security code review experience (years)", "Describe your experience with anti-spam systems", "Anti-spam systems experience (years)",
+    "Experience with anti-spam", "Years of experience in bot protection", "Have you built anti-spam systems?", "Have you built bot protection or fraud systems?",
+    // A school level, a pattern of work, years written as a sum.
+    "Percentage in 10+2", "Year of passing 10+2", "10+2 percentage", "10+2 board", "Education: 10+2+3", "Percentage in 10 + 2", "Marks in 10+2 (%)", "10+2 board name", "Percentage in 10+2 (or equivalent)",
+    "Can you work a 4+4 shift pattern?", "Shift: 2+2+3", "Rotation 14+14 (offshore)", "Shift pattern (4+4 or 5+2)", "Which rotation do you prefer, 14+14 or 21+21?", "Work schedule: 5+2", "Can you work a 14+14 rotation offshore?",
+    "Total experience 5+3 years", "Notice period: 1+1 months", "Are you enrolled in a 3+2 program?",
+    // A kind of person.
+    "Are you a people manager?", "Are you a person with a disability?", "Are you a people person?", "* Are you a people leader? (optional)",
+  ]) assert.equal(isPersonCheck({ label }), false, label);
+  // Such a question is planned like any other, so it can be answered.
+  const plan = planField(field("Are you willing to undergo a background and security check?", "select", ["Yes", "No"]), US_JOB);
+  assert.notEqual(plan.action === "leave" ? plan.reason : null, PERSON_CHECK_LEFT);
+});
+
+test("anything more in the label than a known ordinary question leaves it a robot check", () => {
+  for (const label of [
+    // A word, a number or an ending after it.
+    "Are you a person with a disability? Type yes", "Percentage in 10+2 (to stop spam)", "Shift pattern 2+2+3 totals", "Rotation 2+2 = ?", "Rotation 14+14: what is it?",
+    "Can you work a 4+4 shift pattern, type yes", "Rotation 14+14 and enter it below", "Bot protection experience: input 7", "Experience with anti-spam: type 5",
+    "Have you passed a security check? Tick to confirm", "Experience with anti-spam (spam check)", "Total experience 5+3 years is?", "10+2 board (answer)",
+    // Words before it.
+    "Type yes: are you a person with a disability?", "So, are you a person with a disability?", "Spam check: have you passed a background security check?", "Answer: shift 2+2+3",
+    "Quick test: rotation 14+14", "School maths: 10+2 percentage", "Input 7. Experience with anti-spam",
+    // The check on this page, not vetting or the applicant's work.
+    "Have you passed the security check?", "Are you willing to complete the security check?", "Bot check experience", "Experience with security code", "Have you used the security code?",
+    // Another kind of person, and a sum with no word that says what it counts.
+    "Are you a person with a pulse?", "Are you a person who can count?", "Are you a person who enjoys ambiguity?", "Are you people or robots?", "Shift check: 1+1", "Years: 2 + 2",
+    // An ordinary question that is not listed: left for the user, never guessed at.
+    "Compensation: 150 + 30", "Describe a security question you resolved", "Team structure 1+1", "Experience: 5 + 3 years across two roles", "Bot protection vendors you have used",
+  ]) assert.equal(isPersonCheck({ label }), true, label);
+  // A field the page names a captcha is one whatever its label says.
+  assert.equal(isPersonCheck({ label: "Percentage in 10+2", name: "captcha_answer" }), true);
+});
+
+test("a box the form asks everyone to leave empty is left empty, and is no robot check for the user to clear", () => {
+  for (const label of [
+    "Leave this field empty", "If you are human, leave this field blank", "Do not fill in this field", "Please leave this box blank (spam filter)", "Leave this field empty if you're human:",
+    "Don’t fill this out if you’re human:", "This field should be left blank", "Do not check this box", "If you are a human seeing this field, please leave it empty.", "Anti-spam: leave this field empty",
+  ]) {
+    assert.equal(keptEmpty({ label }), true, label);
+    assert.equal(isPersonCheck({ label }), false, label);
+    for (const kind of ["text", "checkbox"]) assert.deepEqual(planField(field(label, kind), US_JOB), { action: "leave", reason: KEPT_EMPTY }, `${label} (${kind})`);
+  }
+  // A condition of the box's own makes it an ordinary question.
+  for (const label of [
+    "Middle name (leave this blank if none)", "If not applicable, leave this field blank", "Enter your middle name or leave this field blank", "Leave this field blank if you do not have a portfolio",
+    "Salary expectations: you may leave this field blank", "Do not check this box if you want updates", "Why did you leave this role?",
+  ]) assert.equal(keptEmpty({ label }), false, label);
+  // It is never one of a list of boxes that may be ticked.
+  const boxes = ["Python", "Go", "Rust", "Do not check this box"].map((label, index) => ({ ...field(`Which languages do you use: ${label}`, "checkbox"), index }));
+  boxes[3] = { ...boxes[3]!, label: "Do not check this box" };
+  assert.deepEqual(tickLists(boxes).flatMap((list) => list.boxes.map((box) => box.index)), [0, 1, 2]);
 });
 
 test("a longer choice that only repeats the question is taken, U.S. and sponsorship included", () => {

@@ -35,6 +35,8 @@ import {
   isPersonCheck,
   isPrivateQuestion,
   jobInUS,
+  KEPT_EMPTY,
+  keptEmpty,
   looksLikeApplication,
   PERSON_CHECK_LEFT,
   planField,
@@ -1051,6 +1053,7 @@ export class FormBrowser {
       (ownBox !== "" && PRIVATE_CHOICES.test(ownBox)) ||
       // A search box shows no choices until it is typed into: a private list is known there by the answer itself.
       (CHOICE_KINDS.has(field.kind) && isPrivateChoice(answer));
+    if (keptEmpty(field)) return { question: field.label, done: false, note: KEPT_EMPTY };
     if (isPersonCheck(field)) return { question: field.label, done: false, note: PERSON_CHECK_LEFT };
     if (own && !pay) return { question: field.label, done: false, note: OWN_ONLY };
     // An ordinary box still never takes private words from the chat ("I am a US citizen and a veteran").

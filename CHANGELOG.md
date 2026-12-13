@@ -30,6 +30,7 @@ Every release is listed here, newest first. The format follows [Keep a Changelog
 
 ### Fixed
 
+- An ordinary question that carries a robot check's words ("Percentage in 10+2", "Are you willing to undergo a background and security check?", "Are you a people manager?", "Have you built bot protection systems?") no longer holds the whole form. Only a label that is all one such question, from a short fixed list, is read as ordinary; any other wording is still a check that only the user clears. A box the form asks everyone to leave empty is left empty and no longer holds the form.
 - Once a form's button is pressed, nothing after it can turn the result into "did not finish, try again". If the tracker cannot be written, the result says the form was sent and not recorded, and not to send it again.
 - Places read right: a board's country code is a country ("Toronto, ON, CA" is Canada, not California; "Bangalore, KA, IN" is India, not Indiana; "Berlin, DE" is Germany), and the state or country after a comma counts ("Vancouver, WA" no longer matches Vancouver, BC; "Portland, OR" no longer matches Portland, ME; "Cambridge, MA" no longer matches Cambridge, UK). Searching "United States" no longer keeps jobs that give no place.
 - Dates in the tracker and in job details (applied, filled, approved) are your own calendar day, not the UTC one: an application sent at 8 PM in New York is listed under that day. Posting dates are shown as the job board gave them.
