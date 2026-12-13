@@ -116,7 +116,9 @@ interface Named { words: string[]; one: boolean }
  * read whole first, longest first, so "One" in "Capital One" is part of a name and not "the Acme one".
  */
 function namesInOrders(words: string, companyNames: readonly string[]): Named[] {
-  const companies = [...new Set(companyNames)].map(nameTokens).filter((c) => c.some((w) => !ORDER_WORDS.has(w))).sort((a, b) => b.length - a.length);
+  // "Johnson & Johnson" is also written "Johnson and Johnson".
+  const spelled = companyNames.flatMap((c) => (c.includes("&") ? [c, c.replace(/&/g, " and ")] : [c]));
+  const companies = [...new Set(spelled)].map(nameTokens).filter((c) => c.some((w) => !ORDER_WORDS.has(w))).sort((a, b) => b.length - a.length);
   const found: Named[] = [];
   for (const { tokens } of orders(words)) {
     const held = tokens.map(() => false);
@@ -126,16 +128,26 @@ function namesInOrders(words: string, companyNames: readonly string[]): Named[] 
       }
     }
     const isNoun = (k: number): boolean => !held[k] && ORDER_NOUNS.has(tokens[k]!);
+    /** Order words that begin a name here ("All" in "the All Day Kitchens application"). */
+    const named = new Set<number>();
     let i = 0;
     while (i < tokens.length) {
       let many = false;
-      for (; i < tokens.length && !held[i] && (LEAD.has(tokens[i]!) || /^\d+$/.test(tokens[i]!)); i++) if (MANY.test(tokens[i]!)) many = true;
+      const start = i;
+      for (; i < tokens.length && !held[i] && (LEAD.has(tokens[i]!) || /^\d+$/.test(tokens[i]!)); i++) {
+        // "the all", "my both": no one orders that way, so the word begins a name ("the All Day Kitchens application").
+        if (i > start && /^(?:all|both|each|every)$/.test(tokens[i]!) && /^(?:the|my|this|that)$/.test(tokens[i - 1]!)) {
+          named.add(i);
+          break;
+        }
+        if (MANY.test(tokens[i]!)) many = true;
+      }
       const items: string[][] = [[]];
       const add = (k: number, tail: boolean): void => {
         const t = tokens[k]!;
         if (!held[k] && (t === "and" || t === "or")) items.push([]);
         // "One" between a name and the noun is the name's ("the Capital One application").
-        else if (held[k] || !ORDER_WORDS.has(t) || (!tail && t === "one" && k > 0 && (held[k - 1]! || !ORDER_WORDS.has(tokens[k - 1]!)))) items.at(-1)!.push(t);
+        else if (held[k] || named.has(k) || !ORDER_WORDS.has(t) || (!tail && t === "one" && k > 0 && (held[k - 1]! || !ORDER_WORDS.has(tokens[k - 1]!)))) items.at(-1)!.push(t);
       };
       let noun: string | null = null;
       for (; i < tokens.length; i++) {
@@ -175,10 +187,15 @@ export function passedNotNamed(words: string, passed: readonly StoredJob[], know
   const companyOf = (job: StoredJob): string => companyKey(job.company);
   const companies = [...new Set(companyNames.map(companyKey))].filter(Boolean);
   const fits = (job: StoredJob, { words: names, one }: Named): boolean => {
-    const own = new Set(nameTokens(`${job.title} ${job.company}`));
+    const text = `${job.title} ${job.company}`;
+    const ownList = [...nameTokens(text), ...nameTokens(text.replace(/[’']/g, "")).filter((w) => !nameTokens(text).includes(w))];
+    const own = new Set(ownList);
     const title = nameTokens(job.title);
     const said = (w: string): boolean => own.has(w) || (/^\d+$/.test(w) ? w === String(job.id) : !whole.has(w) && title.some((t) => sayShort(w, t)));
     if (!names.every(said)) return false;
+    // A word said twice is in the job twice: "Johnson & Johnson" is not Johnson Controls.
+    const times = (list: readonly string[], w: string): number => list.filter((x) => x === w).length;
+    if (names.some((w) => times(names, w) > 1 && times(ownList, w) < times(names, w))) return false;
     if (!one) return true;
     // A company whose name is only words of this job's title may be the title said ("the Data Analyst application").
     const fullyNamed = companies.filter((c) => c.split(" ").every((w) => names.includes(w)) && !c.split(" ").every((w) => title.includes(w)));
@@ -189,7 +206,8 @@ export function passedNotNamed(words: string, passed: readonly StoredJob[], know
 
 export function wordNotPassed(words: string, passed: readonly StoredJob[]): string | null {
   const split = splitWords;
-  const passedWords = new Set(passed.flatMap((job) => split(`${job.title} ${job.company}`)));
+  // "Moody's" is also written "Moodys".
+  const passedWords = new Set(passed.flatMap((job) => [...split(`${job.title} ${job.company}`), ...split(`${job.title} ${job.company}`.replace(/[’']/g, ""))]));
   // Only a title's words may be said short ("ML engineer", "frontend"); a company is said whole: Datadog is not Databricks.
   const titleWords = [...new Set(passed.flatMap((job) => split(job.title)))];
   const ids = new Set(passed.map((job) => String(job.id)));

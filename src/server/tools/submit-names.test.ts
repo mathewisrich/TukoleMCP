@@ -92,3 +92,19 @@ test("names after several leading words are read, and every word of a name must 
   // A company named only by words of the job's own title does not take the job away.
   assert.equal(passedNotNamed("Submit the Data Analyst application", [da], [da], ["Data", "Acme"]), null);
 });
+
+test("a company written with & or an apostrophe, and a name that begins with all, are read as one name", () => {
+  const jj = job(1, "Software Engineer", "Johnson & Johnson");
+  const jc = job(2, "Software Engineer", "Johnson Controls");
+  const adk = job(3, "Software Engineer", "All Day Kitchens");
+  const dk = job(4, "Software Engineer", "Day Kitchens Co");
+  const moodys = job(5, "Data Analyst", "Moody's");
+  assert.equal(passedNotNamed("Submit the Johnson & Johnson application", [jc])?.id, 2);
+  assert.equal(passedNotNamed("Submit the Johnson & Johnson application", [jj]), null);
+  assert.equal(passedNotNamed("Submit the Johnson and Johnson application", [jc], [jc], ["Johnson & Johnson"])?.id, 2);
+  assert.equal(passedNotNamed("Submit the All Day Kitchens application", [dk])?.id, 4);
+  assert.equal(passedNotNamed("Submit the All Day Kitchens application", [adk]), null);
+  assert.equal(passedNotNamed("Submit all the Day Kitchens applications", [dk]), null);
+  assert.equal(wordNotPassed("Submit the Moodys application", [moodys]), null);
+  assert.equal(passedNotNamed("Submit the Moodys application", [moodys]), null);
+});
