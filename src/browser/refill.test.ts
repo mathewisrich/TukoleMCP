@@ -17,6 +17,9 @@ import { connectClient } from "../testing/client.ts";
 import { SAMPLE_FACTS } from "../testing/fixtures.ts";
 import { FormBrowser } from "./form-browser.ts";
 
+// These tests check the window Tukole shows by default, so the hidden default `npm test` sets is lifted here.
+delete process.env["TUKOLE_HIDE_BROWSER"];
+
 /**
  * Filling an open application again, in Tukole's own Chromium against a made-up form on 127.0.0.1. What is in a box
  * stays, since the user may have set it by hand. An empty box is filled again: a page that re-draws itself can wipe
