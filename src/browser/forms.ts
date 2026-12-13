@@ -1504,23 +1504,64 @@ export async function holdingSubmits<T>(root: FormRoot, step: () => Promise<T>):
   await root
     .evaluate(() => {
       type Send = (this: HTMLFormElement, submitter?: HTMLElement | null) => void;
+      type AttachShadow = (this: Element, init: ShadowRootInit) => ShadowRoot;
       const w = window as unknown as {
         __tukoleHolds?: number;
         __tukoleHold?: (event: Event) => void;
-        __tukoleSends?: { submit: Send; requestSubmit: Send };
+        __tukoleClickHold?: (event: Event) => void;
+        __tukoleHoldTargets?: Set<EventTarget>;
+        __tukoleSends?: { submit: Send; requestSubmit: Send; attachShadow: AttachShadow };
       };
       if (!w.__tukoleHold) {
         w.__tukoleHold = (event: Event): void => {
           event.preventDefault();
           event.stopImmediatePropagation();
         };
-        window.addEventListener("submit", w.__tukoleHold, true);
+        w.__tukoleClickHold = (event: Event): void => {
+          const path = typeof event.composedPath === "function" ? event.composedPath() : [];
+          for (const node of path) {
+            if (!(node instanceof Element)) continue;
+            if (
+              (node instanceof HTMLButtonElement && node.type === "submit") ||
+              (node instanceof HTMLInputElement && (node.type === "submit" || node.type === "image"))
+            ) {
+              if (node.form !== null || node.hasAttribute("form") || Boolean(node.closest("form"))) event.preventDefault();
+              break;
+            }
+            if (node.matches("a, input, select, textarea")) break;
+          }
+        };
+        w.__tukoleHoldTargets = new Set();
       }
+      const listen = (target: EventTarget, inShadow: boolean): void => {
+        if (!w.__tukoleHoldTargets!.has(target)) {
+          w.__tukoleHoldTargets!.add(target);
+          target.addEventListener("submit", w.__tukoleHold!, true);
+          if (inShadow && w.__tukoleClickHold) target.addEventListener("click", w.__tukoleClickHold, true);
+        }
+      };
+      listen(window, false);
+      // Native DOM submit events are not composed, so a <form> inside an open ShadowRoot stops at the root.
+      const walk = (node: Document | ShadowRoot): void => {
+        for (const el of node.querySelectorAll("*")) {
+          if (el.shadowRoot) {
+            listen(el.shadowRoot, true);
+            walk(el.shadowRoot);
+          }
+        }
+      };
+      walk(document);
       if (!w.__tukoleSends) {
         const proto = HTMLFormElement.prototype as unknown as { submit: Send; requestSubmit: Send };
-        w.__tukoleSends = { submit: proto.submit, requestSubmit: proto.requestSubmit };
+        const attachShadow = Element.prototype.attachShadow as AttachShadow;
+        w.__tukoleSends = { submit: proto.submit, requestSubmit: proto.requestSubmit, attachShadow };
         proto.submit = function held(): void {};
         proto.requestSubmit = function held(): void {};
+        Element.prototype.attachShadow = function heldShadow(init: ShadowRootInit): ShadowRoot {
+          const sr = attachShadow.call(this, init);
+          if (init.mode === "open") listen(sr, true);
+          return sr;
+        };
       }
       w.__tukoleHolds = (w.__tukoleHolds ?? 0) + 1;
     })
@@ -1532,21 +1573,30 @@ export async function holdingSubmits<T>(root: FormRoot, step: () => Promise<T>):
     await root
       .evaluate(() => {
         type Send = (this: HTMLFormElement, submitter?: HTMLElement | null) => void;
+        type AttachShadow = (this: Element, init: ShadowRootInit) => ShadowRoot;
         const w = window as unknown as {
           __tukoleHolds?: number;
           __tukoleHold?: (event: Event) => void;
-          __tukoleSends?: { submit: Send; requestSubmit: Send };
+          __tukoleClickHold?: (event: Event) => void;
+          __tukoleHoldTargets?: Set<EventTarget>;
+          __tukoleSends?: { submit: Send; requestSubmit: Send; attachShadow: AttachShadow };
         };
         w.__tukoleHolds = (w.__tukoleHolds ?? 1) - 1;
         if (w.__tukoleHolds <= 0) {
-          if (w.__tukoleHold) {
-            window.removeEventListener("submit", w.__tukoleHold, true);
+          if (w.__tukoleHold && w.__tukoleHoldTargets) {
+            for (const target of w.__tukoleHoldTargets) {
+              target.removeEventListener("submit", w.__tukoleHold, true);
+              if (w.__tukoleClickHold) target.removeEventListener("click", w.__tukoleClickHold, true);
+            }
+            delete w.__tukoleHoldTargets;
             delete w.__tukoleHold;
+            delete w.__tukoleClickHold;
           }
           if (w.__tukoleSends) {
             const proto = HTMLFormElement.prototype as unknown as { submit: Send; requestSubmit: Send };
             proto.submit = w.__tukoleSends.submit;
             proto.requestSubmit = w.__tukoleSends.requestSubmit;
+            Element.prototype.attachShadow = w.__tukoleSends.attachShadow;
             delete w.__tukoleSends;
           }
         }

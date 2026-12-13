@@ -209,10 +209,57 @@ customElements.define('robot-box', class extends HTMLElement {
 window.__robChecked = () => !!document.querySelector('robot-box')?.shadowRoot?.querySelector('#rob')?.checked;
 </script></body></html>`;
 
+const SHADOW_NATIVE_GET = `<!doctype html><html><head><meta charset="utf-8"><title>Shadow Native GET</title></head><body>
+<h1>Software Engineer</h1>
+<native-get-app></native-get-app>
+<script>
+window.__sd1YesClicks = 0;
+window.__sd1SubmitFired = 0;
+customElements.define('native-get-app', class extends HTMLElement {
+  connectedCallback() {
+    const s = this.attachShadow({ mode: 'open' });
+    s.innerHTML = \`
+      <form method="get" action="/sd1-sent">
+        <label>First Name <input name="first_name"></label>
+        <label>Last Name <input name="last_name"></label>
+        <label>Email <input name="email" type="email"></label>
+        <div role="group" aria-label="Are you legally authorized to work in the United States?"><button id="yes-btn" aria-pressed="false">Yes</button><button aria-pressed="false">No</button></div>
+        <button type="submit">Submit application</button>
+      </form>\`;
+    s.getElementById('yes-btn').addEventListener('click', () => { window.__sd1YesClicks++; });
+    s.querySelector('form').addEventListener('submit', () => { window.__sd1SubmitFired++; });
+  }
+});
+</script></body></html>`;
+
+const SHADOW_NATIVE_POST = `<!doctype html><html><head><meta charset="utf-8"><title>Shadow Native POST</title></head><body>
+<h1>Software Engineer</h1>
+<native-post-app></native-post-app>
+<script>
+window.__sd2YesClicks = 0;
+window.__sd2SubmitFired = 0;
+customElements.define('native-post-app', class extends HTMLElement {
+  connectedCallback() {
+    const s = this.attachShadow({ mode: 'open' });
+    s.innerHTML = \`
+      <form method="post" action="/sd2-sent">
+        <label>First Name <input name="first_name"></label>
+        <label>Last Name <input name="last_name"></label>
+        <label>Email <input name="email" type="email"></label>
+        <div role="group" aria-label="Are you legally authorized to work in the United States?"><button id="yes-btn" aria-pressed="false">Yes</button><button aria-pressed="false">No</button></div>
+        <button type="submit">Submit application</button>
+      </form>\`;
+    s.getElementById('yes-btn').addEventListener('click', () => { window.__sd2YesClicks++; });
+    s.querySelector('form').addEventListener('submit', () => { window.__sd2SubmitFired++; });
+  }
+});
+</script></body></html>`;
+
 let root = "";
 let server: Server;
 let base = "";
 let posts: { path: string; body: string }[] = [];
+let gets: string[] = [];
 let browser: FormBrowser;
 let tukole: Tukole;
 let client: Client;
@@ -231,19 +278,25 @@ before(async () => {
     let body = "";
     req.on("data", (c: Buffer) => (body += c.toString("latin1")));
     req.on("end", () => {
-      if (req.method === "POST") posts.push({ path: req.url ?? "/", body });
+      const pathOnly = (req.url ?? "/").split("?")[0]!;
+      if (req.method === "POST") posts.push({ path: pathOnly, body });
+      if (req.method === "GET" && pathOnly === "/sd1-sent") gets.push(req.url ?? "/");
       const routes: Record<string, string> = {
         "/open-shadow": OPEN_SHADOW_FORM,
         "/closed-only": CLOSED_ONLY_FORM,
         "/closed-decl": DECLARATIVE_CLOSED_FORM,
         "/mixed-shadow": MIXED_SHADOW_FORM,
         "/robot-shadow": ROBOT_SHADOW_FORM,
+        "/shadow-native-get": SHADOW_NATIVE_GET,
+        "/shadow-native-post": SHADOW_NATIVE_POST,
+        "/sd1-sent": "<h1>Application submitted!</h1>",
+        "/sd2-sent": "<h1>Application submitted!</h1>",
         "/send-open": "ok",
         "/send-closed": "ok",
         "/send-mixed": "ok",
         "/send-robot": "ok",
       };
-      const html = routes[req.url ?? "/"];
+      const html = routes[pathOnly];
       if (!html) return void res.writeHead(404).end("not found");
       res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(html);
     });
@@ -273,6 +326,8 @@ before(async () => {
       job("Software Engineer", "/closed-decl", "ShadowDeclCo"),
       job("Software Engineer", "/mixed-shadow", "ShadowMixCo"),
       job("Software Engineer", "/robot-shadow", "ShadowRobotCo"),
+      job("Software Engineer", "/shadow-native-get", "ShadowNativeGetCo"),
+      job("Software Engineer", "/shadow-native-post", "ShadowNativePostCo"),
     ],
     postings: {},
   };
@@ -366,4 +421,32 @@ test("inline robot checkbox inside open shadow DOM is reported at fill time and 
   const sub = await call("submit_application", { job_ids: [id], users_latest_message: "submit" });
   assert.equal(sub.body["results"][0]["submitted"], false);
   assert.equal(posts.length, 0);
+});
+
+test("native GET and POST forms inside open shadow DOM never submit when filling clicks typeless yes/no buttons", { skip: NO_BROWSER, timeout: 120_000 }, async () => {
+  gets = [];
+  posts = [];
+  const getId = (await call("find_jobs", { companies: ["ShadowNativeGetCo"] })).body["jobs"][0]["id"] as number;
+  const getFill = await call("fill_application", { job_id: getId });
+  assert.equal(getFill.body["form_found"], true);
+  assert.equal(gets.length, 0, "typeless button inside open shadow GET form must not submit during fill");
+  assert.equal(browser.form(getId)!.page.url(), `${base}/shadow-native-get`);
+  const sd1 = await browser.form(getId)!.page.evaluate(() => ({ clicks: (window as any).__sd1YesClicks, submits: (window as any).__sd1SubmitFired }));
+  assert.equal(sd1.clicks, 1);
+  assert.equal(sd1.submits, 0);
+  const getSub = await call("submit_application", { job_ids: [getId], users_latest_message: "submit" });
+  assert.equal(getSub.body["results"][0]["submitted"], true);
+  assert.equal(gets.length, 1);
+
+  const postId = (await call("find_jobs", { companies: ["ShadowNativePostCo"] })).body["jobs"][0]["id"] as number;
+  const postFill = await call("fill_application", { job_id: postId });
+  assert.equal(postFill.body["form_found"], true);
+  assert.equal(posts.length, 0, "typeless button inside open shadow POST form must not submit during fill");
+  assert.equal(browser.form(postId)!.page.url(), `${base}/shadow-native-post`, "page must not navigate to error page on hold");
+  const sd2 = await browser.form(postId)!.page.evaluate(() => ({ clicks: (window as any).__sd2YesClicks, submits: (window as any).__sd2SubmitFired }));
+  assert.equal(sd2.clicks, 1);
+  assert.equal(sd2.submits, 0);
+  const postSub = await call("submit_application", { job_ids: [postId], users_latest_message: "submit" });
+  assert.equal(postSub.body["results"][0]["submitted"], true);
+  assert.equal(posts.length, 1);
 });

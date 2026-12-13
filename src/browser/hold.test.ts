@@ -52,20 +52,45 @@ const SCRIPT_SENDS = `<!doctype html><html><body>
   on("elsewhere", () => fetch("https://captcha.example.com/verify", { method: "POST", body: "token=x" }));
 </script></body></html>`;
 
+const SHADOW_TRAPS = `<!doctype html><html><body>
+<button id="mount-dyn" type="button">Mount</button>
+<shadow-traps></shadow-traps>
+<script>
+customElements.define("shadow-traps", class extends HTMLElement {
+  connectedCallback() {
+    const s = this.attachShadow({ mode: "open" });
+    s.innerHTML = '<form method="get" action="/shadow-send"><input name="q" value="ok"><button id="s-yes">Yes</button></form>';
+  }
+});
+document.getElementById("mount-dyn").addEventListener("click", () => {
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const s = host.attachShadow({ mode: "open" });
+  s.innerHTML = '<form method="get" action="/shadow-send"><input name="dyn" value="ok"><button id="dyn-yes">Yes</button></form>';
+});
+</script></body></html>`;
+
 let server: Server;
 let base = "";
 let browser: Browser;
 const posts: string[] = [];
+const shadowGets: string[] = [];
 
 before(async () => {
   server = createServer((req, res) => {
+    const pathOnly = (req.url ?? "/").split("?")[0]!;
     if (req.method !== "GET") {
       posts.push(`${req.method} ${req.url}`);
       req.resume();
       return void res.writeHead(200, { "content-type": "text/html" }).end("<p>Sent</p>");
     }
-    if (req.url === "/traps") return void res.writeHead(200, { "content-type": "text/html" }).end(TRAPS);
-    if (req.url === "/script-sends") return void res.writeHead(200, { "content-type": "text/html" }).end(SCRIPT_SENDS);
+    if (pathOnly === "/traps") return void res.writeHead(200, { "content-type": "text/html" }).end(TRAPS);
+    if (pathOnly === "/script-sends") return void res.writeHead(200, { "content-type": "text/html" }).end(SCRIPT_SENDS);
+    if (pathOnly === "/shadow-traps") return void res.writeHead(200, { "content-type": "text/html" }).end(SHADOW_TRAPS);
+    if (pathOnly === "/shadow-send") {
+      shadowGets.push(req.url ?? "/");
+      return void res.writeHead(200, { "content-type": "text/html" }).end("<p>Sent</p>");
+    }
     res.writeHead(404).end();
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -128,6 +153,28 @@ test("a page script's own send by fetch, XMLHttpRequest or sendBeacon is held wh
     await page.click("#fetch-send");
     await page.waitForTimeout(300);
     assert.ok(posts.includes("POST /send-fetch"), posts.join(", "));
+  } finally {
+    await page.close();
+  }
+});
+
+test("holdingSubmits cancels native GET submit inside open and dynamically attached shadow roots, then releases cleanly", { skip: NO_BROWSER, timeout: 60_000 }, async () => {
+  const page = await browser.newPage();
+  try {
+    shadowGets.length = 0;
+    await page.goto(`${base}/shadow-traps`);
+    await holdingSubmits(page, async () => {
+      await page.locator("#s-yes").click();
+      await page.click("#mount-dyn");
+      await page.locator("#dyn-yes").click();
+    });
+    await page.waitForTimeout(300);
+    assert.deepEqual(shadowGets, [], "open or newly mounted shadow root native GET form submitted during hold");
+    assert.equal(page.url(), `${base}/shadow-traps`);
+
+    // After the hold is released, native submit works again.
+    await Promise.all([page.waitForURL(/\/shadow-send/), page.locator("#s-yes").click()]);
+    assert.equal(shadowGets.length, 1);
   } finally {
     await page.close();
   }
