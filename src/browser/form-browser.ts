@@ -1657,11 +1657,11 @@ export class FormBrowser {
         };
         const seen = new Set<string>();
         for (const text of searchTextsFor(kind, answer)) {
-          const pick = await searchPick(root, field.index, text, { choose, wanted: answer });
+          const pick = await searchPick(root, field.index, text, { choose, wanted: answer, tryUnfiltered: kind === "country" });
           if (mixed) return { question: field.label, done: false, note: PRIVATE_VALUE };
           if (pick.picked) return { question: field.label, done: true, note: "picked " + pick.picked };
           for (const choice of pick.choices ?? []) seen.add(choice);
-          if (!pick.opened || seen.size > 0) break;
+          if (!pick.opened || (seen.size > 0 && kind !== "country")) break;
         }
         const choices = seen.size > 0 ? [...seen] : await choicesOf(root, field.index);
         return { question: field.label, done: false, note: choices.length > 0 ? `that is not one of the choices. The choices are: ${choices.join(" | ")}` : "no choice in that box matches, and its list could not be read", choices };

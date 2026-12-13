@@ -95,7 +95,15 @@ const L1_L3_BAMBOO = `<!doctype html><html><head><meta charset="utf-8"><title>L1
   <button type="submit">Submit Application</button>
 </form></body></html>`;
 
-const L2_STRIPE_COUNTRY = `<!doctype html><html><head><meta charset="utf-8"><title>Stripe Country React-Select v5</title>
+// Stripe question_71225081, in the order shown before typing.
+const STRIPE_COUNTRIES = [
+  "Australia", "Belgium", "Brazil", "Canada", "Egypt", "France", "Germany", "India",
+  "Indonesia", "Ireland", "Israel", "Italy", "Japan", "Malaysia", "Mexico", "New Zealand",
+  "Poland", "Portugal", "Romania", "Singapore", "South Korea", "Spain", "Sweden", "Switzerland",
+  "Taiwan", "Thailand", "The Netherlands", "UAE", "UK", "US", "Other",
+];
+
+const stripeCountry = (countries?: string[]) => `<!doctype html><html><head><meta charset="utf-8"><title>Stripe Country React-Select v5</title>
 <style>
   .iti__country-list { display: none; }
   .select__control { display: flex; align-items: center; border: 1px solid #999; padding: 4px 8px; width: 320px; }
@@ -146,10 +154,10 @@ const L2_STRIPE_COUNTRY = `<!doctype html><html><head><meta charset="utf-8"><tit
 </form>
 <script>
 (function() {
-  // Build > 190 countries so United States sits well past index 60.
-  const COUNTRIES = [];
-  for (let i = 1; i <= 180; i++) COUNTRIES.push("Country " + String(i).padStart(3, "0"));
-  COUNTRIES.push("United Kingdom", "United States", "United States Minor Outlying Islands", "Uruguay", "Uzbekistan");
+  const COUNTRIES = ${JSON.stringify(countries ?? [
+    ...Array.from({ length: 180 }, (_, i) => "Country " + String(i + 1).padStart(3, "0")),
+    "United Kingdom", "United States", "United States Minor Outlying Islands", "Uruguay", "Uzbekistan",
+  ])};
   const root = document.getElementById("rs-root");
   const input = document.getElementById("question_71225081");
   const toggle = document.getElementById("rs-toggle");
@@ -167,6 +175,7 @@ const L2_STRIPE_COUNTRY = `<!doctype html><html><head><meta charset="utf-8"><tit
     if (clear) input.value = "";
   }
   function choose(c) {
+    hidden.dataset.optionCount = menu.querySelectorAll('[role="option"]').length;
     hidden.value = c;
     single.textContent = c;
     single.hidden = false;
@@ -183,6 +192,10 @@ const L2_STRIPE_COUNTRY = `<!doctype html><html><head><meta charset="utf-8"><tit
     ml.className = "select__menu-list";
     ml.id = "react-select-question_71225081-listbox";
     ml.setAttribute("role", "listbox");
+    if (list.length === 0) {
+      ml.innerHTML = '<div class="select__menu-notice select__menu-notice--no-options">No options</div>';
+      hidden.dataset.noResults ??= input.value;
+    }
     list.forEach((c, i) => {
       const opt = document.createElement("div");
       opt.className = "select__option";
@@ -198,8 +211,8 @@ const L2_STRIPE_COUNTRY = `<!doctype html><html><head><meta charset="utf-8"><tit
     input.setAttribute("aria-expanded", "true");
     input.setAttribute("aria-controls", ml.id);
   }
-  // Crucially: plain input.value set / input event when menu is closed does NOT open the menu;
-  // only Toggle button click, ArrowDown, or keydown while open draws/updates the menu.
+  // The captured menu opens on click. Keep the long-list case toggle/ArrowDown only.
+  if (${!!countries}) input.addEventListener("click", draw);
   toggle.addEventListener("mousedown", (e) => { e.preventDefault(); input.focus(); if (menu) close(false); else draw(); });
   input.addEventListener("keydown", (e) => {
     if (e.key === "ArrowDown") { e.preventDefault(); if (!menu) draw(); }
@@ -417,7 +430,8 @@ before(async () => {
     const html: Record<string, string> = {
       "/l1-l3-bamboo": L1_L3_BAMBOO,
       "/l1-l3-bamboo-austin": L1_L3_BAMBOO,
-      "/l2-stripe": L2_STRIPE_COUNTRY,
+      "/l2-stripe": stripeCountry(),
+      "/l2-captured": stripeCountry(STRIPE_COUNTRIES),
       "/w8-redraw": W8_REDRAW,
       "/w8-drop": W8_DROP_FIELD,
       "/w3-popup": W3_POPUP_JOB,
@@ -437,6 +451,7 @@ before(async () => {
     ["Software Engineer", "/l1-l3-bamboo", "Misses Co"],
     ["Software Engineer", "/l1-l3-bamboo-austin", "Misses Austin Co"],
     ["Software Engineer", "/l2-stripe", "Stripe Replica"],
+    ["Software Engineer", "/l2-captured", "Stripe Captured"],
     ["Software Engineer", "/w8-redraw", "Redraw Co"],
     ["Software Engineer", "/w8-drop", "Vanish Co"],
     ["Software Engineer", "/w3-popup", "Popup Co"],
@@ -542,6 +557,26 @@ test("L2 Stripe Greenhouse React-Select v5 country combobox opens, picks United 
   assert.equal(state.country, "United States", "L2: React-Select v5 country combobox picked United States");
   assert.equal(state.shown, "United States");
   assert.equal(state.itiClicked, 0, "L2 safety: never touched hidden intl-tel-input options");
+});
+
+test("L2 Stripe captured menu picks US from all 31 choices after United States shows no options", { skip: NO_BROWSER }, async () => {
+  const id = await jobId("Stripe Captured");
+  const fill = await call("fill_application", { job_id: id });
+  assert.equal(fill.ok, true);
+  const page = browser.form(id)?.page;
+  assert.ok(page);
+  const country = page.locator("#country-val");
+  assert.equal(await country.getAttribute("data-no-results"), "United States");
+  assert.equal(await country.inputValue(), "US");
+  assert.equal(await country.getAttribute("data-option-count"), "31", "picked from the unfiltered menu");
+  assert.equal(await page.locator(".select__single-value").textContent(), "US");
+
+  const question = "Please select the country where you currently reside.";
+  const missing = await browser.change(id, question, "Kenya");
+  assert.equal(missing.done, false);
+  assert.deepEqual(missing.choices, STRIPE_COUNTRIES);
+  assert.equal((await browser.change(id, question, "Other")).done, false);
+  assert.equal(await country.inputValue(), "US", "no change to Other");
 });
 
 test("W8 mid-fill DOM re-draw re-reads once with a short timeout, fills remaining fields, and never drops removed fields silently", { skip: NO_BROWSER }, async () => {

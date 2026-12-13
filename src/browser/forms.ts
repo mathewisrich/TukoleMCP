@@ -813,6 +813,9 @@ async function shownChoices(root: FormRoot, index: number): Promise<string[]> {
         const controlsId = field?.getAttribute("aria-controls") ?? field?.getAttribute("aria-owns") ?? "";
         if (controlsId) {
           const list = byIdDeep(field, controlsId);
+          // React-Select's "No options" notice also matches [class*='option']. Other lists are unrelated.
+          const empty = list?.querySelector(".select__menu-notice--no-options");
+          if (empty && seen(empty)) return [];
           if (list) {
             const byRole = deepAll(list, "[role='option']").filter((el) => seen(el) && notIti(el) && words(el) !== "");
             found =
@@ -982,7 +985,7 @@ export async function searchPick(
   root: FormRoot,
   index: number,
   typed: string,
-  options: { choose?: (shown: readonly string[], answer: string) => number; wanted?: string; allowAdd?: boolean } = {},
+  options: { choose?: (shown: readonly string[], answer: string) => number; wanted?: string; allowAdd?: boolean; tryUnfiltered?: boolean } = {},
 ): Promise<SearchPick> {
   const choose = options.choose ?? searchChoice;
   const wanted = options.wanted ?? typed;
@@ -1002,8 +1005,15 @@ export async function searchPick(
         if (!(await presentMarks(root, [index]).then((p) => p.has(index)).catch(() => false))) throw new Error("field detached");
         await expandClosedMenu(root, index);
         await box.fill("", { timeout: 2500 }).catch(() => undefined);
-        await box.pressSequentially(typed, { delay: 40, timeout: Math.max(10_000, typed.length * 150 + 5_000) });
-        shown = await waitForChoices(root, index, 3500);
+        // A country search for "United States" can hide the only matching option, "US".
+        if (options.tryUnfiltered) {
+          await expandClosedMenu(root, index);
+          shown = await waitForChoices(root, index, 1500);
+        }
+        if (shown.length === 0) {
+          await box.pressSequentially(typed, { delay: 40, timeout: Math.max(10_000, typed.length * 150 + 5_000) });
+          shown = await waitForChoices(root, index, 3500);
+        }
       }
       if (shown.length === 0) {
         if (!(await presentMarks(root, [index]).then((p) => p.has(index)).catch(() => false))) throw new Error("field detached");

@@ -732,7 +732,12 @@ export function searchTextsFor(answerKey: string, answer: string): string[] {
     const place = placeQuery(value);
     return [...new Set([place, place.split(",")[0]!.trim()])].filter(Boolean);
   }
-  if (answerKey === "country") return [...new Set([value, ...countryNames(value).map((n) => (n.length <= 3 ? n.toUpperCase() : n.replace(/\b\w/g, (c) => c.toUpperCase()).replace(/\bOf\b/, "of")))])].filter(Boolean);
+  if (answerKey === "country") {
+    const names = countryNames(value);
+    const texts = names.map((n) => n.length <= 3 ? n.toUpperCase() : n.replace(/\b\w/g, (c) => c.toUpperCase()).replace(/\bOf\b/, "of"));
+    if (names.includes("us")) texts.push("U.S.");
+    return [...new Set([value, ...texts])].filter(Boolean);
+  }
   if (answerKey === "degree") return [...new Set([value, value.replace(/'s degree$/i, "").trim(), value.replace(/ degree$/i, "").trim()])].filter(Boolean);
   // School lists word a campus their own way ("University of Texas - Austin"): the name before the campus brings them up.
   if (answerKey === "school") return [...new Set([value, value.split(/\s+(?:at|-|–|@)\s+|\s*,\s*|\s+@/)[0]!.trim()])].filter(Boolean);
@@ -822,14 +827,30 @@ export function placeChoice(shown: readonly string[], answer: string): number {
   return regions.length === 1 ? regions[0]! : -1;
 }
 
+const COUNTRY_NAMES = [
+  ["united states", "us", "usa", "united states of america"],
+  ["united kingdom", "uk", "great britain"],
+  ["united arab emirates", "uae"],
+  ["netherlands", "the netherlands"],
+];
+
+const countryName = (text: string): string => text.trim().toLowerCase().replace(/\./g, "").replace(/\s+/g, " ");
+
 /** The ways a country is written on forms. Only the user's own country needs telling apart. */
 export function countryNames(country: string): string[] {
-  const c = country.trim().toLowerCase().replace(/\./g, "");
-  const us = ["united states", "united states of america", "usa", "us"];
-  const uk = ["united kingdom", "uk", "great britain"];
-  if (us.includes(c)) return us;
-  if (uk.includes(c)) return uk;
-  return [c];
+  const c = countryName(country);
+  return COUNTRY_NAMES.find((names) => names.includes(c)) ?? [c];
+}
+
+/** Require one whole country name, optionally with a dialling code. A prefix may name another territory. */
+export function countryChoice(shown: readonly string[], answer: string): number {
+  const names = countryNames(answer);
+  if (names.includes("") || names.includes("other")) return -1;
+  const hits = shown.flatMap((text, i) => {
+    const name = countryName(text.replace(/\s*\(?\+\d[\d\s-]*\)?$/, ""));
+    return names.includes(name) ? [i] : [];
+  });
+  return hits.length === 1 ? hits[0]! : -1;
 }
 
 /** One question whose choices are tick boxes: any number of them may be ticked. */

@@ -6,6 +6,7 @@ import {
   CHOICE_KINDS,
   chooseOption,
   chooseOwnOption,
+  countryChoice,
   countryNames,
   degreeChoice,
   ENTRY_ANSWER_KEYS,
@@ -600,7 +601,7 @@ async function fillHeld(
         const choose = chooserFor(plan.answerKey);
         const texts = searchTextsFor(plan.answerKey, answer.value);
         for (const text of texts) {
-          const pick = await searchPick(root, field.index, text, { choose, wanted: answer.value });
+          const pick = await searchPick(root, field.index, text, { choose, wanted: answer.value, tryUnfiltered: plan.answerKey === "country" });
           opened = opened || pick.opened;
           if (pick.picked) {
             picked = pick.picked;
@@ -613,7 +614,8 @@ async function fillHeld(
           i--;
           continue;
         }
-        if (!picked && opened) {
+        // Generic retries would bypass the country matcher and could pick "Other".
+        if (!picked && opened && plan.answerKey !== "country") {
           const offered = await listChoices(root, field.index);
           const same =
             chooseOwnOption(plan.answerKey, offered.choices, answer.value) ??
@@ -714,5 +716,6 @@ async function fillHeld(
 
 /** Manual answers and saved answers use the same matching rules. */
 export function chooserFor(key: string) {
+  if (key === "country") return countryChoice;
   return key === "location" ? placeChoice : key === "school" ? (shown: readonly string[], wanted: string): number => { const exact = searchChoice(shown, wanted); return exact >= 0 ? exact : schoolChoice(shown, wanted); } : searchChoice;
 }

@@ -120,6 +120,33 @@ test("a search box choice is picked only when one choice says the same as the an
   assert.equal(searchChoice(["United States"], ""), -1);
 });
 
+test("country searches and selections use the same names in both directions", async () => {
+  const { searchTextsFor } = await import("./match.ts");
+  const { chooserFor } = await import("./fill.ts");
+  const choose = chooserFor("country");
+  for (const names of [
+    ["United States", "US", "USA", "U.S."],
+    ["United Kingdom", "UK"],
+    ["United Arab Emirates", "UAE"],
+    ["Netherlands", "The Netherlands"],
+  ]) {
+    for (const saved of names) {
+      const searches = searchTextsFor("country", saved);
+      assert.equal(searches[0], saved);
+      for (const label of names) {
+        assert.ok(searches.includes(label), saved + " should search for " + label);
+        assert.equal(choose(["Australia", label, "Other"], saved), 1);
+      }
+    }
+  }
+  assert.equal(choose(["United States +1", "Canada +1"], "U.S."), 0);
+  assert.equal(choose(["United States Minor Outlying Islands", "Other"], "United States"), -1);
+  assert.equal(choose(["US", "USA"], "United States"), -1);
+  assert.equal(choose(["UK", "Other"], "Canada"), -1);
+  assert.equal(choose(["Other"], "Other"), -1);
+  assert.equal(chooserFor("school")(["US"], "United States"), -1);
+});
+
 test("a real application form is told apart from a newsletter box", async () => {
   const { looksLikeApplication, applyWords } = await import("./match.ts");
   const f = (label: string, kind = "text") => ({ index: 0, label, kind, required: false, options: [] });
