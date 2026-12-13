@@ -37,6 +37,27 @@ jobs:
             echo "::error::The tag is $GITHUB_REF_NAME but package.json says $version."
             exit 1
           fi
+      - name: The release environment waits for the maintainer
+        # The publish job runs in the environment "release". Without a required reviewer it would publish to npm
+        # the moment a tag is pushed, so the run stops here unless the environment has one and admits only chosen tags.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh api "repos/$GITHUB_REPOSITORY/environments/release" > environment.json; then
+            echo "::error::The environment \"release\" could not be read. Create it as RELEASING.md says."
+            exit 1
+          fi
+          reviewers="$(jq '[.protection_rules[]? | select(.type == "required_reviewers") | .reviewers[]?] | length' environment.json)"
+          custom="$(jq -r '.deployment_branch_policy.custom_branch_policies // false' environment.json)"
+          if [ "$reviewers" -lt 1 ]; then
+            echo "::error::The environment \"release\" has no required reviewer, so a tag would publish without approval. Add one as RELEASING.md says."
+            exit 1
+          fi
+          if [ "$custom" != "true" ]; then
+            echo "::error::The environment \"release\" admits any branch or tag. Limit it to the tag rule v* as RELEASING.md says."
+            exit 1
+          fi
+          rm environment.json
       - run: npm ci
       - name: The version is the same everywhere, and CHANGELOG.md has a dated section for it
         run: npm run version:check -- --release
@@ -56,8 +77,9 @@ jobs:
       - name: Is this version on npm already?
         id: npm
         # When the maintainer published it by hand, the publish job has nothing to do. The package on npm is
-        # compared with the one built here from the tag; another npm version can pack the same files a little
-        # differently, so a difference is a warning to look at, not a failure.
+        # compared with the one built here from the tag, file by file: another npm version can pack the same files
+        # into a slightly different tarball, which is fine, but a file that differs means npm holds other code than
+        # this tag, and the release stops.
         run: |
           version="${GITHUB_REF_NAME#v}"
           status="$(curl --silent --show-error --retry 3 --output npm.json --write-out '%{http_code}' "https://registry.npmjs.org/tukole-mcp/$version")"
@@ -69,7 +91,21 @@ jobs:
               if [ "$published" = "$built" ]; then
                 echo "::notice::tukole-mcp@$version is on npm already, the same package this run built. The npm publish is skipped."
               else
-                echo "::warning::tukole-mcp@$version is on npm already, but it is not byte for byte the package this run built (npm $published, here $built). The npm publish is skipped. Check that it was published from the tagged commit."
+                curl --silent --show-error --fail --retry 3 --output npm.tgz "$(jq -r '.dist.tarball' npm.json)"
+                if [ "$(sha1sum npm.tgz | cut -d ' ' -f 1)" != "$published" ]; then
+                  echo "::error::The tarball downloaded from npm does not match npm's own checksum for it."
+                  exit 1
+                fi
+                mkdir on-npm built-here
+                tar -xzf npm.tgz -C on-npm
+                tar -xzf tukole-mcp-*.tgz -C built-here
+                if ! diff -r on-npm/package built-here/package > package.diff; then
+                  echo "::error::tukole-mcp@$version on npm holds other files than this tag builds. The release stops here; RELEASING.md says what to do."
+                  head -50 package.diff
+                  exit 1
+                fi
+                echo "::notice::tukole-mcp@$version is on npm already with the same files this run built (packed a little differently). The npm publish is skipped."
+                rm -rf npm.tgz on-npm built-here package.diff
               fi
               ;;
             404)

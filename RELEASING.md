@@ -62,7 +62,7 @@ Do these once, before the first release.
    ```
 
 6. The release workflow runs:
-   - **Build, test and pack** checks that the tag matches `package.json`, runs the checks and every test, packs the tarball and installs it in an empty folder to make sure it runs. It then builds the Claude Desktop extension and runs it the way Claude Desktop does (see below). Last, it asks npm whether the version is there already, as it is when you published it by hand.
+   - **Build, test and pack** first checks that the `release` environment has a required reviewer and a tag rule, and stops if not, so a tag can never publish without your approval. It checks that the tag matches `package.json`, runs the checks and every test, packs the tarball and installs it in an empty folder to make sure it runs. It then builds the Claude Desktop extension and runs it the way Claude Desktop does (see below). Last, it asks npm whether the version is there already, as it is when you published it by hand.
    - **Publish to npm** is skipped when the version is on npm already. Otherwise it waits for your approval in the `release` environment (Actions tab, the run, **Review deployments**), asks npm once more, and publishes that same tarball with npm provenance.
    - **GitHub release** runs when the npm job published or was skipped, so the extension does not depend on the npm job: a version you published by hand gets its release too. It creates the release with the notes from `CHANGELOG.md`, adds a short "double-click to install" note with the extension's SHA-256, and attaches the tarball, `Tukole-X.Y.Z.mcpb` and `Tukole-X.Y.Z.mcpb.sha256`. It does not run when the npm job failed or you rejected it.
    - **Publish to the MCP Registry** waits until npm serves the new version, adds the extension to `server.json`, then publishes it.
@@ -95,7 +95,7 @@ npm's staged publishing can ask you to approve each publish in your browser, whi
 
 If the npm job already failed, publish by hand the same way and use **Re-run failed jobs**. If you publish before you push the tag, the workflow sees the version on npm and skips the npm job without asking you.
 
-The build job compares the package on npm with the one it built from the tag. When they differ it says so in a warning: look at it, because the package on npm should come from the tagged commit. Another npm version can pack the same files a little differently, so a difference is not always a problem. A package published by hand has no provenance statement on npm.
+The build job compares the package on npm with the one it built from the tag, file by file. Another npm version can pack the same files into a slightly different tarball, and that passes. A file that differs stops the release: the package on npm holds other code than the tagged commit. Fix it with a new patch version (npm never takes the same version twice), tag that, and push the tag. A package published by hand has no provenance statement on npm.
 
 ## The Claude Desktop extension
 
