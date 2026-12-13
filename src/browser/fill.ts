@@ -487,7 +487,7 @@ async function fillHeld(
         let picked: string | null = null;
         let added = false;
         let opened = false;
-        const choose = plan.answerKey === "location" ? placeChoice : plan.answerKey === "school" ? (shown: readonly string[], wanted: string): number => { const exact = searchChoice(shown, wanted); return exact >= 0 ? exact : schoolChoice(shown, wanted); } : searchChoice;
+        const choose = chooserFor(plan.answerKey);
         const texts = searchTextsFor(plan.answerKey, answer.value);
         for (const text of texts) {
           const pick = await searchPick(root, field.index, text, { choose, wanted: answer.value });
@@ -563,4 +563,9 @@ async function fillHeld(
     }
   }
   return report;
+}
+
+/** Manual answers and saved answers use the same matching rules. */
+export function chooserFor(key: string) {
+  return key === "location" ? placeChoice : key === "school" ? (shown: readonly string[], wanted: string): number => { const exact = searchChoice(shown, wanted); return exact >= 0 ? exact : schoolChoice(shown, wanted); } : searchChoice;
 }

@@ -344,7 +344,7 @@ export const fillApplication = tool({
     await ctx.progress("opening the form");
     const out = await ctx.browser.fill(job, profile.answers, remembered, resumePath, visible ?? false, ctx.signal);
     const now = ctx.now();
-    const picture = await formPicture(ctx.home.formsDir, `${slug(job.company)}-${job.id}-${stamp(now)}`, (file) => ctx.browser.screenshot(job.id, file, pictureGuard(profile)));
+    const picture = !out.found ? null : await formPicture(ctx.home.formsDir, `${slug(job.company)}-${job.id}-${stamp(now)}`, (file) => ctx.browser.screenshot(job.id, file, pictureGuard(profile)));
     const fields = privateHeldBack(shareableFields(out.report), out.report, profile);
     const waiting = mustClear(out.checks);
     const left = fields.filter((f) => f.done === "left for the user");
@@ -353,7 +353,7 @@ export const fillApplication = tool({
     ctx.shown.set(job.id, out.state);
     if (!out.found) {
       return {
-        job: `${job.title} at ${job.company}`, form_found: false, note: out.note, page: out.url, picture_of_the_page: picture, submitted: false,
+        job: `${job.title} at ${job.company}`, form_found: false, note: out.note, page: out.url, picture_of_the_page: null, picture_note: "The page was closed without saving a picture.", submitted: false,
         ...(out.held ? { sends_stopped_while_filling: out.held } : {}),
         next: "Tell the user the form was not found, and give them the link to apply on the site.",
       };
@@ -523,6 +523,7 @@ export const submitApplication = tool({
     // Every form must be open, filled, and shown to the user as it stands now.
     const unseen = jobs.flatMap((job) => {
       const open = ctx.browser.form(job.id);
+      if (!open && ctx.shown.has(job.id)) return [`no application form was found open for ${job.title} at ${job.company} (job ${job.id})`];
       if (!open) return [`${job.title} at ${job.company} (job ${job.id}) has not been filled in this session`];
       if (!open.found) return [`no application form was found for ${job.title} at ${job.company} (job ${job.id}), so there is nothing to submit; the user applies on the site`];
       if (ctx.shown.get(job.id) !== open.state) return [`${job.title} at ${job.company} (job ${job.id}) changed since the user last saw it`];

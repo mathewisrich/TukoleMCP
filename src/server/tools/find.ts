@@ -1,3 +1,4 @@
+import { accountLikely } from "../../jobs/ats.ts";
 import { z } from "zod";
 import { fromLive } from "../../jobs/finder.ts";
 import type { JobStatus } from "../../store/store.ts";
@@ -66,6 +67,7 @@ export const findJobs = tool({
     about_the_text: z.string().optional(),
     jobs: z.array(
       JobBriefSchema.extend({
+        account_notice: z.string().optional().describe("Likely sign-in requirement, inferred from the job system."),
         url: z.string().optional().describe("The posting on its job board. Not given with saved_only."),
         why_it_ranks: z.array(z.string()).optional(),
         posting_read: z.literal(false).optional().describe("false when the filters were checked without reading this job's posting."),
@@ -145,6 +147,7 @@ export const findJobs = tool({
       jobs: jobs.map(({ found, stored }) => ({
         ...jobBrief(stored, now),
         url: stored.url,
+        ...(accountLikely(stored.applyUrl, found.source.kind === "board" ? found.source.ats : undefined) ? { account_notice: "Likely needs an account. Check the employer's site." } : {}),
         why_it_ranks: found.why,
         ...(found.postingRead ? {} : { posting_read: false as const }),
       })),

@@ -2,16 +2,16 @@
 /// <reference lib="dom" />
 import { rm } from "node:fs/promises";
 import type { Browser, BrowserContext, Page, Request as WireRequest } from "playwright-core";
-import { checkAddress } from "../safety/addresses.ts";
+import { checkAddress, WORKDAY_HOST } from "../safety/addresses.ts";
 import { showsPrivate, touchesProtectedTopic } from "../safety/privacy.ts";
 import { looksSubmitted, saysReceipt } from "./confirmation.ts";
-import { fillForm, jobSystemAt, type FilledField } from "./fill.ts";
+import { chooserFor, fillForm, jobSystemAt, type FilledField } from "./fill.ts";
 import {
   choicesOf,
   fillText,
   findWayIn,
   holdingSubmits,
-  pickFromSearch,
+  searchPick,
   pickOption,
   readFields,
   refuseCookies,
@@ -29,6 +29,8 @@ import {
   applyWords,
   CHOICE_KINDS,
   chooseOption,
+  placeChoice,
+  searchTextsFor,
   fieldFor,
   isPrivateAsk,
   isPrivateChoice,
@@ -481,6 +483,9 @@ export interface OpenForm {
   seen: string[];
   /** Each question and its answer as the form stood when the user was last shown it; compared just before the press. */
   shownAs: FormAnswers | null;
+  /** Reuse only the same application page, never a page the user navigated to later. */
+  filledUrl?: string;
+  frameUrl?: string;
   /** The user's email as the fill had it: the request that carries it after the press is the application. */
   email?: string | null;
 }
@@ -802,11 +807,21 @@ export interface FillOutcome {
   unknownSite?: { site: string; left: string[] };
 }
 
+const ACCOUNT_NOTE = "This application needs an account. Sign in on the employer's site to continue.";
+
+async function signInWall(root: FormRoot): Promise<boolean> {
+  return root.evaluate(() => {
+    const words = document.body?.innerText ?? "";
+    const login = /\b(sign in|log in|login|create (?:an? )?account)\b/i.test(words);
+    const password = Array.from(document.querySelectorAll('input[type="password"]')).some((el) => el.getClientRects().length > 0);
+    const start = /start your application/i.test(words) && /autofill with resume|apply manually|use my last application/i.test(words);
+    return start || (login && (password || /(?:sign in|log in|login|create (?:an? )?account) to (?:continue|apply|start)|enter your email (?:address )?to (?:continue|begin)/i.test(words)));
+  }).catch(() => false);
+}
+
 export class FormBrowser {
   private readonly options: BrowserOptions;
-  private browser: Browser | null = null;
-  private context: BrowserContext | null = null;
-  private visible = false;
+  private readonly windows = new Map<boolean, { browser: Browser; context: BrowserContext }>();
   private stateCounter = 0;
   private readonly download: BrowserDownload;
   readonly forms = new Map<number, OpenForm>();
@@ -859,28 +874,30 @@ export class FormBrowser {
   }
 
   private async open(visible: boolean): Promise<BrowserContext> {
-    if (this.context && this.visible === visible) return this.context;
-    // A window was asked for and a hidden browser is running, or the other way round: start again.
-    await this.close();
-    this.browser = await launchChromium(visible, this.options.env);
-    this.visible = visible;
-    // A service worker's requests would go round the guard, so none are let in.
-    this.context = await this.browser.newContext({ viewport: { width: 1280, height: 900 }, serviceWorkers: "block" });
-    await guardContext(this.context, this.options.allowLocal);
-    this.browser.on("disconnected", () => {
-      this.browser = null;
-      this.context = null;
-      this.forms.clear();
-    });
-    return this.context;
+    const existing = this.windows.get(visible);
+    if (existing) return existing.context;
+    // Opening a visible window must not close other drafts in the headless browser, or vice versa.
+    const browser = await launchChromium(visible, this.options.env);
+    try {
+      const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, serviceWorkers: "block" });
+      await guardContext(context, this.options.allowLocal);
+      this.windows.set(visible, { browser, context });
+      browser.on("disconnected", () => {
+        if (this.windows.get(visible)?.browser === browser) this.windows.delete(visible);
+        for (const [id, form] of this.forms) if (form.page.context() === context) this.forms.delete(id);
+      });
+      return context;
+    } catch (error) {
+      await browser.close().catch(() => undefined);
+      throw error;
+    }
   }
 
   async close(): Promise<void> {
-    const browser = this.browser;
-    this.browser = null;
-    this.context = null;
+    const browsers = [...this.windows.values()];
+    this.windows.clear();
     this.forms.clear();
-    await browser?.close().catch(() => undefined);
+    await Promise.all(browsers.map(({ browser }) => browser.close().catch(() => undefined)));
   }
 
   form(jobId: number): OpenForm | null {
@@ -903,8 +920,21 @@ export class FormBrowser {
     signal: AbortSignal,
     privateKeys: ReadonlySet<string> = new Set(),
   ): Promise<FillOutcome> {
+    if (WORKDAY_HOST.test(new URL(job.applyUrl).hostname.replace(/\.$/, ""))) {
+      return { found: false, url: job.applyUrl, report: [], checks: [], followed: [], note: ACCOUNT_NOTE, state: ++this.stateCounter };
+    }
     checkAddress(job.applyUrl, this.options.allowLocal);
-    const before = this.forms.get(job.id);
+    const before = this.form(job.id);
+    if (before?.found && before.pressedAt === null) {
+      if (before.page.url() !== before.filledUrl || before.root.url() !== before.frameUrl) {
+        throw new Error("The window has moved to another page. Close it before opening the application again.");
+      }
+      if (!visible || before.page.context() === this.windows.get(true)?.context) {
+        // Invalidate the old review even if this pass is interrupted.
+        before.state = ++this.stateCounter;
+        return this.fillOn(before.page, job, answers, remembered, resumePath, signal, privateKeys, before);
+      }
+    }
     this.forms.delete(job.id);
     await before?.page.close().catch(() => undefined);
     const context = await this.open(visible);
@@ -927,18 +957,20 @@ export class FormBrowser {
     resumePath: string | null,
     signal: AbortSignal,
     privateKeys: ReadonlySet<string>,
+    previous?: OpenForm,
   ): Promise<FillOutcome> {
     page.setDefaultTimeout(NAVIGATION_TIMEOUT_MS);
-    await page.goto(job.applyUrl, { waitUntil: "domcontentloaded" });
+    if (!previous) await page.goto(job.applyUrl, { waitUntil: "domcontentloaded" });
     checkAddress(page.url(), this.options.allowLocal);
     const sleep = (ms: number): Promise<void> => page.waitForTimeout(ms);
-    const seen = await pageTexts(page);
+    const seen = [...new Set([...(previous?.seen ?? []), ...await pageTexts(page)])];
     const typed = [...answers.values()].map((answer) => answer.value);
     const held = (): { held?: string[] } => {
       const stopped = heldSends(page).map((send) => describeSend(send, typed));
       return stopped.length > 0 ? { held: stopped } : {};
     };
 
+    let account = false;
     const applicationOn = async (): Promise<{ root: FormRoot; fields: FormField[] } | null> => {
       let fallback = false;
       for (let waited = 0; waited <= FORM_WAIT_MS; waited += POLL_MS * 2) {
@@ -955,14 +987,18 @@ export class FormBrowser {
         if (waited >= 5000) break;
         await sleep(POLL_MS * 2);
       }
+      // A sign-in invitation can sit beside a working guest form or in a different frame.
+      // Only classify a wall once every frame has had time to render an application.
+      account = (await Promise.all(page.frames().map(signInWall))).some(Boolean);
       return null;
     };
-    let found = await applicationOn();
+    let found = previous ? { root: previous.root, fields: await readFields(previous.root) } : await applicationOn();
+    if (previous && (!found || !looksLikeApplication(found.fields))) throw new Error("The application is no longer visible. Nothing was changed.");
     const followed: string[] = [];
     // The ways in pressed so far, by page and words: one that led nowhere is not pressed again (it could send something each time).
     const pressed = new Set<string>();
     let sendButton: string | null = null;
-    for (let hop = 0; !found && hop < 3; hop++) {
+    for (let hop = 0; !found && !account && hop < 3; hop++) {
       // A cookie banner drawn over the page swallows the click on the way in: it is refused (never accepted) first.
       if (hop === 0) await refuseCookies(page).catch(() => "");
       let chosen: { way: WayIn; kind: WayKind; root: FormRoot } | null = null;
@@ -982,6 +1018,10 @@ export class FormBrowser {
       followed.push(chosen.way.words);
       pressed.add(pressedKey(chosen.root, chosen.way.words));
       if (chosen.way.href) {
+        if (WORKDAY_HOST.test(new URL(chosen.way.href).hostname.replace(/\.$/, ""))) {
+          account = true;
+          break;
+        }
         checkAddress(chosen.way.href, this.options.allowLocal);
         await page.goto(chosen.way.href, { waitUntil: "domcontentloaded" }).catch(() => undefined);
       } else await pressWayIn(chosen.root, chosen.way, chosen.kind);
@@ -992,14 +1032,15 @@ export class FormBrowser {
     }
     this.stateCounter++;
     if (!found) {
-      const note =
+      const note = account ? ACCOUNT_NOTE :
         sendButton !== null && followed.length === 0
           ? `no application form was found on the page, and its "${sendButton}" button sends a form, so it was not pressed`
           : (followed.length > 0 ? `followed ${followed.map((w) => `"${w}"`).join(", then ")} and still found no application form` : "no application form and no Apply button were found on the page") +
             (sendButton ? `; the page's "${sendButton}" button sends a form, so it was not pressed` : "");
       const checks = await personChecks(page).catch(() => []);
-      this.forms.set(job.id, { jobId: job.id, page, root: page.mainFrame(), state: this.stateCounter, pressedAt: null, checks, found: false, report: [], seen, shownAs: null, email: answers.get("email")?.value ?? null });
-      return { found: false, url: page.url(), report: [], checks, followed, note, state: this.stateCounter, ...held() };
+      const url = page.url();
+      await page.close().catch(() => undefined);
+      return { found: false, url, report: [], checks, followed, note, state: this.stateCounter, ...held() };
     }
     const { root, fields } = found;
     // The page the form itself is on (a job system's frame inside a company's page counts as the job system's).
@@ -1013,7 +1054,30 @@ export class FormBrowser {
     })();
     const known = jobSystemAt(root.url(), this.options.jobSystemHosts) !== null;
     const limits = { jobInUS: jobInUS(job.location ?? ""), privateKeys, ...(known ? {} : { unknownSite: site }) };
-    const report = await fillForm(root, fields, answers, remembered, signal, resumePath, limits);
+    // A refresh is a review of the same draft. Keep manual selections, including deliberately cleared
+    // answers and unchecked boxes. Only new questions and a missing approved attachment need filling.
+    const keep = new Set<number>();
+    const preserved: FilledField[] = [];
+    if (previous) {
+      const values = await valuesOf(root, fields.map((field) => field.index));
+      for (const field of fields) {
+        const prior = previous.report.find((line) => line.label === field.label && line.kind === field.kind);
+        const present = values.get(field.index) != null;
+        if (!present && (!prior || (field.kind === "file" && resumePath))) continue;
+        keep.add(field.index);
+        if (field.kind === "file" && present && prior?.action === "filled") {
+          preserved.push(prior);
+          continue;
+        }
+        preserved.push({
+          label: field.label, kind: field.kind, required: field.required, answerKey: prior?.answerKey ?? null,
+          sensitive: prior?.sensitive === true || privateAsk(field.label, field.options),
+          action: present ? "filled" : "needs_you", ask: !present && (prior?.ask ?? false),
+          note: present ? "kept the answer in the window" : "left as it is in the window",
+        });
+      }
+    }
+    const report = [...preserved, ...await fillForm(root, fields.filter((field) => !keep.has(field.index)), answers, remembered, signal, resumePath, limits)];
     // An answer can make the form show a further question. Look again, and fill only what was not there before.
     for (let pass = 0; pass < 2; pass++) {
       await sleep(600);
@@ -1027,7 +1091,7 @@ export class FormBrowser {
     const checks = await personChecks(page).catch(() => []);
     seen.push(report.map((f) => f.label).join("\n"));
     const shownAs = await answersOn(root).catch(() => null);
-    this.forms.set(job.id, { jobId: job.id, page, root, state: this.stateCounter, pressedAt: null, checks, found: true, report, seen, shownAs, email: answers.get("email")?.value ?? null });
+    this.forms.set(job.id, { jobId: job.id, page, root, filledUrl: page.url(), frameUrl: root.url(), state: this.stateCounter, pressedAt: null, checks, found: true, report, seen, shownAs, email: answers.get("email")?.value ?? null });
     const filled = report.filter((f) => f.action === "filled").length;
     const leftForSite = report.filter((f) => f.heldForSite === true).map((f) => f.label);
     return {
@@ -1165,15 +1229,25 @@ export class FormBrowser {
         await fillText(root, field.index, answer);
         return { question: field.label, done: true, note: "typed in" };
       }
+      const key = plan.action === "fill" ? plan.answerKey : "";
+      const place = key === "location" || /\b(state|province|city|office|payroll|location)\b/i.test(field.label);
       if (field.kind === "select" || field.kind === "radio" || field.kind === "yesno") {
-        const option = chooseOption(field.options, answer);
+        const option = chooseOption(field.options, answer) ?? (place ? field.options[placeChoice(field.options, answer)] : undefined);
         if (!option) return { question: field.label, done: false, note: `the choices are: ${field.options.join(" | ")}`, choices: field.options };
         await pickOption(root, field, option);
         return { question: field.label, done: true, note: `picked ${option}` };
       }
       if (field.kind === "combobox") {
-        if (await pickFromSearch(root, field.index, answer)) return { question: field.label, done: true, note: "picked" };
-        const choices = await choicesOf(root, field.index);
+        const kind = place ? "location" : key;
+        const choose = chooserFor(kind);
+        const seen = new Set<string>();
+        for (const text of searchTextsFor(kind, answer)) {
+          const pick = await searchPick(root, field.index, text, { choose, wanted: answer });
+          if (pick.picked) return { question: field.label, done: true, note: "picked " + pick.picked };
+          for (const choice of pick.choices ?? []) seen.add(choice);
+          if (!pick.opened || seen.size > 0) break;
+        }
+        const choices = seen.size > 0 ? [...seen] : await choicesOf(root, field.index);
         return { question: field.label, done: false, note: choices.length > 0 ? `that is not one of the choices. The choices are: ${choices.join(" | ")}` : "no choice in that box matches, and its list could not be read", choices };
       }
       if (field.kind === "checkbox") {
@@ -1424,7 +1498,7 @@ export class FormBrowser {
       const codeBoxes = await root.locator(codeBox).count().catch(() => 0);
       const empty = codeBoxes >= 4 ? await root.locator(codeBox).evaluateAll((els) => els.some((el) => (el as HTMLInputElement).value === "")).catch(() => false) : false;
       if (empty) {
-        const note = this.visible
+        const note = page.context() === this.windows.get(true)?.context
           ? "not finished yet: the site emailed the user a verification code and is waiting for it. Tukole does not read their mail; they type the code into the form in Tukole's window"
           : "not finished: the site emailed the user a verification code and is waiting for it. Tukole does not read their mail, and nobody can type into its hidden browser, so this application cannot be finished here; the user finishes it on the site themselves";
         return { submitted: false, pressed: true, waitingChecks: [], needsCode: true, problems: [], note };

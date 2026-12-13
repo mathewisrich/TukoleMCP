@@ -548,3 +548,20 @@ test("a longer choice that only repeats the question is taken, U.S. and sponsors
   assert.equal(chooseOwnOption("authorized_to_work", ["Yes, I am a U.S. citizen", "No"], "Yes", authorized), null);
   assert.equal(chooseOwnOption("requires_sponsorship", ["Yes", "No, I hold a green card"], "No", sponsor), null);
 });
+
+test("payroll choices use whole places and refuse ambiguous or unrelated towns", async () => {
+  const { placeChoice, searchTextsFor } = await import("./match.ts");
+  const options = ["New York City, New York, United States", "New York, United States", "New York Mills, New York, United States"];
+  for (const name of ["ny", "New York", "newyork"]) {
+    assert.equal(searchTextsFor("location", name)[0], "New York");
+    assert.equal(placeChoice(options, name), 1);
+  }
+  for (const name of ["New York, NY", "NYC", "new york city"]) assert.equal(placeChoice(options, name), 0);
+  assert.equal(placeChoice(["New York Mills, New York, United States"], "ny"), -1);
+  assert.equal(placeChoice(["London, Greater London, England, United Kingdom"], "London, UK"), 0);
+  assert.equal(placeChoice(["Toronto, Ontario, Canada"], "Toronto, ON"), 0);
+  assert.equal(placeChoice(["Austin, Texas, United States", "Austin, Minnesota, United States"], "Austin"), -1);
+  assert.equal(placeChoice(["New York City, New York, United States"], "Brooklyn, NY"), -1);
+  assert.equal(placeChoice(["NJ", "NY"], "New York"), 1);
+  assert.equal(placeChoice(["York, PA", "New York, NY"], "York"), 0);
+});

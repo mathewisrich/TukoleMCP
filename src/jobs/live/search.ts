@@ -1,4 +1,4 @@
-import { ATS_NAMES, type AtsKind } from "../ats.ts";
+import { accountLikely, ATS_NAMES, type AtsKind } from "../ats.ts";
 import { guessTokens } from "../board-urls.ts";
 import { BusyError, ChallengedError } from "../feeds/http.ts";
 import type { SearchResult } from "../../web/search.ts";
@@ -640,8 +640,11 @@ class Run {
       if (twin || listed.has(again)) best.delete(key);
       else listed.add(again);
     }
+    const account = (item: Item) => item.source.kind === "board"
+      ? accountLikely(item.url, item.source.ats)
+      : accountLikely(item.source.applyUrl ?? item.url);
     const ranked = [...best.values()].sort(
-      (a, b) => b.score - a.score || (b.item.c.postedAt?.getTime() ?? 0) - (a.item.c.postedAt?.getTime() ?? 0) || a.item.c.title.localeCompare(b.item.c.title),
+      (a, b) => Number(account(a.item)) - Number(account(b.item)) || b.score - a.score || (b.item.c.postedAt?.getTime() ?? 0) - (a.item.c.postedAt?.getTime() ?? 0) || a.item.c.title.localeCompare(b.item.c.title),
     );
     this.stats.matched = ranked.length;
     // At most PER_COMPANY from one company while others have matches; past that, the rest fill the answer in order.

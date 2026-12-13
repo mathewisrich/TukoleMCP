@@ -27,3 +27,14 @@ export const ATS_NAMES: Readonly<Record<AtsKind, string>> = {
   rippling: "Rippling", kula: "Kula", jazzhr: "JazzHR", jobvite: "Jobvite", icims: "iCIMS", oracle: "Oracle", successfactors: "SuccessFactors",
   ukg: "UKG", eightfold: "Eightfold", paylocity: "Paylocity", adp: "ADP", phenom: "Phenom", avature: "Avature", manual: "a link",
 };
+
+/** Search hint only. An employer may offer a guest route, and a redirect can reveal a sign-in later. */
+export function accountLikely(url: string, ats?: AtsKind): boolean {
+  if (ats && ["workday", "icims", "oracle", "successfactors"].includes(ats)) return true;
+  try {
+    const host = new URL(url).hostname.replace(/\.$/, "");
+    return /(^|\.)(myworkdayjobs\.com|myworkdaysite\.com|workday\.com|icims\.com|taleo\.net|successfactors\.(com|eu)|oraclecloud\.com|nvidia\.eightfold\.ai)$/i.test(host);
+  } catch {
+    return false;
+  }
+}

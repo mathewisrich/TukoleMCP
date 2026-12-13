@@ -642,7 +642,10 @@ const STATES: Record<string, string> = { AL: "Alabama", AK: "Alaska", AZ: "Arizo
  */
 export function searchTextsFor(answerKey: string, answer: string): string[] {
   const value = answer.trim();
-  if (answerKey === "location") return [...new Set([value, value.split(",")[0]!.trim()])].filter(Boolean);
+  if (answerKey === "location") {
+    const place = placeQuery(value);
+    return [...new Set([place, place.split(",")[0]!.trim()])].filter(Boolean);
+  }
   if (answerKey === "country") return [...new Set([value, ...countryNames(value).map((n) => (n.length <= 3 ? n.toUpperCase() : n.replace(/\b\w/g, (c) => c.toUpperCase()).replace(/\bOf\b/, "of")))])].filter(Boolean);
   if (answerKey === "degree") return [...new Set([value, value.replace(/'s degree$/i, "").trim(), value.replace(/ degree$/i, "").trim()])].filter(Boolean);
   // School lists word a campus their own way ("University of Texas - Austin"): the name before the campus brings them up.
@@ -693,26 +696,43 @@ export function ownDiallingCode(country: string, location = ""): string | null {
   return STATES[last.toUpperCase()] || names.has(last.toLowerCase()) ? "+1" : null;
 }
 
-/**
- * Which listed place is the user's city: it starts with the city and names the same state,
- * written short or in full. -1 unless exactly one does.
- */
+const PROVINCES: Record<string, string> = {
+  AB: "Alberta", BC: "British Columbia", MB: "Manitoba", NB: "New Brunswick", NL: "Newfoundland and Labrador",
+  NS: "Nova Scotia", NT: "Northwest Territories", NU: "Nunavut", ON: "Ontario", PE: "Prince Edward Island",
+  QC: "Quebec", SK: "Saskatchewan", YT: "Yukon",
+};
+
+function regionName(text: string): string | undefined {
+  const key = text.trim().toUpperCase();
+  return STATES[key] ?? PROVINCES[key] ?? Object.values(STATES).find((name) => name.toUpperCase().replaceAll(" ", "") === key.replaceAll(" ", ""));
+}
+
+function placeQuery(text: string): string {
+  return /^nyc$/i.test(text) ? "New York City" : regionName(text) ?? text;
+}
+
+/** A city must match as a whole, along with every region or country the user named. */
 export function placeChoice(shown: readonly string[], answer: string): number {
-  const [city, region] = answer.split(",").map((part) => part.trim().toLowerCase());
-  if (!city) return -1;
-  const state = region ? [region, (STATES[region.toUpperCase()] ?? "").toLowerCase()].filter(Boolean) : [];
-  const hits = shown.flatMap((text, i) => {
-    const t = text.replace(/\s+/g, " ").trim().toLowerCase();
-    const parts = t.split(",").map((p) => p.trim());
-    return parts[0] === city && (state.length === 0 || parts.slice(1).some((p) => state.includes(p))) ? [i] : [];
+  const parts = (text: string) => withoutAccents(text).toLowerCase().split(",").map((p) => p.trim().replace(/\s+/g, " ")).filter(Boolean);
+  const [first, ...rest] = parts(placeQuery(answer.trim()));
+  if (!first) return -1;
+  const names = (part: string) => countryNames(regionName(part) ?? part);
+  const wanted = rest.map(names);
+  const choices = shown.map(parts);
+  const hits = choices.flatMap(([name, ...regions], i) => {
+    if (!name) return [];
+    const city = name === first || (first === "new york" && name === "new york city" && rest.length > 0);
+    const alias = !regions.length && regionName(name)?.toLowerCase() === first;
+    if (!city && !alias) return [];
+    const matches = wanted.every((variants) => regions.some((r) => names(r).some((n) => variants.includes(n))));
+    return matches ? [i] : [];
   });
-  if (hits.length === 1) return hits[0]!;
-  if (hits.length > 1 || state.length === 0) return -1;
-  // The list has no such city (some forms only list regions): the user's own state is the honest nearest choice.
-  const regions = shown.flatMap((text, i) => {
-    const parts = text.replace(/\s+/g, " ").trim().toLowerCase().split(",").map((p) => p.trim());
-    return state.includes(parts[0]!) && (parts.length === 1 || /united states|usa|^us$/.test(parts[parts.length - 1]!)) ? [i] : [];
-  });
+  if (hits.length !== 0) return hits.length === 1 ? hits[0]! : -1;
+  // A state-only list can take the region in "Austin, TX". Never guess another city.
+  const state = rest[0] && regionName(rest[0]);
+  if (!state || !Object.values(STATES).includes(state) || rest.slice(1).some((p) => !countryNames(p).includes("us"))) return -1;
+  const regions = choices.flatMap(([name, country, extra], i) =>
+    name && regionName(name) === state && !extra && (!country || countryNames(country).includes("us")) ? [i] : []);
   return regions.length === 1 ? regions[0]! : -1;
 }
 

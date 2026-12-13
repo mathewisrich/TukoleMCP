@@ -234,14 +234,15 @@ export async function readFields(page: FormRoot): Promise<FormField[]> {
     };
 
     // A yes-or-no question drawn as two buttons (with a hidden tick box behind them) is one question with two choices.
-    for (const widget of Array.from(document.querySelectorAll("[class*='yesno' i]"))) {
+    for (const widget of Array.from(document.querySelectorAll("[class*='yesno' i], [role='group']:has(> button[aria-pressed])"))) {
       const buttons = Array.from(widget.querySelectorAll(":scope > button, :scope > [role='button']")).filter((b) => /^(yes|no)$/i.test((b.textContent ?? "").trim()));
-      if (buttons.length !== 2 || !visible(widget)) continue;
+      if (buttons.length !== 2 || !visible(widget) || new Set(buttons.map((b) => clean(b.textContent).toLowerCase())).size !== 2) continue;
+      if (widget.matches("[role='group']") && buttons.some((b) => !b.hasAttribute("aria-pressed"))) continue;
       const hidden = widget.querySelector("input");
-      const label = (hidden && questionLabel(hidden)) || questionLabel(widget);
+      const label = document.getElementById(widget.getAttribute("aria-labelledby") ?? "") || (hidden && questionLabel(hidden)) || questionLabel(widget);
       const index = fields.length;
       widget.setAttribute(mark, String(index));
-      fields.push({ index, label: textOf(label), kind: "yesno", required: markedRequired(label), options: buttons.map((b) => clean(b.textContent)) });
+      fields.push({ index, label: textOf(label) || clean(widget.getAttribute("aria-label")), kind: "yesno", required: markedRequired(label) || widget.getAttribute("aria-required") === "true", options: buttons.map((b) => clean(b.textContent)) });
     }
 
     for (const el of controls) {
@@ -648,6 +649,8 @@ async function openBox(root: FormRoot, index: number): Promise<{ typeable: boole
 
 /** What happened in a search-and-pick box. */
 export interface SearchPick {
+  /** Options actually visible for the query, before a failed pick clears the search. */
+  choices?: string[];
   /** The words of the choice that was clicked, or null when none was. */
   picked: string | null;
   /** True when the choice clicked adds the typed words to the list (Kula: Add and select "X"). */
@@ -674,8 +677,8 @@ export async function searchPick(
   const opened = await openBox(root, index);
   if (!opened) return { picked: null, added: false, opened: false };
   let didType = false;
+  let shown: string[] = [];
   try {
-    let shown: string[] = [];
     if (opened.typeable) {
       await box.fill(typed);
       didType = true;
@@ -712,7 +715,7 @@ export async function searchPick(
   } catch {
     if (didType) await box.fill("").catch(() => undefined);
     await box.press("Escape").catch(() => undefined);
-    return { picked: null, added: false, opened: true };
+    return { picked: null, added: false, opened: true, choices: shown.filter((s) => s && !ADD_CHOICE.test(s)).slice(0, 40) };
   }
 }
 
@@ -948,7 +951,7 @@ export async function valuesOf(page: FormRoot, indexes: readonly number[]): Prom
           const t = (text ?? "").replace(/\s+/g, " ").trim();
           return t === "" ? null : t.slice(0, 6000);
         };
-        if (/yesno/i.test(String((el as Element).className))) {
+        if (/yesno/i.test(String((el as Element).className)) || el.matches("[role='group']:has(> button[aria-pressed])")) {
           const pressed = (el as Element).querySelector("[aria-pressed='true'], [aria-checked='true'], [class*='active' i]");
           return [index, pressed ? words(pressed.textContent) : null] as [number, string | null];
         }
