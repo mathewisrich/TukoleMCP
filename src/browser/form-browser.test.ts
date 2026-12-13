@@ -358,6 +358,16 @@ before(async () => {
         <label for="req">Please share your pay requirements</label><input id="req" type="text">
         <label for="fin">Financial expectations</label><input id="fin" type="text">
         <label for="comp">Compensation</label><select id="comp"><option value="">Select...</option><option>$120k - $150k</option><option>I need visa sponsorship</option></select>
+        <label for="cs">Compensation range</label><input id="cs" role="combobox" aria-autocomplete="list" autocomplete="off"><ul id="cs-list" role="listbox" hidden></ul>
+        <script>
+          const cs = document.getElementById("cs"), csList = document.getElementById("cs-list");
+          cs.addEventListener("input", () => {
+            const typed = cs.value.toLowerCase();
+            csList.innerHTML = ["$120k - $150k", "Yes, I need visa sponsorship", "No"].filter((c) => typed && c.toLowerCase().includes(typed)).map((c) => "<li role='option'>" + c + "</li>").join("");
+            csList.hidden = csList.children.length === 0;
+          });
+          csList.addEventListener("click", (e) => { cs.value = e.target.textContent; csList.hidden = true; });
+        </script>
         <label for="mix">Expected salary and visa sponsorship</label><select id="mix"><option value="">Select...</option><option>Yes</option><option>No</option></select>
         <button type="submit">Submit application</button></form></body></html>`
       : null;
@@ -868,6 +878,10 @@ test("pay questions work on choice lists and cover pay requirements & financial 
   const compYes = await call("change_form_answer", { job_id: jobId, question: "Compensation", answer: "sponsorship" });
   assert.notEqual(compYes.ok && compYes.body?.["done"] === true, true, compYes.text);
   assert.equal(await page.inputValue("#comp"), "");
+  // A searchable pay list: "Yes" would land on "Yes, I need visa sponsorship". Refused before any click.
+  const csYes = await call("change_form_answer", { job_id: jobId, question: "Compensation range", answer: "Yes" });
+  assert.notEqual(csYes.ok && csYes.body?.["done"] === true, true, csYes.text);
+  assert.notEqual(await page.inputValue("#cs"), "Yes, I need visa sponsorship");
 
   const mix = await call("change_form_answer", { job_id: jobId, question: "Expected salary and visa sponsorship", answer: "No" });
   assert.equal(mix.ok, false, mix.text);

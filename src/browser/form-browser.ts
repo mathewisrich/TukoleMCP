@@ -1476,10 +1476,26 @@ export class FormBrowser {
       }
       if (field.kind === "combobox") {
         const kind = place ? "location" : key;
-        const choose = chooserFor(kind);
+        const base = chooserFor(kind);
+        // A search list shows its choices only once typed into, so private ones are caught here, before any click: a
+        // pay list that shows one ("Yes, I need visa sponsorship") is mixed and refused, and no list hands one over.
+        let mixed = false;
+        const choose = (shown: readonly string[], wanted: string): number => {
+          if (pay && shown.some((s) => privateAnswer(s))) {
+            mixed = true;
+            return -1;
+          }
+          const at = base(shown, wanted);
+          if (at >= 0 && privateAnswer(shown[at]!)) {
+            mixed = true;
+            return -1;
+          }
+          return at;
+        };
         const seen = new Set<string>();
         for (const text of searchTextsFor(kind, answer)) {
           const pick = await searchPick(root, field.index, text, { choose, wanted: answer });
+          if (mixed) return { question: field.label, done: false, note: PRIVATE_VALUE };
           if (pick.picked) return { question: field.label, done: true, note: "picked " + pick.picked };
           for (const choice of pick.choices ?? []) seen.add(choice);
           if (!pick.opened || seen.size > 0) break;
