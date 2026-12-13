@@ -321,7 +321,7 @@ export const fillApplication = tool({
   name: "fill_application",
   title: "Fill an application form",
   description:
-    "Opens a job's application form in Tukole's own Chromium (headless, or in a window with visible: true), types in the user's saved answers and attaches their approved resume, then stops. " +
+    "Opens a job's application form in Tukole's own browser (no window, or in a window when visible is true), types in the user's saved answers and attaches their approved resume, then stops. " +
     "It never submits. It reports what was filled, which questions need the user, any captcha or \"I am not a robot\" check the user must clear themselves, and the path of a picture of the filled form (the answers to private questions are hidden in it). " +
     `Refused for a third application at one company (Tukole's rule: at most ${MAX_PER_COMPANY}). Answers to work-authorization and personal questions come only from the user's own saved words and are never shown here. ` +
     "Some sites email a verification code once the form is sent. Tukole does not read mail, and nobody can type into the hidden browser, so such an application can be finished only in a window: fill with visible: true and the user types the code there.",

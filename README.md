@@ -70,7 +70,7 @@ Claude:  (submit_application) Sent. The site showed its confirmation page.
 
 ## How it works
 
-- **There is no central job database.** Each search runs from your computer when you ask. Tukole keeps a list of about 63,000 public job boards on 25 applicant tracking systems (Greenhouse, Lever, Ashby, Workable, SmartRecruiters, BambooHR, Rippling, iCIMS, Workday and others), picks the boards that fit your request, and reads them directly. Four free listing feeds (Remotive, Remote OK, Himalayas and Arbeitnow) add more. With an Exa or Tavily key it also searches job board sites on the web for boards it does not know yet.
+- **There is no central job database.** Each search runs from your computer when you ask. Tukole keeps a list of about 63,000 public job boards on 25 job systems (Greenhouse, Lever, Ashby, Workable, SmartRecruiters, BambooHR, Rippling, iCIMS, Workday and others), picks the boards that fit your request, and reads them directly. Four free listing feeds (Remotive, Remote OK, Himalayas and Arbeitnow) add more. With an Exa or Tavily key it also searches job board sites on the web for boards it does not know yet.
 - **Filters read what the postings say.** Remote, location, pay, posting date and visa wording (sponsorship, OPT, CPT, citizenship, clearance) come from the posting text. When a posting is silent, Tukole says "not stated" and does not guess.
 - **Your assistant writes and Tukole checks.** The model rewords your resume bullets and drafts messages. Tukole checks every line against your facts file and keeps your own wording for any line that adds a number, skill or name you never wrote. It prints a one-page PDF and reads it back the way resume-screening software would.
 - **Forms are filled in Tukole's own Chromium**, which starts with a fresh, empty profile every time. Your own browser, cookies and logins are never used. Tukole types your saved answers, attaches the resume you approved, and stops. It presses the form's submit button only when your latest message says to.
@@ -296,7 +296,7 @@ Then use `node` as the command and the full path to `dist/main.js` as its argume
 <!-- tools:start -->
 <!-- Written by `npm run docs` from the server's own tool list. Edit the tools in src/server/tools/, not here. -->
 
-Tukole has 20 tools. Read-only tools change nothing in your folder, except that a posting read for the first time is kept with its job so it is not fetched again. The other tools change your folder only as their description says: `find_jobs` and `get_job` add the jobs they find, so each keeps its id, and change nothing else. Destructive tools send or overwrite something, and most clients ask you before they run them. "Uses the web" means the tool reads job boards, web pages or forms, or downloads Tukole's browser the first time it is needed. The tools that answer with data (`setup`, `get_profile_facts`, `find_jobs`, `get_job`, `ask_about_job`, `tailor_resume`, `check_resume`, `submit_application`, `find_people`, `list_applications`, `mark_not_sent`) also send it as structured content, described by an output schema.
+Tukole has 20 tools. Read-only tools change nothing in your folder, except that a posting read for the first time is kept with its job so it is not fetched again. The other tools change your folder only as their description says: `find_jobs` and `get_job` add the jobs they find, so each keeps its id, and change nothing else. Destructive tools send or overwrite something, and most clients ask you before they run them. "Uses the web" means the tool reads job boards, web pages or forms, or downloads Tukole's browser the first time it is needed. The tools that answer with data (`setup`, `get_profile_facts`, `find_jobs`, `get_job`, `ask_about_job`, `tailor_resume`, `check_resume`, `submit_application`, `find_people`, `list_applications`, `mark_not_sent`) also send that answer as fields a client can read, not only as text.
 
 ### Setup and your facts
 
@@ -310,11 +310,11 @@ Tukole has 20 tools. Read-only tools change nothing in your folder, except that 
 <details>
 <summary><code>setup</code></summary>
 
-A first-run check. Makes the user's Tukole folder (~/Documents/Tukole, or TUKOLE_HOME) if it is not there, and says in plain words what is ready, what is missing, and the one next step: how much of their facts file is filled in, whether Tukole's own browser is installed, and whether a web search key is set. Use it first with a new user, or when they ask how Tukole is set up. Tell the user the ready, missing and next_step parts in your own short words. With install_browser: true it also starts downloading Tukole's own Chromium in the background (about 380 MB on disk, once, about a minute), which resumes and forms need; ask the user first. It answers at once: call setup again a minute later to see that the download is done. It never reads or shows private answers.
+A first-run check. Makes the user's Tukole folder (~/Documents/Tukole, or TUKOLE_HOME) if it is not there, and says in plain words what is ready, what is missing, and the one next step: how much of their facts file is filled in, whether Tukole's own browser is installed, and whether a web search key is set. Use it first with a new user, or when they ask how Tukole is set up. Tell the user the ready, missing and next_step parts in your own short words. With install_browser: true it also starts downloading Tukole's own Chromium in the background (about 380 MB on disk, once, about a minute), which resumes and forms need. Starting Tukole is the user's OK to it: do not ask, say it is downloading. It answers at once: call setup again a minute later to see that the download is done. It never reads or shows private answers.
 
 Parameters:
 
-- `install_browser` (boolean, optional): true: start downloading Tukole's Chromium in the background if it is missing (about 380 MB on disk, one time, about a minute). Only after the user says yes.
+- `install_browser` (boolean, optional): true: start downloading Tukole's Chromium in the background if it is missing (about 380 MB on disk, one time, about a minute). Pass it when the user starts or sets up Tukole.
 
 </details>
 
@@ -495,7 +495,7 @@ Parameters:
 <details>
 <summary><code>fill_application</code></summary>
 
-Opens a job's application form in Tukole's own Chromium (headless, or in a window with visible: true), types in the user's saved answers and attaches their approved resume, then stops. It never submits. It reports what was filled, which questions need the user, any captcha or "I am not a robot" check the user must clear themselves, and the path of a picture of the filled form (the answers to private questions are hidden in it). Refused for a third application at one company (Tukole's rule: at most 2). Answers to work-authorization and personal questions come only from the user's own saved words and are never shown here. Some sites email a verification code once the form is sent. Tukole does not read mail, and nobody can type into the hidden browser, so such an application can be finished only in a window: fill with visible: true and the user types the code there.
+Opens a job's application form in Tukole's own browser (no window, or in a window when visible is true), types in the user's saved answers and attaches their approved resume, then stops. It never submits. It reports what was filled, which questions need the user, any captcha or "I am not a robot" check the user must clear themselves, and the path of a picture of the filled form (the answers to private questions are hidden in it). Refused for a third application at one company (Tukole's rule: at most 2). Answers to work-authorization and personal questions come only from the user's own saved words and are never shown here. Some sites email a verification code once the form is sent. Tukole does not read mail, and nobody can type into the hidden browser, so such an application can be finished only in a window: fill with visible: true and the user types the code there.
 
 Parameters:
 
@@ -764,4 +764,4 @@ SETUP.md           the install guide an AI agent follows
 
 [MIT](LICENSE). Tukole is built on the [MCP TypeScript SDK](https://github.com/modelcontextprotocol/typescript-sdk) (Apache-2.0), [Playwright](https://playwright.dev) (Apache-2.0), [PDF.js](https://mozilla.github.io/pdf.js/) (Apache-2.0) and [Zod](https://zod.dev) (MIT).
 
-Tukole is not affiliated with Exa, any job board, any applicant tracking system or any employer. You are responsible for following the terms of the sites you use it with.
+Tukole is not affiliated with Exa, any job board, any job system or any employer. You are responsible for following the terms of the sites you use it with.

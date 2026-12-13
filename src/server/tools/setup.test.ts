@@ -157,7 +157,7 @@ test("the web search line says where the optional keys go: the extension's setti
   assert.doesNotMatch(extension.body.web_search, /env/);
 
   const config = await setup((await tukole({ extension: false })).client);
-  assert.match(config.body.web_search, /^no key set \(optional: .*; set EXA_API_KEY or TAVILY_API_KEY in the env block of Tukole's entry in your app's MCP config\)$/);
+  assert.match(config.body.web_search, /^no key set \(optional: .*; add EXA_API_KEY or TAVILY_API_KEY in your app's settings for Tukole\)$/);
 
   const keyed = await setup((await tukole({ extension: true, env: { EXA_API_KEY: "test-key" } })).client);
   assert.equal(keyed.body.web_search, "a key is set for Exa");

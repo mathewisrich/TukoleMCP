@@ -102,7 +102,7 @@ export function webSearchLine(searchServices: string[], extension: boolean): str
   if (searchServices.length > 0) return `a key is set for ${searchServices.join(" and ")}`;
   const where = extension
     ? "add it in Claude's Settings > Extensions > Tukole"
-    : "set EXA_API_KEY or TAVILY_API_KEY in the env block of Tukole's entry in your app's MCP config";
+    : "add EXA_API_KEY or TAVILY_API_KEY in your app's settings for Tukole";
   return `no key set (optional: an Exa or Tavily key finds more jobs and the people behind them; ${where})`;
 }
 
