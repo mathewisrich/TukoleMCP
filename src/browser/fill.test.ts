@@ -389,3 +389,36 @@ test("a phone box with maxlength=10 gets digits only instead of being truncated 
     await browser.close();
   }
 });
+
+test("bare saved links get https:// in url inputs so browser validation passes at submit, while plain text inputs stay as saved", { skip: NO_BROWSER }, async () => {
+  const browser = await launchChromium();
+  try {
+    const page = await browser.newPage();
+    await page.route("**/*", (route) => route.abort());
+    await page.setContent(`<form action="https://example.invalid/apply" method="post">
+      <label for="li">LinkedIn Profile</label><input id="li" type="url" required>
+      <label for="web">Website</label><input id="web" type="url">
+      <label for="gh">GitHub</label><input id="gh" type="url">
+      <label for="txt">Portfolio</label><input id="txt" type="text">
+    </form>`);
+    const answers = new Map([
+      ["linkedin", { label: "linkedin", value: "linkedin.com/in/example-invalid" }],
+      ["website", { label: "website", value: "example.invalid" }],
+      ["github", { label: "github", value: "https://github.com/example-invalid" }],
+    ]);
+    const report = await fillForm(page, await readFields(page), answers, new Map());
+    assert.equal(await page.inputValue("#li"), "https://linkedin.com/in/example-invalid");
+    assert.equal(await page.inputValue("#web"), "https://example.invalid");
+    assert.equal(await page.inputValue("#gh"), "https://github.com/example-invalid");
+    assert.equal(await page.inputValue("#txt"), "example.invalid");
+    const valid = await page.evaluate(() => ({
+      li: (document.getElementById("li") as HTMLInputElement).checkValidity(),
+      web: (document.getElementById("web") as HTMLInputElement).checkValidity(),
+      gh: (document.getElementById("gh") as HTMLInputElement).checkValidity(),
+    }));
+    assert.deepEqual(valid, { li: true, web: true, gh: true });
+    assert.equal(report.filter((r) => r.action === "filled").length, 4);
+  } finally {
+    await browser.close();
+  }
+});

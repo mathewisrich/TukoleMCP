@@ -44,6 +44,32 @@ const MULTISTEP_FORM = `<!doctype html><html><head><meta charset="utf-8"><title>
 <script>window.__step = 1;</script>
 </body></html>`;
 
+const MULTISTEP_RESUME_FORM = `<!doctype html><html><head><meta charset="utf-8"><title>Multi-step Resume Apply</title></head><body>
+<h1>Step 1 of 2: Upload</h1>
+<form id="msr" action="/send-multi-resume" method="post" enctype="multipart/form-data">
+  <div id="step1">
+    <div><label for="fn">First Name *</label><input id="fn" name="first_name" required></div>
+    <div><label for="ln">Last Name *</label><input id="ln" name="last_name" required></div>
+    <div><label for="em">Email *</label><input id="em" name="email" type="email" required></div>
+    <div><label for="cv">Resume/CV</label><input id="cv" name="resume" type="file"></div>
+    <button type="button" id="next-btn" onclick="document.getElementById('step1').style.display='none';document.getElementById('step2').style.display='block';">Next</button>
+  </div>
+  <div id="step2" style="display:none">
+    <div><label for="ph">Phone *</label><input id="ph" name="phone" type="tel" required></div>
+    <button type="submit" id="final-submit">Submit application</button>
+  </div>
+</form></body></html>`;
+
+const SINGLE_OPT_RESUME_FORM = `<!doctype html><html><head><meta charset="utf-8"><title>Optional Resume Apply</title></head><body>
+<h1>Apply</h1>
+<form id="opt" action="/send-opt-resume" method="post" enctype="multipart/form-data">
+  <div><label for="fn">First Name *</label><input id="fn" name="first_name" required></div>
+  <div><label for="ln">Last Name *</label><input id="ln" name="last_name" required></div>
+  <div><label for="em">Email *</label><input id="em" name="email" type="email" required></div>
+  <div><label for="cv">Resume/CV</label><input id="cv" name="resume" type="file"></div>
+  <button type="submit">Submit application</button>
+</form></body></html>`;
+
 const NOT_AN_APP = `<!doctype html><html><head><meta charset="utf-8"><title>Newsletter</title></head><body>
 <h1>Stay in touch</h1>
 <form action="/newsletter" method="post">
@@ -75,6 +101,8 @@ before(async () => {
       return;
     }
     if (url.startsWith("/thanks")) return void res.writeHead(200, { "content-type": "text/html" }).end(THANKS);
+    if (url.startsWith("/multi-resume")) return void res.writeHead(200, { "content-type": "text/html" }).end(MULTISTEP_RESUME_FORM);
+    if (url.startsWith("/single-opt-resume")) return void res.writeHead(200, { "content-type": "text/html" }).end(SINGLE_OPT_RESUME_FORM);
     if (url.startsWith("/multi")) return void res.writeHead(200, { "content-type": "text/html" }).end(MULTISTEP_FORM);
     if (url.startsWith("/newsletter")) return void res.writeHead(200, { "content-type": "text/html" }).end(NOT_AN_APP);
     res.writeHead(404).end();
@@ -107,6 +135,9 @@ before(async () => {
     jobs: [
       listing("Multi-Step Role", "/multi", "MultiStep Co"),
       listing("Newsletter Role", "/newsletter", "NotApp Co"),
+      listing("Multi-Step Resume Role", "/multi-resume-1", "StepResume Co"),
+      listing("Emptied Resume Role", "/multi-resume-2", "EmptyResume Co"),
+      listing("Optional Resume Role", "/single-opt-resume", "OptResume Co"),
     ],
     postings: {},
   };
@@ -194,4 +225,106 @@ test("first-fill still rejects a 2-field non-application page", { skip: NO_BROWS
   assert.ok(f.ok, f.text);
   assert.equal(f.body["form_found"], false);
   assert.equal(browser.form(jobId), null);
+});
+
+test("approved resume attached on Step 1 stays reported across Step 1 re-fill, Step 2 re-fill, and tracker resume_sent", { skip: NO_BROWSER, timeout: 120_000 }, async () => {
+  const found = await call("find_jobs", { companies: ["StepResume Co"] });
+  const jobId = found.body["jobs"][0]["id"] as number;
+
+  const pdfPath = path.join(dir, "Tukole", "resumes", `step-resume-${jobId}.pdf`);
+  await mkdir(path.dirname(pdfPath), { recursive: true });
+  await writeFile(pdfPath, "%PDF-1.4 test");
+  const saved = tukole.store.addResume({ jobId, file: pdfPath, preview: null, pages: 1, lines: [], leftOut: [], madeAt: NOW.toISOString() });
+  const appRes = await call("approve_resume", { resume_id: saved.id });
+  assert.ok(appRes.ok, appRes.text);
+
+  // Step 1 fill attaches the approved PDF
+  const f1 = await call("fill_application", { job_id: jobId });
+  assert.ok(f1.ok, f1.text);
+  assert.equal(f1.body["resume_attached"], pdfPath);
+
+  // Re-fill Step 1 keeps the attached resume reported accurately
+  const f1Re = await call("fill_application", { job_id: jobId });
+  assert.ok(f1Re.ok, f1Re.text);
+  assert.equal(f1Re.body["resume_attached"], pdfPath);
+
+  // Advance to Step 2 (no visible file box) and re-fill
+  const page = browser.form(jobId)?.page;
+  assert.ok(page);
+  await page.click("#next-btn");
+  const f2 = await call("fill_application", { job_id: jobId });
+  assert.ok(f2.ok, f2.text);
+  assert.equal(f2.body["resume_attached"], pdfPath, "Step 2 re-fill must carry forward the resume attached on Step 1");
+
+  // Submit on Step 2 and verify tracker records resume_sent
+  const sub = await call("submit_application", { job_ids: [jobId], users_latest_message: "submit" });
+  assert.ok(sub.ok, sub.text);
+  assert.equal(sub.body["results"]?.[0]?.["submitted"], true);
+  const apps = await call("list_applications");
+  const row = (apps.body["applications"] as { job_id: number; resume_sent: string | null }[]).find((a) => a.job_id === jobId);
+  assert.equal(row?.resume_sent, pdfPath, "tracker must record the approved resume PDF that went with the multi-step form");
+});
+
+test("a resume file box emptied by hand on Step 1 before advancing is not reported as attached or sent", { skip: NO_BROWSER, timeout: 120_000 }, async () => {
+  const found = await call("find_jobs", { companies: ["EmptyResume Co"] });
+  const jobId = found.body["jobs"][0]["id"] as number;
+
+  const pdfPath = path.join(dir, "Tukole", "resumes", `empty-resume-${jobId}.pdf`);
+  await mkdir(path.dirname(pdfPath), { recursive: true });
+  await writeFile(pdfPath, "%PDF-1.4 approved");
+  const saved = tukole.store.addResume({ jobId, file: pdfPath, preview: null, pages: 1, lines: [], leftOut: [], madeAt: NOW.toISOString() });
+  const appRes = await call("approve_resume", { resume_id: saved.id });
+  assert.ok(appRes.ok, appRes.text);
+
+  const f1 = await call("fill_application", { job_id: jobId });
+  assert.ok(f1.ok, f1.text);
+  assert.equal(f1.body["resume_attached"], pdfPath);
+
+  // User clears the file input by hand on Step 1, then advances to Step 2 and re-fills
+  const page = browser.form(jobId)?.page;
+  assert.ok(page);
+  await page.setInputFiles("#cv", []);
+  await page.click("#next-btn");
+  const f2 = await call("fill_application", { job_id: jobId });
+  assert.ok(f2.ok, f2.text);
+  assert.notEqual(f2.body["resume_attached"], pdfPath, "emptied file box must not count as attached on Step 2");
+
+  const sub = await call("submit_application", { job_ids: [jobId], users_latest_message: "submit" });
+  assert.ok(sub.ok, sub.text);
+  assert.equal(sub.body["results"]?.[0]?.["submitted"], true);
+  const apps = await call("list_applications");
+  const row = (apps.body["applications"] as { job_id: number; resume_sent: string | null }[]).find((a) => a.job_id === jobId);
+  assert.equal(row?.resume_sent, null, "tracker must record resume_sent: null when user emptied the file box by hand");
+});
+
+test("a resume file box swapped by hand for another file does not count as Tukole's attached resume", { skip: NO_BROWSER, timeout: 120_000 }, async () => {
+  const found = await call("find_jobs", { companies: ["OptResume Co"] });
+  const jobId = found.body["jobs"][0]["id"] as number;
+
+  const pdfPath = path.join(dir, "Tukole", "resumes", `opt-resume-${jobId}.pdf`);
+  const otherPath = path.join(dir, "Tukole", "resumes", "user-own-cv.pdf");
+  await mkdir(path.dirname(pdfPath), { recursive: true });
+  await writeFile(pdfPath, "%PDF-1.4 approved");
+  await writeFile(otherPath, "%PDF-1.4 other");
+  const saved = tukole.store.addResume({ jobId, file: pdfPath, preview: null, pages: 1, lines: [], leftOut: [], madeAt: NOW.toISOString() });
+  const appRes = await call("approve_resume", { resume_id: saved.id });
+  assert.ok(appRes.ok, appRes.text);
+
+  const f1 = await call("fill_application", { job_id: jobId });
+  assert.ok(f1.ok, f1.text);
+  assert.equal(f1.body["resume_attached"], pdfPath);
+
+  const page = browser.form(jobId)?.page;
+  assert.ok(page);
+  await page.setInputFiles("#cv", otherPath);
+  const fSwap = await call("fill_application", { job_id: jobId });
+  assert.ok(fSwap.ok, fSwap.text);
+  assert.notEqual(fSwap.body["resume_attached"], pdfPath, "swapped file must not be reported as Tukole's approved resume");
+
+  const sub = await call("submit_application", { job_ids: [jobId], users_latest_message: "submit" });
+  assert.ok(sub.ok, sub.text);
+  assert.equal(sub.body["results"]?.[0]?.["submitted"], true);
+  const apps = await call("list_applications");
+  const row = (apps.body["applications"] as { job_id: number; resume_sent: string | null }[]).find((a) => a.job_id === jobId);
+  assert.equal(row?.resume_sent, null, "tracker must record resume_sent: null when user replaced Tukole's resume");
 });

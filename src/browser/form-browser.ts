@@ -1,6 +1,7 @@
 // page.evaluate() below runs inside the page, so this file needs the browser's types.
 /// <reference lib="dom" />
 import { rm } from "node:fs/promises";
+import path from "node:path";
 import type { Browser, BrowserContext, Page, Request as WireRequest } from "playwright-core";
 import { checkAddress, WORKDAY_HOST } from "../safety/addresses.ts";
 import { showsPrivate, touchesProtectedTopic } from "../safety/privacy.ts";
@@ -488,6 +489,8 @@ export interface OpenForm {
   frameUrl?: string;
   /** The user's email as the fill had it: the request that carries it after the press is the application. */
   email?: string | null;
+  /** The approved resume file Tukole attached on this open form (carried across re-fills / multi-step pages), or null. */
+  resumeAttached?: string | null;
 }
 
 /**
@@ -787,6 +790,8 @@ export interface SubmitResult {
   needsCode?: boolean;
   /** What the page newly said after the press, for the user to read when it is not confirmed. */
   pageSays?: string[];
+  /** The approved resume file still attached when the submit button was pressed, or null. */
+  resumeSent?: string | null;
 }
 
 export interface FillOutcome {
@@ -798,6 +803,8 @@ export interface FillOutcome {
   followed: string[];
   note: string;
   state: number;
+  /** The approved resume file attached on this open form (including from an earlier step), or null. */
+  resumeAttached?: string | null;
   /** Requests the page tried to send to the form's own site while Tukole filled it, which were stopped ("POST https://…"). */
   held?: string[];
   /**
@@ -808,6 +815,24 @@ export interface FillOutcome {
 }
 
 const ACCOUNT_NOTE = "This application needs an account. Sign in on the employer's site to continue.";
+
+/**
+ * Whether the approved resume file Tukole attached earlier is still on the form: present in any file input
+ * (including a hidden earlier step of a multi-page form), shown by filename after an upload widget cleared the
+ * native input, or unmounted altogether when an SPA moved past the upload step. False when a file input is
+ * still in the DOM and was emptied or swapped for a different file by hand.
+ */
+async function fileStillAttached(root: FormRoot, expectedFile: string): Promise<boolean> {
+  const base = path.basename(expectedFile);
+  return root
+    .evaluate((wanted) => {
+      const inputs = Array.from(document.querySelectorAll('input[type="file"]')) as HTMLInputElement[];
+      if (inputs.length === 0) return true;
+      if (inputs.some((el) => Array.from(el.files ?? []).some((f) => f.name === wanted))) return true;
+      return (document.body?.innerText ?? "").includes(wanted);
+    }, base)
+    .catch(() => false);
+}
 
 async function signInWall(root: FormRoot): Promise<boolean> {
   return root.evaluate(() => {
@@ -1075,7 +1100,8 @@ export class FormBrowser {
         if (!present && !unticked) continue;
         keep.add(field.index);
         if (field.kind === "file" && present && prior?.action === "filled") {
-          preserved.push(prior);
+          const sameFile = !previous.resumeAttached || (await fileStillAttached(root, previous.resumeAttached));
+          preserved.push(sameFile ? prior : { ...prior, note: "kept the answer in the window" });
           continue;
         }
         preserved.push({
@@ -1086,7 +1112,8 @@ export class FormBrowser {
         });
       }
     }
-    const report = [...preserved, ...await fillForm(root, fields.filter((field) => !keep.has(field.index)), answers, remembered, signal, resumePath, limits)];
+    const newlyFilled = await fillForm(root, fields.filter((field) => !keep.has(field.index)), answers, remembered, signal, resumePath, limits);
+    const report = [...preserved, ...newlyFilled];
     // An answer can make the form show a further question. Look again, and fill only what was not there before.
     for (let pass = 0; pass < 2; pass++) {
       await sleep(600);
@@ -1100,11 +1127,18 @@ export class FormBrowser {
     const checks = await personChecks(page).catch(() => []);
     seen.push(report.map((f) => f.label).join("\n"));
     const shownAs = await answersOn(root).catch(() => null);
-    this.forms.set(job.id, { jobId: job.id, page, root, filledUrl: page.url(), frameUrl: root.url(), state: this.stateCounter, pressedAt: null, checks, found: true, report, seen, shownAs, email: answers.get("email")?.value ?? null });
+    const attachedNow = resumePath !== null && newlyFilled.some((f) => f.action === "filled" && /^attached /.test(f.note));
+    let resumeAttached: string | null = null;
+    if (attachedNow) {
+      resumeAttached = resumePath;
+    } else if (previous?.resumeAttached && (await fileStillAttached(root, previous.resumeAttached))) {
+      resumeAttached = previous.resumeAttached;
+    }
+    this.forms.set(job.id, { jobId: job.id, page, root, filledUrl: page.url(), frameUrl: root.url(), state: this.stateCounter, pressedAt: null, checks, found: true, report, seen, shownAs, email: answers.get("email")?.value ?? null, resumeAttached });
     const filled = report.filter((f) => f.action === "filled").length;
     const leftForSite = report.filter((f) => f.heldForSite === true).map((f) => f.label);
     return {
-      found: true, url: page.url(), report, checks, followed, note: `filled ${filled} of ${report.length} questions; nothing was submitted`, state: this.stateCounter, ...held(),
+      found: true, url: page.url(), report, checks, followed, note: `filled ${filled} of ${report.length} questions; nothing was submitted`, state: this.stateCounter, resumeAttached, ...held(),
       ...(known ? {} : { unknownSite: { site, left: leftForSite } }),
     };
   }
@@ -1463,9 +1497,12 @@ export class FormBrowser {
         })
         .catch(() => undefined);
     };
+    const resumeSent = open.resumeAttached && (await fileStillAttached(root, open.resumeAttached)) ? open.resumeAttached : null;
+    open.resumeAttached = resumeSent;
     page.on("request", watch);
     try {
-      return await this.pressAndRead(open, button, writes, { formUrl, saidBefore, wasAt, codeBox, problemsBefore });
+      const outcome = await this.pressAndRead(open, button, writes, { formUrl, saidBefore, wasAt, codeBox, problemsBefore });
+      return { ...outcome, resumeSent };
     } finally {
       page.off("request", watch);
     }

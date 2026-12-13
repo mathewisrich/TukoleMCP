@@ -375,11 +375,11 @@ export const fillApplication = tool({
       optional_questions_left: left.filter((f) => !f.required).map((f) => f.question),
       checks_the_user_must_clear: waiting.map(describeCheck),
       other_checks: out.checks.filter((c) => !waiting.includes(c)).map(describeCheck),
-      resume_attached: !resumePath
-        ? "none: no resume is approved for this job (render_resume_pdf, then approve_resume, then fill again)"
-        : attachedResume(out.report)
-          ? resumePath
-          : "not attached: the form has no file box that took the approved resume; the user attaches it in the form",
+      resume_attached: (() => {
+        const attachedFile = out.resumeAttached !== undefined ? out.resumeAttached : attachedResume(out.report) ? resumePath : null;
+        if (!resumePath && !attachedFile) return "none: no resume is approved for this job (render_resume_pdf, then approve_resume, then fill again)";
+        return attachedFile ?? "not attached: the form has no file box that took the approved resume; the user attaches it in the form";
+      })(),
       picture_of_the_form: picture,
       fields,
       submitted: false,
@@ -574,9 +574,13 @@ export const submitApplication = tool({
         results.push({ job_id: job.id, job: `${job.title} at ${job.company}`, submitted: false, button_pressed: "not known", note: `something went wrong while sending: ${profile ? shareableAbout(why, profile) : shareableText(why)}. Tukole does not press the button again on this form; look at the form before trying again`, in_the_tracker: false });
         continue;
       }
-      // The resume went only if the form's file box took it during the fill.
+      // The resume went only if the form's file box took it during the fill (and still held it at submit).
       const approved = ctx.store.approvedResume(job.id);
-      const attached = approved !== null && attachedResume(ctx.browser.form(job.id)?.report ?? []);
+      const resumeFile = r.resumeSent !== undefined
+        ? r.resumeSent
+        : approved !== null && attachedResume(ctx.browser.form(job.id)?.report ?? [])
+          ? approved.file
+          : null;
       const unconfirmed = !r.submitted && r.pressed && r.problems.length === 0 && !r.needsCode && r.waitingChecks.length === 0;
       // Sent and waiting for the code the site emailed: it counts toward the company's two, so a third is never sent meanwhile.
       const waitingCode = !r.submitted && r.pressed && r.needsCode === true;
@@ -587,7 +591,7 @@ export const submitApplication = tool({
         try {
           ctx.store.addApplication({
             jobId: job.id, company: job.company, title: job.title, url: job.url, appliedAt: ctx.now().toISOString(), how: "submitted by Tukole on the user's word",
-            confirmed: r.submitted, resumeFile: attached ? (approved?.file ?? null) : null, stage: r.submitted ? "applied" : waitingCode ? "waiting for the emailed code" : "sent, not confirmed",
+            confirmed: r.submitted, resumeFile, stage: r.submitted ? "applied" : waitingCode ? "waiting for the emailed code" : "sent, not confirmed",
           });
         } catch (err) {
           unrecorded = err instanceof Error ? (err.message.split("\n")[0] ?? "") : String(err);

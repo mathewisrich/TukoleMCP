@@ -443,6 +443,9 @@ async function fillHeld(
           want = { how: "phone", value: text, code };
           if (text !== answer.value) note = `${answer.label}, with your country's code ${code}`;
         } else {
+          // Browsers reject bare links ("linkedin.com/in/...") in <input type="url"> at submit time.
+          const trimmed = text.trim();
+          if (field.kind === "url" && !/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) && /^[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d+)?(?:[/?#]|$)/i.test(trimmed)) text = `https://${trimmed}`;
           want = typedWant(field, text);
         }
         await typeInto(field, text);
