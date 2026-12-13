@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { z } from "zod";
 import type { FilledField } from "../../browser/fill.ts";
-import { privateAsk, type FormBrowser, type PictureGuard } from "../../browser/form-browser.ts";
+import { privateAsk, WindowMoved, type FormBrowser, type PictureGuard } from "../../browser/form-browser.ts";
 import { isPrivateChoice, isPrivateQuestion, PAY_WORDS, questionKey } from "../../browser/match.ts";
 import { describeCheck, mustClear } from "../../browser/person-check.ts";
 import { companyLimit, MAX_PER_COMPANY } from "../../safety/company-limit.ts";
@@ -342,7 +342,16 @@ export const fillApplication = tool({
     const resumePath = approved && existsSync(approved.file) ? approved.file : null;
     await ctx.browser.ensureChromium((line) => void ctx.progress(line));
     await ctx.progress("opening the form");
-    const out = await ctx.browser.fill(job, profile.answers, remembered, resumePath, visible ?? false, ctx.signal);
+    let out;
+    try {
+      out = await ctx.browser.fill(job, profile.answers, remembered, resumePath, visible ?? false, ctx.signal);
+    } catch (err) {
+      if (err instanceof WindowMoved) {
+        ctx.shown.delete(job.id);
+        throw new Refusal(err.message);
+      }
+      throw err;
+    }
     const now = ctx.now();
     const picture = !out.found ? null : await formPicture(ctx.home.formsDir, `${slug(job.company)}-${job.id}-${stamp(now)}`, (file) => ctx.browser.screenshot(job.id, file, pictureGuard(profile)));
     const fields = privateHeldBack(shareableFields(out.report), out.report, profile);
@@ -353,11 +362,14 @@ export const fillApplication = tool({
     ctx.shown.set(job.id, out.state);
     if (!out.found) {
       return {
-        job: `${job.title} at ${job.company}`, form_found: false, note: out.note, page: out.url, picture_of_the_page: null, picture_note: "The page was closed without saving a picture.", submitted: false,
+        job: `${job.title} at ${job.company}`, form_found: false, note: out.note, page: out.url, picture_of_the_page: null,
+        picture_note: out.alreadySubmitted ? "No picture was saved." : "The page was closed without saving a picture.",
+        submitted: false,
         ...(waiting.length > 0 ? { checks_the_user_must_clear: waiting.map(describeCheck) } : {}),
         ...(out.held ? { sends_stopped_while_filling: out.held } : {}),
-        next:
-          waiting.length > 0
+        next: out.alreadySubmitted
+          ? "Tell the user the page already shows a thank-you or confirmation message (they may have submitted it by hand), so nothing was filled; ask whether to record it as applied with update_application."
+          : waiting.length > 0
             ? "Tell the user the site shows a robot check they must clear themselves (fill again with visible: true to clear it in Tukole's window), or give them the link to apply on the site."
             : "Tell the user the form was not found, and give them the link to apply on the site.",
       };

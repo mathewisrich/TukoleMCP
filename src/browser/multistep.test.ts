@@ -80,7 +80,66 @@ const NOT_AN_APP = `<!doctype html><html><head><meta charset="utf-8"><title>News
 
 const THANKS = `<!doctype html><html><body><h1>Thank you for applying!</h1><p>Your application has been received.</p></body></html>`;
 
+const NAV_STEP1 = `<!doctype html><html><head><meta charset="utf-8"><title>Wizard Step 1</title></head><body>
+<h1>Step 1 of 2: Basics</h1>
+<form action="/nav-step2" method="get">
+  <div><label for="fn">First Name *</label><input id="fn" name="first_name" required></div>
+  <div><label for="ln">Last Name *</label><input id="ln" name="last_name" required></div>
+  <div><label for="em">Email *</label><input id="em" name="email" type="email" required></div>
+  <button type="submit" id="next-nav">Next step</button>
+</form></body></html>`;
+
+const NAV_STEP2 = `<!doctype html><html><head><meta charset="utf-8"><title>Wizard Step 2</title></head><body>
+<h1>Step 2 of 2: Details</h1>
+<form action="/send-nav" method="post">
+  <div><label for="ph">Phone *</label><input id="ph" name="phone" type="tel" required></div>
+  <div><label for="co">Current Company *</label><input id="co" name="company" required></div>
+  <button type="submit" id="sub-nav">Submit application</button>
+</form></body></html>`;
+
+const SPA_PUSH_FORM = `<!doctype html><html><head><meta charset="utf-8"><title>SPA PushState Wizard</title>
+<style>.s{display:none}.s.on{display:block}</style></head><body>
+<h1>SPA Wizard</h1>
+<form action="/send-spa" method="post">
+  <div id="s1" class="s on">
+    <div><label for="fn">First Name *</label><input id="fn" name="first_name" required></div>
+    <div><label for="ln">Last Name *</label><input id="ln" name="last_name" required></div>
+    <div><label for="em">Email *</label><input id="em" name="email" type="email" required></div>
+    <button type="button" id="spa-next">Next</button>
+  </div>
+  <div id="s2" class="s">
+    <div><label for="co">Current Company *</label><input id="co" name="company" required></div>
+    <div><label for="ti">Current Job Title *</label><input id="ti" name="title" required></div>
+    <button type="submit" id="spa-sub">Submit application</button>
+  </div>
+</form>
+<script>
+document.getElementById('spa-next').addEventListener('click', () => {
+  history.pushState({}, '', '/spa-step?step=2');
+  document.getElementById('s1').classList.remove('on');
+  document.getElementById('s2').classList.add('on');
+});
+</script></body></html>`;
+
+const THANKS_WITH_SURVEY = `<!doctype html><html><head><meta charset="utf-8"><title>Application Received</title></head><body>
+<h1>Thank you for applying!</h1>
+<p>Your application has been received.</p>
+<form action="/survey" method="post">
+  <div><label for="em">Email for job alerts</label><input id="em" name="email" type="email" oninput="fetch('/survey-typed',{method:'POST'})"></div>
+  <button type="submit">Subscribe</button>
+</form></body></html>`;
+
+const OTHER_ORIGIN_PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>Other Site</title></head><body>
+<h1>Unrelated Site</h1>
+<form action="/other" method="post">
+  <div><label for="fn">First Name *</label><input id="fn" name="first_name" required></div>
+  <div><label for="em">Email *</label><input id="em" name="email" type="email" required></div>
+  <button type="submit">Submit</button>
+</form></body></html>`;
+
 let site: Server;
+let otherSite: Server;
+let otherBase: string;
 let dir: string;
 let tukole: Tukole;
 let client: Client;
@@ -100,7 +159,11 @@ before(async () => {
       });
       return;
     }
+    if (url.startsWith("/thanks-survey")) return void res.writeHead(200, { "content-type": "text/html" }).end(THANKS_WITH_SURVEY);
     if (url.startsWith("/thanks")) return void res.writeHead(200, { "content-type": "text/html" }).end(THANKS);
+    if (url.startsWith("/nav-step2")) return void res.writeHead(200, { "content-type": "text/html" }).end(NAV_STEP2);
+    if (url.startsWith("/nav-step1")) return void res.writeHead(200, { "content-type": "text/html" }).end(NAV_STEP1);
+    if (url.startsWith("/spa-step")) return void res.writeHead(200, { "content-type": "text/html" }).end(SPA_PUSH_FORM);
     if (url.startsWith("/multi-resume")) return void res.writeHead(200, { "content-type": "text/html" }).end(MULTISTEP_RESUME_FORM);
     if (url.startsWith("/single-opt-resume")) return void res.writeHead(200, { "content-type": "text/html" }).end(SINGLE_OPT_RESUME_FORM);
     if (url.startsWith("/multi")) return void res.writeHead(200, { "content-type": "text/html" }).end(MULTISTEP_FORM);
@@ -109,6 +172,12 @@ before(async () => {
   });
   await new Promise<void>((resolve) => site.listen(0, "127.0.0.1", resolve));
   const base = `http://127.0.0.1:${(site.address() as AddressInfo).port}`;
+
+  otherSite = createServer((_req, res) => {
+    res.writeHead(200, { "content-type": "text/html" }).end(OTHER_ORIGIN_PAGE);
+  });
+  await new Promise<void>((resolve) => otherSite.listen(0, "127.0.0.1", resolve));
+  otherBase = `http://127.0.0.1:${(otherSite.address() as AddressInfo).port}`;
 
   const home = homePaths(path.join(dir, "Tukole"));
   await mkdir(home.dir, { recursive: true });
@@ -138,6 +207,10 @@ before(async () => {
       listing("Multi-Step Resume Role", "/multi-resume-1", "StepResume Co"),
       listing("Emptied Resume Role", "/multi-resume-2", "EmptyResume Co"),
       listing("Optional Resume Role", "/single-opt-resume", "OptResume Co"),
+      listing("Nav Wizard Role", "/nav-step1", "NavWizard Co"),
+      listing("SPA PushState Role", "/spa-step", "SpaPush Co"),
+      listing("Thanks Nav Role", "/nav-step1?case=ty", "ThanksNav Co"),
+      listing("Cross Origin Role", "/nav-step1?case=xo", "CrossOrigin Co"),
     ],
     postings: {},
   };
@@ -159,6 +232,7 @@ after(async () => {
   await client?.close();
   await tukole?.close();
   await new Promise<void>((resolve) => (site ? site.close(() => resolve()) : resolve()));
+  await new Promise<void>((resolve) => (otherSite ? otherSite.close(() => resolve()) : resolve()));
   if (dir) await rm(dir, { recursive: true, force: true });
 });
 
@@ -327,4 +401,111 @@ test("a resume file box swapped by hand for another file does not count as Tukol
   const apps = await call("list_applications");
   const row = (apps.body["applications"] as { job_id: number; resume_sent: string | null }[]).find((a) => a.job_id === jobId);
   assert.equal(row?.resume_sent, null, "tracker must record resume_sent: null when user replaced Tukole's resume");
+});
+
+test("W17a: same-origin multi-page navigation (/nav-step1 -> /nav-step2) fills Step 2 fresh, bumps state, and submits once", { skip: NO_BROWSER, timeout: 120_000 }, async () => {
+  const found = await call("find_jobs", { companies: ["NavWizard Co"] });
+  const jobId = found.body["jobs"][0]["id"] as number;
+
+  const f1 = await call("fill_application", { job_id: jobId });
+  assert.ok(f1.ok, f1.text);
+  const open1 = browser.form(jobId);
+  assert.ok(open1);
+  const state1 = open1.state;
+
+  // User clicks Next -> real page navigation to /nav-step2 on the same origin
+  await open1.page.click("#next-nav");
+  await open1.page.waitForURL("**/nav-step2*");
+
+  const f2 = await call("fill_application", { job_id: jobId });
+  assert.ok(f2.ok, f2.text);
+  assert.equal(f2.body["form_found"], true);
+  const open2 = browser.form(jobId);
+  assert.ok(open2);
+  assert.ok(open2.state > state1, "state must bump so submit requires a fresh review");
+  assert.equal(await open2.page.inputValue("#ph"), "555-555-0100");
+  assert.equal(await open2.page.inputValue("#co"), "Acme Pay");
+
+  const beforePosts = posts.filter((p) => p === "/send-nav").length;
+  const sub = await call("submit_application", { job_ids: [jobId], users_latest_message: "submit" });
+  assert.ok(sub.ok, sub.text);
+  assert.equal(sub.body["results"]?.[0]?.["submitted"], true);
+  assert.equal(posts.filter((p) => p === "/send-nav").length - beforePosts, 1);
+});
+
+test("W17b: same-origin SPA pushState (/spa-step -> /spa-step?step=2) fills Step 2 fresh, bumps state, and submits once", { skip: NO_BROWSER, timeout: 120_000 }, async () => {
+  const found = await call("find_jobs", { companies: ["SpaPush Co"] });
+  const jobId = found.body["jobs"][0]["id"] as number;
+
+  const f1 = await call("fill_application", { job_id: jobId });
+  assert.ok(f1.ok, f1.text);
+  const open1 = browser.form(jobId);
+  assert.ok(open1);
+  const state1 = open1.state;
+
+  await open1.page.click("#spa-next");
+  assert.match(open1.page.url(), /\/spa-step\?step=2$/);
+
+  const f2 = await call("fill_application", { job_id: jobId });
+  assert.ok(f2.ok, f2.text);
+  assert.equal(f2.body["form_found"], true);
+  const open2 = browser.form(jobId);
+  assert.ok(open2);
+  assert.ok(open2.state > state1, "state must bump on SPA step re-fill");
+  assert.equal(await open2.page.inputValue("#co"), "Acme Pay");
+  assert.equal(await open2.page.inputValue("#ti"), "Senior Engineer");
+
+  const beforePosts = posts.filter((p) => p === "/send-spa").length;
+  const sub = await call("submit_application", { job_ids: [jobId], users_latest_message: "submit" });
+  assert.ok(sub.ok, sub.text);
+  assert.equal(sub.body["results"]?.[0]?.["submitted"], true);
+  assert.equal(posts.filter((p) => p === "/send-spa").length - beforePosts, 1);
+});
+
+test("W17 thank-you page: moving to a confirmation page fills nothing and says the user may have sent it by hand", { skip: NO_BROWSER, timeout: 120_000 }, async () => {
+  const found = await call("find_jobs", { companies: ["ThanksNav Co"] });
+  const jobId = found.body["jobs"][0]["id"] as number;
+
+  const f1 = await call("fill_application", { job_id: jobId });
+  assert.ok(f1.ok, f1.text);
+  const open1 = browser.form(jobId);
+  assert.ok(open1);
+
+  const baseOrigin = new URL(open1.page.url()).origin;
+  await open1.page.goto(`${baseOrigin}/thanks-survey`, { waitUntil: "domcontentloaded" });
+
+  const beforeTyped = posts.filter((p) => p === "/survey-typed").length;
+  const f2 = await call("fill_application", { job_id: jobId });
+  assert.ok(f2.ok, f2.text);
+  assert.equal(f2.body["form_found"], false);
+  assert.equal(f2.body["submitted"], false);
+  assert.match(String(f2.body["note"] ?? ""), /thank-you|confirmation/i);
+  assert.match(String(f2.body["note"] ?? ""), /by hand/i);
+  assert.equal(posts.filter((p) => p === "/survey-typed").length, beforeTyped, "must not fill inputs on a confirmation page");
+  assert.equal(browser.form(jobId), null, "stale open form must be dropped");
+});
+
+test("W17 cross-origin move: returns a plain Refusal, drops the stale open form, and a retry opens fresh", { skip: NO_BROWSER, timeout: 120_000 }, async () => {
+  const found = await call("find_jobs", { companies: ["CrossOrigin Co"] });
+  const jobId = found.body["jobs"][0]["id"] as number;
+
+  const f1 = await call("fill_application", { job_id: jobId });
+  assert.ok(f1.ok, f1.text);
+  const open1 = browser.form(jobId);
+  assert.ok(open1);
+
+  // Move the open window to a different origin (different port on 127.0.0.1)
+  await open1.page.goto(`${otherBase}/other`, { waitUntil: "domcontentloaded" });
+
+  const fMoved = await call("fill_application", { job_id: jobId });
+  assert.equal(fMoved.ok, false, "cross-origin move must be refused");
+  assert.doesNotMatch(fMoved.text, /Something went wrong inside Tukole/i, "must be a plain Refusal, not an internal crash");
+  assert.match(fMoved.text, /different website/i);
+  assert.equal(browser.form(jobId), null, "stale open form must be dropped so retries never stay stuck");
+
+  // Retry opens the application fresh on the original site and fills cleanly
+  const fRetry = await call("fill_application", { job_id: jobId });
+  assert.ok(fRetry.ok, fRetry.text);
+  assert.equal(fRetry.body["form_found"], true);
+  assert.equal(fRetry.body["filled"], 3);
 });

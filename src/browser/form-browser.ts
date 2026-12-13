@@ -796,6 +796,8 @@ export interface SubmitResult {
 
 export interface FillOutcome {
   found: boolean;
+  /** True when an open application page moved to a thank-you or confirmation page (e.g. submitted by hand). */
+  alreadySubmitted?: boolean;
   url: string;
   report: FilledField[];
   checks: PersonCheck[];
@@ -812,6 +814,26 @@ export interface FillOutcome {
    * address, work authorization, personal matters, anything the user keeps private) were left for the user.
    */
   unknownSite?: { site: string; left: string[] };
+}
+
+/** Thrown when an open application window moved to a different website, so Tukole drops it and refuses to fill there. */
+export class WindowMoved extends Error {}
+
+/** Whether two addresses share the same origin (scheme, host and port). */
+function sameOrigin(a: string | undefined, b: string | undefined): boolean {
+  if (!a || !b) return false;
+  try {
+    const ua = new URL(a);
+    const ub = new URL(b);
+    return ua.origin !== "null" && ua.origin === ub.origin;
+  } catch {
+    return false;
+  }
+}
+
+/** Whether a frame or page root is no longer attached to the browser. */
+function isDetached(root: FormRoot): boolean {
+  return "isDetached" in root ? root.isDetached() : root.isClosed();
 }
 
 const ACCOUNT_NOTE = "This application needs an account. Sign in on the employer's site to continue.";
@@ -951,13 +973,23 @@ export class FormBrowser {
     checkAddress(job.applyUrl, this.options.allowLocal);
     const before = this.form(job.id);
     if (before?.found && before.pressedAt === null) {
-      if (before.page.url() !== before.filledUrl || before.root.url() !== before.frameUrl) {
-        throw new Error("The window has moved to another page. Close it before opening the application again.");
+      const pageNow = before.page.url();
+      const rootDetached = isDetached(before.root);
+      const rootNow = rootDetached ? "" : before.root.url();
+      const pageSameOrigin = sameOrigin(pageNow, before.filledUrl);
+      const rootSameOrigin = rootDetached || sameOrigin(rootNow, before.frameUrl) || sameOrigin(rootNow, before.filledUrl);
+      if (!pageSameOrigin || !rootSameOrigin) {
+        this.forms.delete(job.id);
+        if (before.page.context() !== this.windows.get(true)?.context) {
+          await before.page.close().catch(() => undefined);
+        }
+        throw new WindowMoved("The window moved to a different website, so Tukole stopped tracking this form. Call fill_application again to open the application fresh.");
       }
       if (!visible || before.page.context() === this.windows.get(true)?.context) {
+        const moved = pageNow !== before.filledUrl || rootDetached || rootNow !== before.frameUrl;
         // Invalidate the old review even if this pass is interrupted.
         before.state = ++this.stateCounter;
-        return this.fillOn(before.page, job, answers, remembered, resumePath, signal, privateKeys, before);
+        return this.fillOn(before.page, job, answers, remembered, resumePath, signal, privateKeys, before, moved);
       }
     }
     this.forms.delete(job.id);
@@ -983,17 +1015,49 @@ export class FormBrowser {
     signal: AbortSignal,
     privateKeys: ReadonlySet<string>,
     previous?: OpenForm,
+    moved = false,
   ): Promise<FillOutcome> {
     page.setDefaultTimeout(NAVIGATION_TIMEOUT_MS);
     if (!previous) await page.goto(job.applyUrl, { waitUntil: "domcontentloaded" });
     checkAddress(page.url(), this.options.allowLocal);
     const sleep = (ms: number): Promise<void> => page.waitForTimeout(ms);
-    const seen = [...new Set([...(previous?.seen ?? []), ...await pageTexts(page)])];
+    const beforeLines = new Set((previous?.seen ?? []).flatMap((t) => lines(t)));
+    const nowTexts = await pageTexts(page);
+    const seen = [...new Set([...(previous?.seen ?? []), ...nowTexts])];
     const typed = [...answers.values()].map((answer) => answer.value);
     const held = (): { held?: string[] } => {
       const stopped = heldSends(page).map((send) => describeSend(send, typed));
       return stopped.length > 0 ? { held: stopped } : {};
     };
+    const confirmedNow = (): boolean => {
+      if (!previous) return false;
+      const newText = nowTexts.flatMap((t) => lines(t)).filter((line) => !beforeLines.has(line)).join("\n");
+      const fromUrl = previous.filledUrl ?? job.applyUrl;
+      return (
+        looksSubmitted(fromUrl, page.url(), newText) ||
+        page.frames().some((f) => (sameOrigin(f.url(), previous.frameUrl) || sameOrigin(f.url(), fromUrl)) && looksSubmitted(previous.frameUrl ?? fromUrl, f.url(), newText))
+      );
+    };
+    const confirmedOutcome = async (): Promise<FillOutcome> => {
+      this.forms.delete(job.id);
+      if (page.context() !== this.windows.get(true)?.context) {
+        await page.close().catch(() => undefined);
+      }
+      return {
+        found: false,
+        alreadySubmitted: true,
+        url: page.url(),
+        report: [],
+        checks: [],
+        followed: [],
+        note: "this page already shows a thank-you or confirmation message, so nothing was filled; the user may have submitted the application by hand",
+        state: ++this.stateCounter,
+        ...held(),
+      };
+    };
+    if (previous && moved && confirmedNow()) {
+      return confirmedOutcome();
+    }
 
     let account = false;
     const applicationOn = async (): Promise<{ root: FormRoot; fields: FormField[] } | null> => {
@@ -1017,9 +1081,40 @@ export class FormBrowser {
       account = (await Promise.all(page.frames().map(signInWall))).some(Boolean);
       return null;
     };
-    let found = previous ? { root: previous.root, fields: await readFields(previous.root).catch(() => []) } : await applicationOn();
-    if (previous && (!found || found.fields.length === 0 || (await signInWall(found.root)))) {
-      throw new Error("The application is no longer visible. Nothing was changed.");
+    const refillStepOn = async (): Promise<{ root: FormRoot; fields: FormField[] } | null> => {
+      const same = (u: string): boolean => sameOrigin(u, previous!.frameUrl) || sameOrigin(u, previous!.filledUrl);
+      const pick = async (): Promise<{ root: FormRoot; fields: FormField[] } | null> => {
+        if (!isDetached(previous!.root) && same(previous!.root.url())) {
+          const fields = await readFields(previous!.root).catch(() => []);
+          if (fields.length > 0 && !(await signInWall(previous!.root))) return { root: previous!.root, fields };
+        }
+        for (const root of page.frames()) {
+          if (root === previous!.root || !same(root.url())) continue;
+          const fields = await readFields(root).catch(() => []);
+          if (fields.length > 0 && !(await signInWall(root))) return { root, fields };
+        }
+        return null;
+      };
+      const first = await pick();
+      if (first || !moved) return first;
+      for (let waited = 0; waited < 2500; waited += POLL_MS * 2) {
+        await sleep(POLL_MS * 2);
+        const got = await pick();
+        if (got) return got;
+      }
+      return null;
+    };
+    let found = previous ? await refillStepOn() : await applicationOn();
+    if (previous && !found) {
+      if (confirmedNow()) return confirmedOutcome();
+      this.forms.delete(job.id);
+      if (page.context() !== this.windows.get(true)?.context) {
+        await page.close().catch(() => undefined);
+      }
+      if ((await Promise.all(page.frames().map(signInWall))).some(Boolean)) {
+        return { found: false, url: page.url(), report: [], checks: [], followed: [], note: ACCOUNT_NOTE, state: ++this.stateCounter, ...held() };
+      }
+      throw new WindowMoved("The application is no longer visible on this page. Call fill_application again to open the application fresh.");
     }
     const followed: string[] = [];
     // The ways in pressed so far, by page and words: one that led nowhere is not pressed again (it could send something each time).
