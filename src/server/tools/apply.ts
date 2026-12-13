@@ -390,7 +390,7 @@ export const fillApplication = tool({
     await ctx.browser.ensureChromium((line) => void ctx.progress(line));
     await ctx.progress("opening the form");
     // A hidden draft cannot be made visible without losing edits, so open visibly from the start.
-    const show = visible ?? (process.platform !== "linux" || !!process.env["DISPLAY"] || !!process.env["WAYLAND_DISPLAY"]);
+    const show = visible ?? (process.env["TUKOLE_HIDE_BROWSER"] !== "1" && (process.platform !== "linux" || !!process.env["DISPLAY"] || !!process.env["WAYLAND_DISPLAY"]));
     let out;
     try {
       out = await ctx.browser.fill(job, profile.answers, remembered, resumePath, show, ctx.signal, profile.privateAnswers);

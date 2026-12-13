@@ -642,6 +642,7 @@ Set these in the `env` block of your client's config. All of them are optional.
 | `TAVILY_API_KEY` | The same, with [Tavily](https://tavily.com). |
 | `TUKOLE_CHROMIUM` | Path to a Chromium to start instead of downloading one. Tukole still gives it a fresh, empty profile. |
 | `TUKOLE_NO_BROWSER_DOWNLOAD` | Set to `1` and Tukole never downloads its browser. |
+| `TUKOLE_HIDE_BROWSER` | Set to `1` and form windows stay hidden unless a fill asks for `visible: true`. The tests set it. |
 | `PLAYWRIGHT_BROWSERS_PATH` | Where the downloaded Chromium is kept. Default: Playwright's own folder, listed under [Your Tukole folder](#your-tukole-folder). |
 
 ```json

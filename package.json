@@ -49,7 +49,7 @@
   "scripts": {
     "build": "rm -rf dist && tsc -p tsconfig.build.json && chmod +x dist/main.js",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "node --test \"src/**/*.test.ts\"",
+    "test": "TUKOLE_HIDE_BROWSER=1 node --test \"src/**/*.test.ts\"",
     "start": "node dist/main.js",
     "dev": "node src/main.ts",
     "smoke": "node scripts/smoke.ts",
