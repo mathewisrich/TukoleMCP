@@ -19,7 +19,7 @@ Every release is listed here, newest first. The format follows [Keep a Changelog
 - Bare links in your facts (such as `linkedin.com/in/name`) get `https://` added when typed into a URL box so the site accepts them at submit; your facts file stays unchanged.
 - Pay questions in a dropdown ("pay requirements", "financial expectations") can be answered with `change_form_answer`. A question that mixes pay with work authorization is still refused.
 - The tracker's `resume_sent` records what was actually attached to the form at submit, across re-fills and multi-step forms. If you empty or swap the resume file in the window, Tukole no longer claims the earlier approved resume was sent.
-- Password and passcode boxes, signatures and initials (including "type your full name below" attestations), alternate or secondary email and phone boxes, and employee-referral questions are now left for you instead of being filled from look-alike facts. Your current title and company go only in the first work-history row, and a job posting marked as closed stops before anything is typed.
+- Password and passcode boxes, signatures and initials (including "type your full name below" attestations), alternate or secondary email and phone boxes, and employee-referral questions are now left for you instead of being filled from look-alike facts. Your current title and company go only in the first work-history row, and a job posting marked as closed, including a closed note inside a question label, stops before anything is typed.
 
 ### Search
 
@@ -44,6 +44,7 @@ Every release is listed here, newest first. The format follows [Keep a Changelog
 - If an open form window moves to a different site, Tukole refuses plainly and drops the stale form so a fresh fill opens the job cleanly instead of getting stuck.
 - Pages showing a DataDome, Cloudflare, PerimeterX or AWS WAF challenge are reported as a check only you can clear in Tukole's window; Tukole never works around them. Background scripts those services load on ordinary pages no longer hold up a normal form.
 - An inline "I am not a robot" or security-code tick box on the form is now reported among the checks you must clear at fill time, as submit already did. Tukole only reads it and never ticks or solves it.
+- A pay answer given in the chat never carries sponsorship, work-authorization or other private words, and a pay list with a private choice (such as "I need visa sponsorship") is refused like any mixed question.
 - Tukole's browser no longer probes your local network, so macOS does not show a prompt asking whether your chat app may find devices on your local network.
 
 ## [0.2.0] - 2026-12-13
