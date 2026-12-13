@@ -532,7 +532,13 @@ test("with no place named, jobs are kept to the user's country, the United State
   assert.equal(makePlan({ query: "financial analyst" }).understood.keptTo, "United States");
   // In the US, or naming no place: kept. A US company's job abroad is not; its job in the US is.
   for (const location of ["Austin, TX", "San Francisco, CA, US", "New York, NY; London, UK", "", "Headquarters", "Remote - Americas"]) assert.equal(v(location), "accept", location);
-  for (const location of ["London, UK", "Toronto, ON, CA", "Bangalore, KA, IN", "Berlin, DE", "Vancouver, BC", "Remote - EMEA"]) assert.equal(v(location), "reject", location);
+  // A word or a county before a state code that is also a country's code leaves it a state.
+  for (const location of ["HQ, Indianapolis, IN", "Fort Wayne, Allen County, IN", "Office, Wilmington, DE", "Tucson, Pima County, AZ", "Hybrid, Baltimore, MD", "Hybrid, New Orleans, LA"]) {
+    assert.equal(v(location), "accept", location);
+  }
+  for (const location of ["London, UK", "Toronto, ON, CA", "Bangalore, KA, IN", "Berlin, DE", "Vancouver, BC", "Remote - EMEA", "Sydney, NSW, AU", "Medellín, Antioquia, CO"]) {
+    assert.equal(v(location), "reject", location);
+  }
   // Remote jobs: open to people in the US.
   assert.equal(v("Remote", {}, true), "accept");
   assert.equal(v("Remote (UK)", {}, true), "reject");

@@ -128,9 +128,11 @@ function isoCountry(code: string, lex: Lexicon): string | null {
 }
 
 /**
- * A country written as its ISO code where a job board puts one: last of three or more parts ("Toronto, ON, CA",
- * "Bangalore, KA, IN"), or after a city of that same country ("Berlin, DE"). Read so, "CA" is not California and "IN"
- * is not Indiana. Each part of a list of places ("New York, NY; Toronto, ON, CA") is read on its own.
+ * A country written as its ISO code where a job board puts one: last, after a short region code ("Toronto, ON, CA",
+ * "Bangalore, KA, IN", "Sydney, NSW, AU"), or after a city of that same country ("Berlin, DE", "Medellín, Antioquia,
+ * CO"). Read so, "CA" there is not California and "IN" not Indiana. A word or a county before a state code leaves it a
+ * state: "Fort Wayne, Allen County, IN" and "Office, Wilmington, DE" are in the US. Each part of a list of places
+ * ("New York, NY; Toronto, ON, CA") is read on its own.
  */
 function isoCodes(location: string, lex: Lexicon, countries: Set<string>): string {
   return location
@@ -142,7 +144,8 @@ function isoCodes(location: string, lex: Lexicon, countries: Set<string>): strin
       const country = isoCountry(last, lex);
       if (!country) return part;
       const city = lex.byCity.get(plainly(pieces[0]!));
-      if (pieces.length >= 3 || city === country) {
+      const afterCode = pieces.length >= 3 && /^[A-Z]{2,3}$/.test(pieces.at(-2)!.trim());
+      if (afterCode || city === country) {
         countries.add(country);
         return pieces.slice(0, -1).join(",");
       }
