@@ -88,10 +88,22 @@ export async function personChecks(page: Page): Promise<PersonCheck[]> {
     // The page that holds a check keeps its answer in a hidden box once the person has cleared it.
     const marks = await frame
       .evaluate(() => {
-        const value = (selector: string): boolean => Array.from(document.querySelectorAll(selector)).some((el) => ((el as HTMLInputElement).value ?? "").trim() !== "");
-        const has = (selector: string): boolean => document.querySelector(selector) !== null;
+        const deepAll = (n: ParentNode, sel: string): Element[] => {
+          const out: Element[] = [];
+          const walk = (node: ParentNode): void => {
+            for (const el of Array.from(node.children)) {
+              if (el.matches(sel)) out.push(el);
+              if (el.shadowRoot) walk(el.shadowRoot);
+              walk(el);
+            }
+          };
+          walk(n);
+          return out;
+        };
+        const value = (selector: string): boolean => deepAll(document, selector).some((el) => ((el as HTMLInputElement).value ?? "").trim() !== "");
+        const has = (selector: string): boolean => deepAll(document, selector).length > 0;
         const shown = (selector: string): boolean =>
-          Array.from(document.querySelectorAll(selector)).some((el) => {
+          deepAll(document, selector).some((el) => {
             const cs = getComputedStyle(el);
             if (cs.display === "none" || cs.visibility === "hidden" || el.hasAttribute("hidden")) return false;
             const rect = el.getBoundingClientRect();

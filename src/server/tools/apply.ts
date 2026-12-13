@@ -375,9 +375,11 @@ export const fillApplication = tool({
           ? "Tell the user the page already shows a thank-you or confirmation message (they may have submitted it by hand), so nothing was filled; ask whether to record it as applied with record_application."
           : out.closed
             ? "Tell the user this job is closed and no longer accepting applications, so nothing was typed."
-            : waitingNotes.length > 0
-              ? "Tell the user the site shows a robot check they must clear themselves (fill again with visible: true to clear it in Tukole's window), or give them the link to apply on the site."
-              : "Tell the user the form was not found, and give them the link to apply on the site.",
+            : out.closedShadow
+              ? "Tell the user parts of this page sit inside a closed shadow root that can't be read, and give them the link to apply on the site."
+              : waitingNotes.length > 0
+                ? "Tell the user the site shows a robot check they must clear themselves (fill again with visible: true to clear it in Tukole's window), or give them the link to apply on the site."
+                : "Tell the user the form was not found, and give them the link to apply on the site.",
       };
     }
     return {
@@ -385,6 +387,7 @@ export const fillApplication = tool({
       form_found: true,
       form_url: out.url,
       ...(out.followed.length > 0 ? { reached_by: out.followed } : {}),
+      ...(out.closedShadow ? { closed_shadow_note: out.note } : {}),
       // What the page tried to send to its own site while Tukole filled it; each was stopped.
       ...(out.held ? { sends_stopped_while_filling: out.held } : {}),
       filled: fields.length - left.length,

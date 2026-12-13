@@ -11,6 +11,7 @@ import {
   choicesOf,
   fillText,
   findWayIn,
+  hasClosedShadowRoot,
   holdingSubmits,
   searchPick,
   pickOption,
@@ -148,10 +149,18 @@ async function pageTexts(page: Page): Promise<string[]> {
       frame
         .evaluate(() => {
           const said: string[] = [];
-          const walker = document.createTreeWalker(document.documentElement, NodeFilter.SHOW_TEXT, {
-            acceptNode: (node) => (node.parentElement?.closest("script, style, noscript") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
-          });
-          for (let node = walker.nextNode(); node; node = walker.nextNode()) said.push(node.textContent ?? "");
+          const walkText = (rootNode: Node): void => {
+            const walker = document.createTreeWalker(rootNode, NodeFilter.SHOW_TEXT, {
+              acceptNode: (node) => (node.parentElement?.closest("script, style, noscript") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+            });
+            for (let node = walker.nextNode(); node; node = walker.nextNode()) said.push(node.textContent ?? "");
+            if ("querySelectorAll" in rootNode) {
+              for (const el of Array.from((rootNode as ParentNode).querySelectorAll("*"))) {
+                if (el.shadowRoot) walkText(el.shadowRoot);
+              }
+            }
+          };
+          walkText(document.documentElement);
           return `${document.body?.innerText ?? ""}\n${said.join("")}`;
         })
         .then((text) => text.slice(0, PAGE_TEXT_CHARS), () => ""),
@@ -177,14 +186,26 @@ interface MarkedWay {
 /** Every way in findWayIn marked on this frame, with its kind. */
 async function markedWays(root: FormRoot): Promise<MarkedWay[]> {
   const rows = await root
-    .evaluate(() =>
-      Array.from(document.querySelectorAll("[data-tukole-way]"), (el) => ({
+    .evaluate(() => {
+      const deepAll = (n: ParentNode, sel: string): Element[] => {
+        const out: Element[] = [];
+        const walk = (node: ParentNode): void => {
+          for (const el of Array.from(node.children)) {
+            if (el.matches(sel)) out.push(el);
+            if (el.shadowRoot) walk(el.shadowRoot);
+            walk(el);
+          }
+        };
+        walk(n);
+        return out;
+      };
+      return deepAll(document, "[data-tukole-way]").map((el) => ({
         mark: el.getAttribute("data-tukole-way") ?? "",
         words: ((el as HTMLElement).innerText || el.getAttribute("aria-label") || (el as HTMLInputElement).value || "").replace(/\s+/g, " ").trim(),
         tab: el.getAttribute("role") === "tab",
         href: el instanceof HTMLAnchorElement && el.hasAttribute("href") ? el.href : null,
-      })),
-    )
+      }));
+    })
     .catch(() => []);
   return rows.map((row) => ({
     mark: row.mark,
@@ -208,9 +229,26 @@ async function buttonOfAForm(root: FormRoot, mark: string): Promise<boolean> {
     .first()
     .evaluate((el) => {
       if (el.getAttribute("role") === "tab") return false;
-      const form = (el as HTMLButtonElement).form ?? el.closest("form");
+      const hostUp = (n: Element | null): Element | null => n?.parentElement ?? ((n?.getRootNode() as ShadowRoot | undefined)?.host ?? null);
+      const closestDeep = (c: Element | null, sel: string): Element | null => {
+        for (let cur = c; cur; cur = hostUp(cur)) if (cur.matches(sel)) return cur;
+        return null;
+      };
+      const deepAll = (n: ParentNode, sel: string): Element[] => {
+        const out: Element[] = [];
+        const walk = (node: ParentNode): void => {
+          for (const ch of Array.from(node.children)) {
+            if (ch.matches(sel)) out.push(ch);
+            if (ch.shadowRoot) walk(ch.shadowRoot);
+            walk(ch);
+          }
+        };
+        walk(n);
+        return out;
+      };
+      const form = (el as HTMLButtonElement).form ?? closestDeep(el, "form");
       if (!form) return false;
-      const asks = Array.from(form.querySelectorAll("input, textarea, select")).filter(
+      const asks = deepAll(form, "input, textarea, select").filter(
         (box) => box.tagName !== "INPUT" || !["hidden", "submit", "button", "image", "reset"].includes((box as HTMLInputElement).type),
       );
       return asks.length >= 2 || asks.some((box) => (box as HTMLInputElement).type === "file");
@@ -250,7 +288,13 @@ async function wayInOn(root: FormRoot, pressed: ReadonlySet<string> = new Set())
     kind === "tab" || way.href !== null ? false : (kind === "button" && (await sendsAForm(root, way.mark))) || (await buttonOfAForm(root, way.mark));
   for (let tries = 0; tries < 3; tries++) {
     // Marks left from an earlier look could name an element that has gone; each look starts clean.
-    await root.evaluate(() => document.querySelectorAll("[data-tukole-way]").forEach((el) => el.removeAttribute("data-tukole-way"))).catch(() => undefined);
+    await root.evaluate(() => {
+      const clear = (n: ParentNode): void => {
+        n.querySelectorAll("[data-tukole-way]").forEach((el) => el.removeAttribute("data-tukole-way"));
+        for (const el of Array.from(n.querySelectorAll("*"))) if (el.shadowRoot) clear(el.shadowRoot);
+      };
+      clear(document);
+    }).catch(() => undefined);
     const best = await findWayIn(root, (words) => (skip(words) ? 0 : applyWords(words))).catch(() => null);
     if (!best) break;
     const marked = await markedWays(root);
@@ -283,7 +327,14 @@ async function pressWayIn(root: FormRoot, way: WayIn, kind: WayKind): Promise<vo
   const opensPage =
     kind === "button" &&
     (await target
-      .evaluate((el) => (el.tagName === "BUTTON" || el.tagName === "INPUT") && ["submit", "image"].includes((el as HTMLButtonElement).type) && ((el as HTMLButtonElement).form ?? el.closest("form")) !== null)
+      .evaluate((el) => {
+        const hostUp = (n: Element | null): Element | null => n?.parentElement ?? ((n?.getRootNode() as ShadowRoot | undefined)?.host ?? null);
+        const closestDeep = (c: Element | null, sel: string): Element | null => {
+          for (let cur = c; cur; cur = hostUp(cur)) if (cur.matches(sel)) return cur;
+          return null;
+        };
+        return (el.tagName === "BUTTON" || el.tagName === "INPUT") && ["submit", "image"].includes((el as HTMLButtonElement).type) && ((el as HTMLButtonElement).form ?? closestDeep(el, "form")) !== null;
+      })
       .catch(() => false));
   if (opensPage) await press();
   else await holdingSubmits(root, press);
@@ -358,9 +409,25 @@ async function privateFields(open: OpenForm, guard: PictureGuard): Promise<{ ind
 async function maskFrame(root: FormRoot, groups: readonly { indexes: number[]; question: string }[], sources: readonly string[]): Promise<{ hidden: number; missed: number }> {
   return root.evaluate(
     ({ groups, sources, field, masked, styleId }) => {
+      const deepAll = (n: ParentNode, sel: string): Element[] => {
+        const out: Element[] = [];
+        const walk = (node: ParentNode): void => {
+          for (const el of Array.from(node.children)) {
+            if (el.matches(sel)) out.push(el);
+            if (el.shadowRoot) walk(el.shadowRoot);
+            walk(el);
+          }
+        };
+        walk(n);
+        return out;
+      };
+      const hostUp = (n: Element | null): Element | null => n?.parentElement ?? ((n?.getRootNode() as ShadowRoot | undefined)?.host ?? null);
       let count = 0;
       let missed = 0;
+      const rootsToStyle = new Set<Document | ShadowRoot>();
       const hide = (el: Element): void => {
+        const rn = el.getRootNode();
+        if (rn instanceof Document || rn instanceof ShadowRoot) rootsToStyle.add(rn);
         if (el.hasAttribute(masked)) return;
         el.setAttribute(masked, "");
         count++;
@@ -377,15 +444,15 @@ async function maskFrame(root: FormRoot, groups: readonly { indexes: number[]; q
           const at = part === "" ? -1 : all.indexOf(part);
           return plain(at < 0 ? all : all.slice(0, at) + " " + all.slice(at + part.length)).includes(question);
         };
-        const fields = Array.from(document.querySelectorAll(`[${field}]`)).filter((one) => own.has(one.getAttribute(field) ?? ""));
+        const fields = deepAll(document, `[${field}]`).filter((one) => own.has(one.getAttribute(field) ?? ""));
         if (fields.length === 0) missed++;
         for (const el of fields) {
           let part: Element = el;
           let asker: Element | null = null;
           for (let depth = 0; depth < 8; depth++) {
-            const parent = part.parentElement;
+            const parent = hostUp(part);
             if (!parent || parent === document.body || parent === document.documentElement || parent.tagName === "FORM") break;
-            if (Array.from(parent.querySelectorAll(`[${field}]`)).some((other) => !own.has(other.getAttribute(field) ?? ""))) break;
+            if (deepAll(parent, `[${field}]`).some((other) => !own.has(other.getAttribute(field) ?? ""))) break;
             if (asksIt(parent, part)) {
               asker = parent;
               break;
@@ -408,24 +475,36 @@ async function maskFrame(root: FormRoot, groups: readonly { indexes: number[]; q
       // words on the page that show one (a styled list's chosen value, a summary), but not a question's label.
       if (sources.length > 0) {
         const re = new RegExp(`(?<![\\p{L}\\p{N}])(?:${sources.join("|")})(?![\\p{L}\\p{N}])`, "iu");
-        for (const box of Array.from(document.querySelectorAll("input, textarea, select"))) {
+        for (const box of deepAll(document, "input, textarea, select")) {
           const shown = box instanceof HTMLSelectElement ? (box.selectedOptions[0]?.textContent ?? "") : ((box as HTMLInputElement).value ?? "");
           if (re.test(shown)) hide(box);
         }
-        const walker = document.createTreeWalker(document.body ?? document.documentElement, NodeFilter.SHOW_TEXT);
-        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-          const host = node.parentElement;
-          if (!host || host.closest(`label, legend, option, script, style, noscript, template, [${masked}]`)) continue;
-          // Words loose in a large block (the page, a block holding fields) are not hidden with all of that block.
-          if (host === document.body || host === document.documentElement || host.querySelector("input, select, textarea")) continue;
-          if (re.test(node.textContent ?? "")) hide(host);
-        }
+        const scanText = (rootNode: Node): void => {
+          const walker = document.createTreeWalker(rootNode, NodeFilter.SHOW_TEXT);
+          for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+            const host = node.parentElement;
+            if (!host || host.closest(`label, legend, option, script, style, noscript, template, [${masked}]`)) continue;
+            // Words loose in a large block (the page, a block holding fields) are not hidden with all of that block.
+            if (host === document.body || host === document.documentElement || deepAll(host, "input, select, textarea").length > 0) continue;
+            if (re.test(node.textContent ?? "")) hide(host);
+          }
+          if ("querySelectorAll" in rootNode) {
+            for (const el of Array.from((rootNode as ParentNode).querySelectorAll("*"))) {
+              if (el.shadowRoot) scanText(el.shadowRoot);
+            }
+          }
+        };
+        scanText(document.body ?? document.documentElement);
       }
-      if (count > 0 && !document.getElementById(styleId)) {
-        const style = document.createElement("style");
-        style.id = styleId;
-        style.textContent = `[${masked}], [${masked}] * { visibility: hidden !important; }`;
-        (document.head ?? document.documentElement).appendChild(style);
+      if (count > 0) {
+        if (!document.getElementById(styleId)) rootsToStyle.add(document);
+        for (const rn of rootsToStyle) {
+          if (rn instanceof Document ? rn.getElementById(styleId) : rn.getElementById(styleId)) continue;
+          const style = document.createElement("style");
+          style.id = styleId;
+          style.textContent = `[${masked}], [${masked}] * { visibility: hidden !important; }`;
+          (rn instanceof Document ? (rn.head ?? rn.documentElement) : rn).appendChild(style);
+        }
       }
       return { hidden: count, missed };
     },
@@ -440,8 +519,12 @@ async function unmaskPage(page: Page): Promise<void> {
       frame
         .evaluate(
           ({ masked, styleId }) => {
-            document.querySelectorAll(`[${masked}]`).forEach((el) => el.removeAttribute(masked));
-            document.getElementById(styleId)?.remove();
+            const clear = (n: ParentNode): void => {
+              n.querySelectorAll(`[${masked}]`).forEach((el) => el.removeAttribute(masked));
+              n.querySelector(`#${CSS.escape(styleId)}`)?.remove();
+              for (const el of Array.from(n.querySelectorAll("*"))) if (el.shadowRoot) clear(el.shadowRoot);
+            };
+            clear(document);
           },
           { masked: MASKED, styleId: MASK_STYLE },
         )
@@ -645,13 +728,26 @@ function errorClass(token: string): boolean {
 async function problemsOn(root: FormRoot): Promise<string[]> {
   const found = await root
     .evaluate(() => {
+      const deepAll = (n: ParentNode, sel: string): Element[] => {
+        const out: Element[] = [];
+        const walk = (node: ParentNode): void => {
+          for (const el of Array.from(node.children)) {
+            if (el.matches(sel)) out.push(el);
+            if (el.shadowRoot) walk(el.shadowRoot);
+            walk(el);
+          }
+        };
+        walk(n);
+        return out;
+      };
       const texts: [string, boolean, string[]][] = [];
-      for (const el of document.querySelectorAll('[role="alert"], [role="status"], [aria-live], [aria-invalid="true"], [class*="error" i], [class*="invalid" i], [class*="danger" i]')) {
+      for (const el of deepAll(document, '[role="alert"], [role="status"], [aria-live], [aria-invalid="true"], [class*="error" i], [class*="invalid" i], [class*="danger" i]')) {
         // Only what shows: a hidden error template ("Please fill in this field") says nothing about this press.
         const check = (el as Element & { checkVisibility?: (options?: Record<string, boolean>) => boolean }).checkVisibility;
         if (typeof check === "function" ? !check.call(el, { visibilityProperty: true, checkVisibilityCSS: true }) : el.getClientRects().length === 0) continue;
         const invalid = el.getAttribute("aria-invalid") === "true";
-        const label = invalid ? (el.getAttribute("aria-label") ?? document.querySelector(`label[for="${el.id}"]`)?.textContent ?? "") : "";
+        const localRoot = el.getRootNode() as Document | ShadowRoot;
+        const label = invalid ? (el.getAttribute("aria-label") ?? (el.id ? (localRoot.querySelector?.(`label[for="${CSS.escape(el.id)}"]`)?.textContent ?? document.querySelector(`label[for="${CSS.escape(el.id)}"]`)?.textContent) : "") ?? "") : "";
         const text = (invalid ? `not answered: ${label}` : ((el as HTMLElement).innerText ?? "")).replace(/\s+/g, " ").trim();
         const classes = String((el as HTMLElement).getAttribute("class") ?? "").split(/\s+/);
         if (text.length > 3 && text.length < 240) texts.push([text, invalid, classes]);
@@ -802,6 +898,8 @@ export interface FillOutcome {
   alreadySubmitted?: boolean;
   /** True when the page marks this job as closed / no longer accepting applications, so nothing was typed. */
   closed?: boolean;
+  /** True when parts of the page live inside a closed shadow root that Tukole cannot read. */
+  closedShadow?: boolean;
   url: string;
   report: FilledField[];
   checks: PersonCheck[];
@@ -905,7 +1003,24 @@ export function looksClosed(text: string): boolean {
 /** Checks visible body text (innerText skips display:none / visibility:hidden templates) on every frame. */
 async function closedPosting(page: Page): Promise<boolean> {
   const texts = await Promise.all(
-    page.frames().map((frame) => frame.evaluate(() => document.body?.innerText ?? "").catch(() => "")),
+    page.frames().map((frame) =>
+      frame
+        .evaluate(() => {
+          const parts: string[] = [];
+          const walk = (rootNode: ParentNode): void => {
+            for (const el of Array.from(rootNode.querySelectorAll("*"))) {
+              if (el.shadowRoot) {
+                parts.push(Array.from(el.shadowRoot.children).map((c) => (c as HTMLElement).innerText ?? c.textContent ?? "").join("\n"));
+                walk(el.shadowRoot);
+              }
+            }
+          };
+          parts.push(document.body?.innerText ?? "");
+          walk(document);
+          return parts.join("\n");
+        })
+        .catch(() => ""),
+    ),
   );
   return texts.some((t) => looksClosed(t));
 }
@@ -920,10 +1035,22 @@ async function fileStillAttached(root: FormRoot, expectedFile: string): Promise<
   const base = path.basename(expectedFile);
   return root
     .evaluate((wanted) => {
-      const inputs = Array.from(document.querySelectorAll('input[type="file"]')) as HTMLInputElement[];
+      const inputs: HTMLInputElement[] = [];
+      const texts: string[] = [document.body?.innerText ?? ""];
+      const walk = (n: ParentNode): void => {
+        for (const el of Array.from(n.children)) {
+          if (el instanceof HTMLInputElement && el.type === "file") inputs.push(el);
+          if (el.shadowRoot) {
+            texts.push((el.shadowRoot.textContent ?? ""));
+            walk(el.shadowRoot);
+          }
+          walk(el);
+        }
+      };
+      walk(document);
       if (inputs.length === 0) return true;
       if (inputs.some((el) => Array.from(el.files ?? []).some((f) => f.name === wanted))) return true;
-      return (document.body?.innerText ?? "").includes(wanted);
+      return texts.some((t) => t.includes(wanted));
     }, base)
     .catch(() => false);
 }
@@ -932,7 +1059,12 @@ async function signInWall(root: FormRoot): Promise<boolean> {
   return root.evaluate(() => {
     const words = document.body?.innerText ?? "";
     const login = /\b(sign in|log in|login|create (?:an? )?account)\b/i.test(words);
-    const password = Array.from(document.querySelectorAll('input[type="password"]')).some((el) => el.getClientRects().length > 0);
+    const hasPw = (n: ParentNode): boolean => {
+      if (Array.from(n.querySelectorAll('input[type="password"]')).some((el) => el.getClientRects().length > 0)) return true;
+      for (const el of Array.from(n.querySelectorAll("*"))) if (el.shadowRoot && hasPw(el.shadowRoot)) return true;
+      return false;
+    };
+    const password = hasPw(document);
     const start = /start your application/i.test(words) && /autofill with resume|apply manually|use my last application/i.test(words);
     return start || (login && (password || /(?:sign in|log in|login|create (?:an? )?account) to (?:continue|apply|start)|enter your email (?:address )?to (?:continue|begin)/i.test(words)));
   }).catch(() => false);
@@ -1249,19 +1381,23 @@ export class FormBrowser {
     if (!found) {
       const checks = await personChecks(page).catch(() => []);
       const waiting = mustClear(checks);
+      const closedShadow = await hasClosedShadowRoot(page).catch(() => false);
       const note = account
         ? ACCOUNT_NOTE
         : waiting.length > 0
           ? "the site shows a robot check that only you can clear; fill again with visible: true to clear it in Tukole's window"
-          : sendButton !== null && followed.length === 0
-            ? `no application form was found on the page, and its "${sendButton}" button sends a form, so it was not pressed`
-            : (followed.length > 0 ? `followed ${followed.map((w) => `"${w}"`).join(", then ")} and still found no application form` : "no application form and no Apply button were found on the page") +
-              (sendButton ? `; the page's "${sendButton}" button sends a form, so it was not pressed` : "");
+          : closedShadow
+            ? `${followed.length > 0 ? `followed ${followed.map((w) => `"${w}"`).join(", then ")} and hit ` : ""}parts of this page inside a closed shadow root that can't be read, so no application form could be found`
+            : sendButton !== null && followed.length === 0
+              ? `no application form was found on the page, and its "${sendButton}" button sends a form, so it was not pressed`
+              : (followed.length > 0 ? `followed ${followed.map((w) => `"${w}"`).join(", then ")} and still found no application form` : "no application form and no Apply button were found on the page") +
+                (sendButton ? `; the page's "${sendButton}" button sends a form, so it was not pressed` : "");
       const url = page.url();
       await page.close().catch(() => undefined);
-      return { found: false, url, report: [], checks, followed, note, state: this.stateCounter, ...held() };
+      return { found: false, ...(closedShadow ? { closedShadow: true } : {}), url, report: [], checks, followed, note, state: this.stateCounter, ...held() };
     }
     const { root, fields } = found;
+    const closedShadow = await hasClosedShadowRoot(root).catch(() => false);
     // The page the form itself is on (a job system's frame inside a company's page counts as the job system's).
     // Elsewhere the user's address and private answers are left: any page can read a box as it is filled.
     const site = (() => {
@@ -1332,8 +1468,10 @@ export class FormBrowser {
     this.forms.set(job.id, { jobId: job.id, page, root, filledUrl: page.url(), frameUrl: root.url(), state: this.stateCounter, pressedAt: null, checks, found: true, report, seen, shownAs, email: answers.get("email")?.value ?? null, resumeAttached });
     const filled = report.filter((f) => f.action === "filled").length;
     const leftForSite = report.filter((f) => f.heldForSite === true).map((f) => f.label);
+    const baseNote = `filled ${filled} of ${report.length} questions; nothing was submitted`;
+    const note = closedShadow ? `${baseNote}; some parts of this page are inside a closed shadow root that can't be read` : baseNote;
     return {
-      found: true, url: page.url(), report, checks, ...(personBoxes.length > 0 ? { personBoxes } : {}), followed, note: `filled ${filled} of ${report.length} questions; nothing was submitted`, state: this.stateCounter, resumeAttached, ...held(),
+      found: true, url: page.url(), report, checks, ...(personBoxes.length > 0 ? { personBoxes } : {}), ...(closedShadow ? { closedShadow: true } : {}), followed, note, state: this.stateCounter, resumeAttached, ...held(),
       ...(known ? {} : { unknownSite: { site, left: leftForSite } }),
     };
     } finally {
@@ -1382,7 +1520,20 @@ export class FormBrowser {
       const still = await Promise.all(
         hidden.map(({ frame }) =>
           frame
-            .evaluate(({ masked, styleId }) => (document.getElementById(styleId) ? document.querySelectorAll(`[${masked}]`).length : 0), { masked: MASKED, styleId: MASK_STYLE })
+            .evaluate(({ masked, styleId }) => {
+              let count = 0;
+              const checkRoot = (n: Document | ShadowRoot): boolean => {
+                const els = n.querySelectorAll(`[${masked}]`);
+                count += els.length;
+                if (els.length > 0 && !n.getElementById(styleId)) return false;
+                for (const el of Array.from(n.querySelectorAll("*"))) {
+                  if (el.shadowRoot && !checkRoot(el.shadowRoot)) return false;
+                }
+                return true;
+              };
+              if (!document.getElementById(styleId)) return 0;
+              return checkRoot(document) ? count : 0;
+            }, { masked: MASKED, styleId: MASK_STYLE })
             .catch(() => 0),
         ),
       );
@@ -1627,15 +1778,39 @@ export class FormBrowser {
     }
     // One-letter boxes the form had before the press (a PIN, a date written in boxes) are not a code page.
     const OWN_BOX = "data-tukole-own-box";
-    await root.evaluate((mark) => document.querySelectorAll("input[maxlength='1']").forEach((el) => el.setAttribute(mark, "")), OWN_BOX).catch(() => undefined);
+    await root.evaluate((mark) => {
+      const markAll = (n: ParentNode): void => {
+        n.querySelectorAll("input[maxlength='1']").forEach((el) => el.setAttribute(mark, ""));
+        for (const el of Array.from(n.querySelectorAll("*"))) if (el.shadowRoot) markAll(el.shadowRoot);
+      };
+      markAll(document);
+    }, OWN_BOX).catch(() => undefined);
     const codeBox = `input[maxlength='1']:not([${OWN_BOX}]):visible`;
     // The browser's own check of the boxes ("a URL", "an email") stops a send before it leaves; find that first.
     const invalid = await button
       .first()
       .evaluate((b) => {
-        const form = (b as HTMLButtonElement).form ?? b.closest("form");
+        const hostUp = (n: Element | null): Element | null => n?.parentElement ?? ((n?.getRootNode() as ShadowRoot | undefined)?.host ?? null);
+        const closestDeep = (c: Element | null, sel: string): Element | null => {
+          for (let cur = c; cur; cur = hostUp(cur)) if (cur.matches(sel)) return cur;
+          return null;
+        };
+        const deepAll = (n: ParentNode, sel: string): Element[] => {
+          const out: Element[] = [];
+          const walk = (node: ParentNode): void => {
+            for (const ch of Array.from(node.children)) {
+              if (ch.matches(sel)) out.push(ch);
+              if (ch.shadowRoot) walk(ch.shadowRoot);
+              walk(ch);
+            }
+          };
+          walk(n);
+          return out;
+        };
+        const form = ((b as HTMLButtonElement).form ?? closestDeep(b, "form")) as HTMLFormElement | null;
         if (!form || form.noValidate || (b as HTMLButtonElement).formNoValidate) return [] as string[];
-        return Array.from(form.elements)
+        const controls = [...new Set<Element>([...Array.from(form.elements), ...deepAll(form, "input, select, textarea")])];
+        return controls
           .filter((el) => "checkValidity" in el && !(el as HTMLInputElement).checkValidity())
           .map((el) => {
             const box = el as HTMLInputElement;
@@ -1670,9 +1845,15 @@ export class FormBrowser {
     const target = await button
       .first()
       .evaluate((b) => {
+        const hostUp = (n: Element | null): Element | null => n?.parentElement ?? ((n?.getRootNode() as ShadowRoot | undefined)?.host ?? null);
+        const closestDeep = (c: Element | null, sel: string): Element | null => {
+          for (let cur = c; cur; cur = hostUp(cur)) if (cur.matches(sel)) return cur;
+          return null;
+        };
         const el = b as HTMLButtonElement;
-        const raw = el.getAttribute("formaction") ?? el.form?.getAttribute("action") ?? null;
-        if (raw === null) return el.form ? document.URL : null;
+        const form = (el.form ?? closestDeep(el, "form")) as HTMLFormElement | null;
+        const raw = el.getAttribute("formaction") ?? form?.getAttribute("action") ?? null;
+        if (raw === null) return form ? document.URL : null;
         return new URL(raw, document.baseURI).href;
       })
       .catch(() => null);

@@ -35,6 +35,34 @@ export async function readFields(page: FormRoot): Promise<FormField[]> {
 
     // Words a person can read: an svg's fallback text ("SVGs not supported by this browser.") is not part of a label.
     const skipped = (node: Node): boolean => !!node.parentElement?.closest("svg, script, style, noscript");
+    const hostUp = (n: Element | null): Element | null => n?.parentElement ?? ((n?.getRootNode() as ShadowRoot | undefined)?.host ?? null);
+    const closestDeep = (el: Element | null, sel: string): Element | null => {
+      for (let c = el; c; c = hostUp(c)) if (c.matches(sel)) return c;
+      return null;
+    };
+    const deepAll = (root: ParentNode, sel: string): Element[] => {
+      const out: Element[] = [];
+      const walk = (n: ParentNode): void => {
+        for (const el of Array.from(n.children)) {
+          if (el.matches(sel)) out.push(el);
+          if (el.shadowRoot) walk(el.shadowRoot);
+          walk(el);
+        }
+      };
+      walk(root);
+      return out;
+    };
+    const containsDeep = (outer: Element, inner: Element): boolean => {
+      for (let c: Element | null = inner; c; c = hostUp(c)) if (c === outer) return true;
+      return false;
+    };
+    const byIdDeep = (el: Element, id: string): HTMLElement | null => {
+      for (let r: Node | null = el.getRootNode(); r; r = r instanceof ShadowRoot ? r.host.getRootNode() : null) {
+        const hit = (r as Document | ShadowRoot).getElementById?.(id) as HTMLElement | null | undefined;
+        if (hit) return hit;
+      }
+      return document.getElementById(id);
+    };
     const textOf = (el: Element | null | undefined): string => {
       if (!el) return "";
       let out = "";
@@ -45,7 +73,7 @@ export async function readFields(page: FormRoot): Promise<FormField[]> {
 
     // A label that wraps its field often wraps help text too; the question is its first piece of text.
     const labelText = (label: Element): string => {
-      if (!label.querySelector("input, textarea, select")) return textOf(label);
+      if (deepAll(label, "input, textarea, select").length === 0) return textOf(label);
       const walker = document.createTreeWalker(label, NodeFilter.SHOW_TEXT);
       for (let node = walker.nextNode(); node; node = walker.nextNode()) {
         if (!skipped(node) && clean(node.textContent)) return clean(node.textContent);
@@ -55,9 +83,9 @@ export async function readFields(page: FormRoot): Promise<FormField[]> {
 
     // The words of the elements an aria-labelledby names. When some of them are the question's own label
     // (an id ending in -label or _label), those alone: the others are help text ("Total 0 file selected").
-    const byIds = (ids: string | null | undefined): string => {
+    const byIds = (el: Element, ids: string | null | undefined): string => {
       if (!ids) return "";
-      const parts = ids.split(/\s+/).map((id) => document.getElementById(id)).filter((p): p is HTMLElement => p !== null);
+      const parts = ids.split(/\s+/).map((id) => byIdDeep(el, id)).filter((p): p is HTMLElement => p !== null);
       const own = parts.filter((p) => /[-_]label$/i.test(p.id));
       return clean((own.length > 0 ? own : parts).map((p) => textOf(p)).join(" "));
     };
@@ -68,24 +96,24 @@ export async function readFields(page: FormRoot): Promise<FormField[]> {
       node.tagName !== "FORM" &&
       node.tagName !== "MAIN" &&
       node.tagName !== "BODY" &&
-      node.querySelectorAll("input:not([type='hidden']):not([aria-hidden='true']), select, textarea, [role='combobox']:not(input)").length <= 1;
+      deepAll(node, "input:not([type='hidden']):not([aria-hidden='true']), select, textarea, [role='combobox']:not(input)").length <= 1;
 
     // A file box is often labelled by its button ("Attach", "Upload"), with what it is for ("Resume/CV",
     // "Cover Letter") written on the group around it. Two boxes both called "Attach" cannot be told apart.
     const BUTTON_WORD = /^((attach|upload|choose|browse|select|add)( an?)?( new)?( files?)?s?|enter manually|dropbox|google drive|paste|drop or select\b.*|drag and drop\b.*|click to upload\b.*)$/i;
     const fileHeading = (el: Element): string => {
-      const wrapped = byIds(el.closest("label")?.getAttribute("aria-labelledby"));
+      const wrapped = byIds(el, closestDeep(el, "label")?.getAttribute("aria-labelledby"));
       if (wrapped && !BUTTON_WORD.test(wrapped)) return wrapped;
-      const group = el.closest("[role='group'], fieldset, [class*='upload' i], [class*='file' i]");
-      const named = byIds(group?.getAttribute("aria-labelledby"));
+      const group = closestDeep(el, "[role='group'], fieldset, [class*='upload' i], [class*='file' i]");
+      const named = byIds(group ?? el, group?.getAttribute("aria-labelledby"));
       if (named && !BUTTON_WORD.test(named)) return named;
       const id = clean(`${el.getAttribute("id") ?? ""} ${el.getAttribute("name") ?? ""}`).toLowerCase();
       if (/resume|cv\b/.test(id)) return "Resume/CV";
       if (/cover/.test(id)) return "Cover Letter";
-      for (let node: Element | null = el.parentElement, depth = 0; node && depth < 5 && singleField(node); node = node.parentElement, depth++) {
-        for (const near of Array.from(node.querySelectorAll("legend, label, [class*='label' i], h2, h3, h4, h5"))) {
+      for (let node: Element | null = hostUp(el), depth = 0; node && depth < 5 && singleField(node); node = hostUp(node), depth++) {
+        for (const near of deepAll(node, "legend, label, [class*='label' i], h2, h3, h4, h5")) {
           const text = textOf(near);
-          if (!near.contains(el) && text && text.length < 60 && !BUTTON_WORD.test(text)) return text;
+          if (!containsDeep(near, el) && text && text.length < 60 && !BUTTON_WORD.test(text)) return text;
         }
       }
       return "";
@@ -94,17 +122,17 @@ export async function readFields(page: FormRoot): Promise<FormField[]> {
     // The block a field sits in on systems that draw a label and its box apart (Chakra on Kula: the label's
     // "for" names another id; Workable: role="group" with aria-labelledby), and Lever's question blocks.
     const blockLabel = (el: Element): string => {
-      const block = el.closest(".chakra-form-control, [role='group']");
+      const block = closestDeep(el, ".chakra-form-control, [role='group']");
       if (block && singleField(block)) {
-        const named = real(byIds(block.getAttribute("aria-labelledby"))) || real(clean(block.getAttribute("aria-label")));
+        const named = real(byIds(block, block.getAttribute("aria-labelledby"))) || real(clean(block.getAttribute("aria-label")));
         if (named) return named;
       }
       const label = block && (block.classList.contains("chakra-form-control") || singleField(block))
-        ? Array.from(block.querySelectorAll("label")).find((l) => !l.contains(el) && !l.querySelector("input, select, textarea"))
+        ? deepAll(block, "label").find((l) => !containsDeep(l, el) && deepAll(l, "input, select, textarea").length === 0)
         : undefined;
       if (label && real(textOf(label))) return real(textOf(label));
-      const lever = el.closest(".application-question")?.querySelector(".application-label .text, .application-label");
-      if (lever && !lever.contains(el) && real(textOf(lever))) return real(textOf(lever));
+      const lever = closestDeep(el, ".application-question")?.querySelector(".application-label .text, .application-label");
+      if (lever && !containsDeep(lever, el) && real(textOf(lever))) return real(textOf(lever));
       return "";
     };
 
@@ -114,13 +142,13 @@ export async function readFields(page: FormRoot): Promise<FormField[]> {
       if (own && input.type === "file" && BUTTON_WORD.test(own)) return fileHeading(el) || own;
       if (own) return own;
       // The names the page gives the field for screen readers: aria-labelledby first, as the accessibility rules do.
-      const labelled = real(byIds(el.getAttribute("aria-labelledby")));
+      const labelled = real(byIds(el, el.getAttribute("aria-labelledby")));
       if (labelled) return labelled;
       const aria = real(clean(el.getAttribute("aria-label")));
       if (aria) return aria;
       // A choice drawn over a hidden radio or tick box (Rippling's sms_opt_in) is named by what stands for it.
-      const standIn = el.closest("[role='radio'], [role='checkbox']");
-      const drawn = standIn && standIn !== el ? real(byIds(standIn.getAttribute("aria-labelledby"))) || real(clean(standIn.getAttribute("aria-label"))) : "";
+      const standIn = closestDeep(el, "[role='radio'], [role='checkbox']");
+      const drawn = standIn && standIn !== el ? real(byIds(standIn, standIn.getAttribute("aria-labelledby"))) || real(clean(standIn.getAttribute("aria-label"))) : "";
       if (drawn) return drawn;
       if (input.type === "file") {
         const heading = fileHeading(el);
@@ -128,48 +156,53 @@ export async function readFields(page: FormRoot): Promise<FormField[]> {
       }
       const block = blockLabel(el);
       if (block) return block;
+      const shadowHost = el.getRootNode() instanceof ShadowRoot ? (el.getRootNode() as ShadowRoot).host : null;
+      if (shadowHost && singleField(shadowHost)) {
+        const hostLabel = real(byIds(shadowHost, shadowHost.getAttribute("aria-labelledby"))) || real(clean(shadowHost.getAttribute("aria-label"))) || real(clean(shadowHost.getAttribute("label")));
+        if (hostLabel) return hostLabel;
+      }
       // Fall back to the nearest label-like text in the field's own single-field block.
-      for (let node: Element | null = el.parentElement, depth = 0; node && depth < 4 && singleField(node); node = node.parentElement, depth++) {
-        const near = node.querySelector("label, legend, [class*='label' i]") ?? node.querySelector("h2, h3, h4, h5");
-        if (near && !near.contains(el) && real(textOf(near))) return real(textOf(near));
+      for (let node: Element | null = hostUp(el), depth = 0; node && depth < 4 && singleField(node); node = hostUp(node), depth++) {
+        const near = deepAll(node, "label, legend, [class*='label' i]")[0] ?? deepAll(node, "h2, h3, h4, h5")[0];
+        if (near && !containsDeep(near, el) && real(textOf(near))) return real(textOf(near));
       }
       // A name made up by the page ("FnqjrCE2FL", Rippling's phone country list) says nothing a person can read.
-      const name = clean(el.getAttribute("name"));
+      const name = clean(el.getAttribute("name") ?? shadowHost?.getAttribute("name"));
       const madeUp = /^[A-Za-z0-9]{8,}$/.test(name) && /[A-Z]/.test(name) && /[a-z]/.test(name) && /\d/.test(name);
-      const placeholder = real(clean(el.getAttribute("placeholder")));
+      const placeholder = real(clean(el.getAttribute("placeholder") ?? shadowHost?.getAttribute("placeholder")));
       if (placeholder) return placeholder;
       // A list with no words of its own inside a phone number's block (Rippling's, showing "+1 US") is that number's
       // country code, whatever name the page made up for it.
-      if ((el.getAttribute("role") === "combobox" || el.tagName === "SELECT") && el.closest("[data-testid*='phone' i], [class*='phone' i], [id*='phone' i]")) return "Phone country code";
+      if ((el.getAttribute("role") === "combobox" || el.tagName === "SELECT") && closestDeep(el, "[data-testid*='phone' i], [class*='phone' i], [id*='phone' i]")) return "Phone country code";
       return madeUp ? "" : real(name);
     };
 
     const groupLabel = (el: Element): string => {
-      const group = el.closest("fieldset, [role='radiogroup'], [role='group']");
+      const group = closestDeep(el, "fieldset, [role='radiogroup'], [role='group']");
       if (group) {
         if (real(clean(group.getAttribute("aria-label")))) return clean(group.getAttribute("aria-label"));
-        const named = real(byIds(group.getAttribute("aria-labelledby")));
+        const named = real(byIds(group, group.getAttribute("aria-labelledby")));
         if (named) return named;
-        const legend = group.querySelector("legend, [class*='label' i], label");
-        if (legend && !legend.querySelector("input") && real(textOf(legend))) return textOf(legend);
+        const legend = deepAll(group, "legend, [class*='label' i], label")[0];
+        if (legend && deepAll(legend, "input").length === 0 && real(textOf(legend))) return textOf(legend);
       }
       // Lever writes the question in the block's .application-label, outside the labels round each choice.
-      const lever = el.closest(".application-question")?.querySelector(".application-label .text, .application-label");
-      if (lever && !lever.querySelector("input")) return textOf(lever);
+      const lever = closestDeep(el, ".application-question")?.querySelector(".application-label .text, .application-label");
+      if (lever && deepAll(lever, "input").length === 0) return textOf(lever);
       // Breezy and similar forms wrap one question (its heading and choices) in a .question block.
-      const question = el.closest("[class~='question']");
+      const question = closestDeep(el, "[class~='question']");
       if (question) {
-        const head = question.querySelector("legend, [class*='question-title' i], [class*='label' i]") ?? question.querySelector("h2, h3, h4, h5");
-        if (head && !head.querySelector("input") && real(textOf(head))) return real(textOf(head));
+        const head = deepAll(question, "legend, [class*='question-title' i], [class*='label' i]")[0] ?? deepAll(question, "h2, h3, h4, h5")[0];
+        if (head && deepAll(head, "input").length === 0 && real(textOf(head))) return real(textOf(head));
       }
       return "";
     };
 
     // The first sentence of the paragraph just before a block, when no other field stands between them.
     const explanationBefore = (node: Element): string => {
-      for (let at: Element | null = node, depth = 0; at && depth < 5; at = at.parentElement, depth++) {
+      for (let at: Element | null = node, depth = 0; at && depth < 5; at = hostUp(at), depth++) {
         for (let prev = at.previousElementSibling, n = 0; prev && n < 2; prev = prev.previousElementSibling, n++) {
-          if (prev.querySelector("input, select, textarea, [role='combobox'], [role='radio'], [role='checkbox']")) return "";
+          if (deepAll(prev, "input, select, textarea, [role='combobox'], [role='radio'], [role='checkbox']").length > 0) return "";
           const text = textOf(prev);
           if (text) return (/^.{10,}?[.!?](?=\s|$)/.exec(text)?.[0] ?? text).slice(0, 150);
         }
@@ -191,12 +224,12 @@ export async function readFields(page: FormRoot): Promise<FormField[]> {
     const NOT_FORM = "#CybotCookiebotDialog, #onetrust-consent-sdk, #onetrust-banner-sdk, #usercentrics-root, .cc-window, [id*='cookie' i][role='dialog'], [aria-label*='cookie' i], [class*='cookie-banner' i], [class*='cookieBanner'], .iti__dropdown-content, .iti__country-list";
     const autofillBox = (el: Element): boolean => {
       if (el.getAttribute("data-testid") === "resume-upload-input") return true;
-      if (el.closest("[class*='autofill' i]:not([class*='no-autofill' i])")) return true;
+      if (closestDeep(el, "[class*='autofill' i]:not([class*='no-autofill' i])")) return true;
       // A box whose nearest heading offers to fill the form from a resume.
-      for (let node: Element | null = el.parentElement, depth = 0; node && depth < 5; node = node.parentElement, depth++) {
-        const heading = node.querySelector("p, h1, h2, h3, h4, h5, h6, legend, label, span");
-        if (heading && !heading.contains(el) && /^autofill\b/i.test(textOf(heading))) return true;
-        if (node.querySelectorAll("input, select, textarea").length > 2) break;
+      for (let node: Element | null = hostUp(el), depth = 0; node && depth < 5; node = hostUp(node), depth++) {
+        const heading = deepAll(node, "p, h1, h2, h3, h4, h5, h6, legend, label, span")[0];
+        if (heading && !containsDeep(heading, el) && /^autofill\b/i.test(textOf(heading))) return true;
+        if (deepAll(node, "input, select, textarea").length > 2) break;
       }
       return false;
     };
@@ -207,7 +240,7 @@ export async function readFields(page: FormRoot): Promise<FormField[]> {
       const id = `${el.getAttribute("id") ?? ""} ${el.getAttribute("name") ?? ""}`;
       const numbered = /\b(?:education|experience|employment|work_?history|jobs?|schools?)\s*\[(\d+)\]/i.exec(id) ?? /--(\d+)\b/.exec(id);
       if (numbered) return Number(numbered[1]);
-      const block = el.closest(ENTRY);
+      const block = closestDeep(el, ENTRY);
       if (block) {
         const parent = block.parentElement;
         const same = parent ? Array.from(parent.children).filter((c) => c.tagName === block.tagName && c.getAttribute("data-test-id") === block.getAttribute("data-test-id")) : [block];
@@ -217,29 +250,29 @@ export async function readFields(page: FormRoot): Promise<FormField[]> {
     };
     // Whether that list is of schools or of jobs, when the page says so.
     const sectionOf = (el: Element): "education" | "work" | "" => {
-      if (el.closest("[data-test-id='education'], [data-ui='education'], [class*='education--' i]")) return "education";
-      if (el.closest("[data-test-id='experience'], [data-test-id='employment'], [data-ui='experience'], [class*='employment--' i]")) return "work";
+      if (closestDeep(el, "[data-test-id='education'], [data-ui='education'], [class*='education--' i]")) return "education";
+      if (closestDeep(el, "[data-test-id='experience'], [data-test-id='employment'], [data-ui='experience'], [class*='employment--' i]")) return "work";
       const id = `${el.getAttribute("id") ?? ""} ${el.getAttribute("name") ?? ""}`;
       return /\b(?:education|schools?)\s*\[/i.test(id) ? "education" : /\b(?:experience|employment|work_?history|jobs?)\s*\[/i.test(id) ? "work" : "";
     };
 
     // Clear markers from an earlier read so hidden fields (e.g. a previous step or collapsed branch) cannot keep old numbers and collide with newly visible fields.
-    for (const stale of Array.from(document.querySelectorAll(`[${mark}]`))) stale.removeAttribute(mark);
+    for (const stale of deepAll(document, `[${mark}]`)) stale.removeAttribute(mark);
 
     const fields: { index: number; label: string; kind: string; required: boolean; options: string[]; name?: string; hint?: string; entry?: number; section?: "education" | "work" }[] = [];
     const seenGroups = new Set<string>();
     // Lists drawn without an input (Rippling's EEO questions) are a div with role=combobox.
-    const controls = Array.from(document.querySelectorAll("input, textarea, select, [role='combobox']:not(input):not(select):not(textarea)")).filter(
-      (el) => !(el.tagName !== "INPUT" && el.tagName !== "SELECT" && el.tagName !== "TEXTAREA" && el.querySelector("input, select, textarea")),
+    const controls = deepAll(document, "input, textarea, select, [role='combobox']:not(input):not(select):not(textarea)").filter(
+      (el) => !(el.tagName !== "INPUT" && el.tagName !== "SELECT" && el.tagName !== "TEXTAREA" && deepAll(el, "input, select, textarea").length > 0),
     );
 
     // Some job systems mark a question as required on its label, with a class, and nowhere on the input.
     const markedRequired = (label: Element | null | undefined): boolean => !!label && (/required/i.test(String(label.className)) || REQUIRED_MARK.test((label.textContent ?? "").trim()));
     // A star drawn beside the label rather than in it (Rippling: <span id="field-4-label">Résumé</span><span>*</span>).
     const starBeside = (el: Element): boolean => {
-      const ids = (el.getAttribute("aria-labelledby") ?? el.closest("label")?.getAttribute("aria-labelledby") ?? "").split(/\s+/).filter((id) => /[-_]label$/i.test(id));
+      const ids = (el.getAttribute("aria-labelledby") ?? closestDeep(el, "label")?.getAttribute("aria-labelledby") ?? "").split(/\s+/).filter((id) => /[-_]label$/i.test(id));
       return ids.some((id) => {
-        const label = document.getElementById(id);
+        const label = byIdDeep(el, id);
         const next = label?.nextElementSibling;
         return !!label && (/^[*✱]$/.test((next?.textContent ?? "").trim()) || /^[*✱]$/.test((label.previousElementSibling?.textContent ?? "").trim()));
       });
@@ -248,44 +281,44 @@ export async function readFields(page: FormRoot): Promise<FormField[]> {
     // aria-labelledby="upload-label-resume" aria-required="true">, with the star in that label). Only a group holding
     // this one file box speaks for it.
     const uploadGroupRequired = (el: Element): boolean => {
-      const group = el.closest("[role='group']");
-      if (!group || group.querySelectorAll("input[type='file']").length !== 1) return false;
+      const group = closestDeep(el, "[role='group']");
+      if (!group || deepAll(group, "input[type='file']").length !== 1) return false;
       if (group.getAttribute("aria-required") === "true") return true;
-      return (group.getAttribute("aria-labelledby") ?? "").split(/\s+/).some((id) => id !== "" && markedRequired(document.getElementById(id)));
+      return (group.getAttribute("aria-labelledby") ?? "").split(/\s+/).some((id) => id !== "" && markedRequired(byIdDeep(group, id)));
     };
-    const byIdFirst = (ids: string | null | undefined): Element | null => {
+    const byIdFirst = (el: Element, ids: string | null | undefined): Element | null => {
       if (!ids) return null;
-      const parts = ids.split(/\s+/).map((id) => document.getElementById(id)).filter((p): p is HTMLElement => p !== null);
+      const parts = ids.split(/\s+/).map((id) => byIdDeep(el, id)).filter((p): p is HTMLElement => p !== null);
       return parts.find((p) => /[-_]label$/i.test(p.id)) ?? parts[0] ?? null;
     };
     const questionLabel = (el: Element): Element | null => {
       const input = el as HTMLInputElement;
       if (input.labels && input.labels.length > 0) return input.labels[0]!;
-      const labelled = byIdFirst(el.getAttribute("aria-labelledby"));
+      const labelled = byIdFirst(el, el.getAttribute("aria-labelledby"));
       if (labelled) return labelled;
-      const named = input.name ? document.querySelector(`label[for="${CSS.escape(input.name)}"]`) : null;
+      const localRoot = (el.getRootNode() as Document | ShadowRoot) ?? document;
+      const named = input.name ? (localRoot.querySelector(`label[for="${CSS.escape(input.name)}"]`) ?? document.querySelector(`label[for="${CSS.escape(input.name)}"]`)) : null;
       if (named) return named;
-      const entry = el.closest("fieldset, [role='radiogroup'], [role='group'], [class*='field-entry' i], [class*='fieldEntry' i]");
+      const entry = closestDeep(el, "fieldset, [role='radiogroup'], [role='group'], [class*='field-entry' i], [class*='fieldEntry' i]");
       if (entry && singleField(entry)) {
-        const groupNamed = byIdFirst(entry.getAttribute("aria-labelledby"));
+        const groupNamed = byIdFirst(entry, entry.getAttribute("aria-labelledby"));
         if (groupNamed) return groupNamed;
       }
-      const entryLabel = entry?.querySelector("legend, label, [class*='question-title' i]") ?? null;
+      const entryLabel = entry ? deepAll(entry, "legend, label, [class*='question-title' i]")[0] ?? null : null;
       if (entryLabel) return entryLabel;
       return (
-        el.closest(".application-question")?.querySelector(".application-label .text, .application-label") ??
-        el.closest("[class~='question']")?.querySelector("h2, h3, h4, h5") ??
-        null
+        closestDeep(el, ".application-question")?.querySelector(".application-label .text, .application-label") ??
+        (closestDeep(el, "[class~='question']") ? deepAll(closestDeep(el, "[class~='question']")!, "h2, h3, h4, h5")[0] ?? null : null)
       );
     };
 
     // A yes-or-no question drawn as two buttons (with a hidden tick box behind them) is one question with two choices.
-    for (const widget of Array.from(document.querySelectorAll("[class*='yesno' i], [role='group']:has(> button[aria-pressed])"))) {
+    for (const widget of deepAll(document, "[class*='yesno' i], [role='group']:has(> button[aria-pressed])")) {
       const buttons = Array.from(widget.querySelectorAll(":scope > button, :scope > [role='button']")).filter((b) => /^(yes|no)$/i.test((b.textContent ?? "").trim()));
       if (buttons.length !== 2 || !visible(widget) || new Set(buttons.map((b) => clean(b.textContent).toLowerCase())).size !== 2) continue;
       if (widget.matches("[role='group']") && buttons.some((b) => !b.hasAttribute("aria-pressed"))) continue;
-      const hidden = widget.querySelector("input");
-      const label = document.getElementById(widget.getAttribute("aria-labelledby") ?? "") || (hidden && questionLabel(hidden)) || questionLabel(widget);
+      const hidden = deepAll(widget, "input")[0] ?? null;
+      const label = byIdFirst(widget, widget.getAttribute("aria-labelledby")) || (hidden && questionLabel(hidden)) || questionLabel(widget);
       const index = fields.length;
       widget.setAttribute(mark, String(index));
       fields.push({ index, label: textOf(label) || clean(widget.getAttribute("aria-label")), kind: "yesno", required: markedRequired(label) || widget.getAttribute("aria-required") === "true", options: buttons.map((b) => clean(b.textContent)) });
@@ -298,39 +331,39 @@ export async function readFields(page: FormRoot): Promise<FormField[]> {
       // A text box that is really a search-and-pick list cannot simply be typed into.
       if (el.getAttribute("role") === "combobox" || el.hasAttribute("aria-autocomplete")) type = "combobox";
       if (["hidden", "submit", "button", "reset", "image", "search", "password"].includes(type)) continue;
-      if (el.closest(NOT_FORM)) continue;
+      if (closestDeep(el, NOT_FORM)) continue;
       // Ignore header/nav language switchers ("Select language, current: English") outside forms chrome.
       if (
         (tag === "SELECT" || type === "combobox") &&
         (/^(?:select|choose|change)\s+(?:your\s+|site\s+|display\s+)?language\b/i.test(el.getAttribute("aria-label") ?? "") ||
-          (el.closest("header, nav") !== null && !el.closest("form") && /(language|locale)/i.test(`${String(el.className)} ${String(el.parentElement?.className ?? "")} ${el.getAttribute("aria-label") ?? ""}`)))
+          (closestDeep(el, "header, nav") !== null && !closestDeep(el, "form") && /(language|locale)/i.test(`${String(el.className)} ${String(hostUp(el)?.className ?? "")} ${el.getAttribute("aria-label") ?? ""}`)))
       ) {
         continue;
       }
       // A phone box's own country button (Recruitee's "Select country calling code: Netherlands", the country list of
       // react-phone-number-input) is part of the phone question, not one of its own: the filler sets the number's code.
-      if (el.closest(".PhoneInputCountry") || ((tag !== "INPUT" || type === "combobox") && el.closest(".PhoneInput")) || /^select country (calling )?code\b/i.test(el.getAttribute("aria-label") ?? "")) continue;
+      if (closestDeep(el, ".PhoneInputCountry") || ((tag !== "INPUT" || type === "combobox") && closestDeep(el, ".PhoneInput")) || /^select country (calling )?code\b/i.test(el.getAttribute("aria-label") ?? "")) continue;
       // A box that only offers to fill the form from a resume is not a question on the form.
       if (type === "file" && autofillBox(el)) continue;
       // A radio or tick box drawn over (Workable, styled Yes/No) is kept when what stands for it is showing.
-      const standIn = type === "radio" || type === "checkbox" ? (el.closest("[role='radio'], [role='checkbox']") ?? input.labels?.[0] ?? null) : null;
+      const standIn = type === "radio" || type === "checkbox" ? (closestDeep(el, "[role='radio'], [role='checkbox']") ?? input.labels?.[0] ?? null) : null;
       const drawnOver = standIn !== null && visible(standIn);
       // File inputs are often hidden behind a styled button, so the block they sit in must be showing; every
       // other field must be showing itself.
-      if (type === "file" ? !visible(el) && !visible(el.parentElement) : !visible(el) && !drawnOver) continue;
+      if (type === "file" ? !visible(el) && !visible(hostUp(el)) : !visible(el) && !drawnOver) continue;
       // A hidden twin that a styled drop-down keeps for its own checks is not a field.
       if (type !== "file" && !drawnOver && (el.getAttribute("aria-hidden") === "true" || input.tabIndex === -1) && tag === "INPUT") continue;
 
       if (type === "text" || type === "combobox") {
         // Only a block that holds this one field says anything about it: a form or a group of fields holds others' parts too.
-        const alone = (node: Element | null | undefined): Element | null => (node && node.querySelectorAll("input:not([type='hidden']), select, textarea, [role='combobox']:not(input)").length <= 1 ? node : null);
-        const block = alone(el.closest(".chakra-form-control, [role='group']"));
+        const alone = (node: Element | null | undefined): Element | null => (node && deepAll(node, "input:not([type='hidden']), select, textarea, [role='combobox']:not(input)").length <= 1 ? node : null);
+        const block = alone(closestDeep(el, ".chakra-form-control, [role='group']"));
         // Kula's search boxes open a Chakra popover of choices; Lever's location box a list of places.
-        if (type === "text" && (el.getAttribute("aria-haspopup") === "dialog" || el.closest(".chakra-popover__anchor, [id^='popover-trigger']") || block?.querySelector(".chakra-popover__popper, .chakra-popover__content, [id^='popover-content']") || alone(el.parentElement)?.querySelector(".dropdown-container, .dropdown-results"))) type = "combobox";
+        if (type === "text" && (el.getAttribute("aria-haspopup") === "dialog" || closestDeep(el, ".chakra-popover__anchor, [id^='popover-trigger']") || block?.querySelector(".chakra-popover__popper, .chakra-popover__content, [id^='popover-content']") || alone(hostUp(el))?.querySelector(".dropdown-container, .dropdown-results"))) type = "combobox";
         // A box that opens a calendar takes a date picked from it, not typed words.
         const cls = String(input.className ?? "");
         const placeholder = el.getAttribute("placeholder") ?? "";
-        if (type === "text" && (el.closest(".react-datepicker-wrapper, .react-datepicker__input-container") || /(^|[\s_-])date|datepicker/i.test(cls) || /^(mm|dd|yyyy)[\/.-](mm|dd|yy|yyyy)\b|^select (a )?date$|^pick (a )?date$/i.test(placeholder.trim()) || el.parentElement?.querySelector("[data-ui='calendar-icon'], [class*='calendar-icon' i]"))) type = "date";
+        if (type === "text" && (closestDeep(el, ".react-datepicker-wrapper, .react-datepicker__input-container") || /(^|[\s_-])date|datepicker/i.test(cls) || /^(mm|dd|yyyy)[\/.-](mm|dd|yy|yyyy)\b|^select (a )?date$|^pick (a )?date$/i.test(placeholder.trim()) || hostUp(el)?.querySelector("[data-ui='calendar-icon'], [class*='calendar-icon' i]"))) type = "date";
       }
 
       const index = fields.length;
@@ -341,13 +374,13 @@ export async function readFields(page: FormRoot): Promise<FormField[]> {
         const members = controls.filter((c) => (c as HTMLInputElement).type === "radio" && (c as HTMLInputElement).name === input.name && (input.name !== "" || c === el));
         members.forEach((member) => member.setAttribute(mark, String(index)));
         // A lone consent choice sits beside its explanation, not under a question of its own.
-        const consent = el.closest("[class*='consent' i]");
-        const group = el.closest("fieldset, [role='radiogroup'], [role='group']");
+        const consent = closestDeep(el, "[class*='consent' i]");
+        const group = closestDeep(el, "fieldset, [role='radiogroup'], [role='group']");
         let consentLabel = "";
         if (consent) {
           // Ashby: the channel ("SMS") is written above its two choices; the choice reads "Yes - I consent to ...".
-          const channel = textOf(el.closest("li")?.querySelector("p[class*='consentRadioGroupItemLabel' i], [class*='ItemLabel' i]"));
-          const said = (members[0]?.closest("label") ? textOf(members[0].closest("label")) : "") || textOf(consent);
+          const channel = textOf(closestDeep(el, "li")?.querySelector("p[class*='consentRadioGroupItemLabel' i], [class*='ItemLabel' i]"));
+          const said = (closestDeep(members[0] ?? null, "label") ? textOf(closestDeep(members[0] ?? null, "label")) : "") || textOf(consent);
           const what = said.replace(/^yes\s*[-–,:]?\s*/i, "").replace(/\s*no\s*[-–].*$/i, "");
           consentLabel = `Consent: ${[channel, what].filter(Boolean).join(" – ")}`.slice(0, 100);
         } else if (!groupLabel(el) && /\bconsent\b|\bopt[ _-]?in\b|\bagree/i.test(`${input.name} ${members.map((m) => labelOf(m)).join(" ")}`)) {
@@ -356,15 +389,16 @@ export async function readFields(page: FormRoot): Promise<FormField[]> {
           const said = explanationBefore(group ?? el);
           if (said) consentLabel = `Consent: ${said}`;
         }
+        const qParent = closestDeep(el, "[class~='question']");
         fields.push({
           index,
           label: groupLabel(el) || consentLabel || labelOf(el),
           kind: "radio",
           required:
             members.some((m) => (m as HTMLInputElement).required || m.getAttribute("aria-required") === "true") ||
-            markedRequired(group?.querySelector("legend, label")) ||
-            markedRequired(el.closest(".application-question")?.querySelector(".application-label .text")) ||
-            markedRequired(el.closest("[class~='question']")?.querySelector("h2, h3, h4, h5")),
+            markedRequired(group ? deepAll(group, "legend, label")[0] : null) ||
+            markedRequired(closestDeep(el, ".application-question")?.querySelector(".application-label .text")) ||
+            markedRequired(qParent ? deepAll(qParent, "h2, h3, h4, h5")[0] : null),
           options: members.map((m) => labelOf(m)),
         });
         continue;
@@ -372,10 +406,10 @@ export async function readFields(page: FormRoot): Promise<FormField[]> {
 
       // Tick boxes that are the choices of one question carry the question in front of their own words.
       if (type === "checkbox") {
-        const group = el.closest("fieldset, [role='group'], .application-question, [class~='question']");
-        const boxes = group ? group.querySelectorAll("input[type='checkbox']").length : 0;
+        const group = closestDeep(el, "fieldset, [role='group'], .application-question, [class~='question']");
+        const boxes = group ? deepAll(group, "input[type='checkbox']").length : 0;
         const askedEl = group
-          ? (group.querySelector("legend, label[class*='title' i], label[class*='heading' i], [class*='question-title' i], .application-label .text") ?? group.querySelector("h2, h3, h4, h5"))
+          ? (deepAll(group, "legend, label[class*='title' i], label[class*='heading' i], [class*='question-title' i], .application-label .text")[0] ?? deepAll(group, "h2, h3, h4, h5")[0] ?? null)
           : null;
         const asked = askedEl ? textOf(askedEl) : "";
         const own = labelOf(el);
@@ -391,13 +425,15 @@ export async function readFields(page: FormRoot): Promise<FormField[]> {
       const rawLabel = input.labels?.[0]?.textContent ?? "";
       const entry = type === "file" ? -1 : entryOf(el);
       const section = entry >= 0 ? sectionOf(el) : "";
-      const hint = type === "file" ? clean(["data-testid", "data-ui", "data-qa"].map((a) => el.getAttribute(a) ?? "").join(" ")) : "";
+      const shadowHost = el.getRootNode() instanceof ShadowRoot ? (el.getRootNode() as ShadowRoot).host : null;
+      const hostReq = !!shadowHost && singleField(shadowHost) && (shadowHost.hasAttribute("required") || shadowHost.getAttribute("aria-required") === "true");
+      const hint = type === "file" ? clean(["data-testid", "data-ui", "data-qa"].map((a) => el.getAttribute(a) ?? shadowHost?.getAttribute(a) ?? "").join(" ")) : "";
       fields.push({
         index,
         label: labelOf(el),
         kind: type,
         required:
-          input.required || el.getAttribute("aria-required") === "true" || REQUIRED_MARK.test(rawLabel.trim()) || markedRequired(questionLabel(el)) || starBeside(el) || (type === "file" && uploadGroupRequired(el)),
+          input.required || el.getAttribute("aria-required") === "true" || hostReq || REQUIRED_MARK.test(rawLabel.trim()) || markedRequired(questionLabel(el)) || starBeside(el) || (type === "file" && uploadGroupRequired(el)),
         options: type === "select" ? Array.from((el as HTMLSelectElement).options).map((o) => clean(o.textContent)).filter(Boolean) : [],
         name: input.id || input.name || "",
         ...(hint ? { hint } : {}),
@@ -407,6 +443,36 @@ export async function readFields(page: FormRoot): Promise<FormField[]> {
     }
     return fields;
   }, MARK);
+}
+
+/**
+ * Whether any closed author shadow root exists on the page (never descends into closed or user-agent roots).
+ * Used only to warn the user that parts of the page cannot be read.
+ */
+export async function hasClosedShadowRoot(root: FormRoot): Promise<boolean> {
+  const page = pageOf(root);
+  let cdp: Awaited<ReturnType<ReturnType<Page["context"]>["newCDPSession"]>> | null = null;
+  try {
+    cdp = await page.context().newCDPSession(page);
+    const { root: doc } = (await cdp.send("DOM.getDocument", { depth: -1, pierce: true })) as {
+      root?: { shadowRoots?: { shadowRootType?: string; children?: unknown[] }[]; children?: unknown[]; contentDocument?: unknown };
+    };
+    const scan = (node: { shadowRoots?: { shadowRootType?: string; children?: unknown[] }[]; children?: unknown[]; contentDocument?: unknown } | undefined): boolean => {
+      if (!node) return false;
+      for (const sr of node.shadowRoots ?? []) {
+        if (sr.shadowRootType === "closed") return true;
+        if (sr.shadowRootType === "open" && scan(sr as typeof node)) return true;
+      }
+      for (const child of node.children ?? []) if (scan(child as typeof node)) return true;
+      if (node.contentDocument && scan(node.contentDocument as typeof node)) return true;
+      return false;
+    };
+    return scan(doc);
+  } catch {
+    return false;
+  } finally {
+    await cdp?.detach().catch(() => undefined);
+  }
 }
 
 /** When a saved "when can you start" answer is in words ("after two weeks' notice"), a date box gets thirty days from today. */
@@ -448,14 +514,19 @@ async function dateKind(root: FormRoot, index: number): Promise<"native" | "pick
     .locator(`[${MARK}="${index}"]`)
     .first()
     .evaluate((el) => {
+      const hostUp = (n: Element | null): Element | null => n?.parentElement ?? ((n?.getRootNode() as ShadowRoot | undefined)?.host ?? null);
+      const closestDeep = (c: Element | null, sel: string): Element | null => {
+        for (let cur = c; cur; cur = hostUp(cur)) if (cur.matches(sel)) return cur;
+        return null;
+      };
       const input = el as HTMLInputElement;
       if (input.type === "date") return "native";
       const placeholder = input.placeholder ?? "";
       const picker =
-        el.closest(".react-datepicker-wrapper, .react-datepicker__input-container") !== null ||
+        closestDeep(el, ".react-datepicker-wrapper, .react-datepicker__input-container") !== null ||
         /(^|[\s_-])date|datepicker/i.test(String(input.className)) ||
         /pick date|select (a )?date|mm\/dd|dd\/mm|mm\/yyyy|mm\/yy\b/i.test(placeholder) ||
-        el.parentElement?.querySelector("[data-ui='calendar-icon'], [class*='calendar-icon' i]") != null;
+        hostUp(el)?.querySelector("[data-ui='calendar-icon'], [class*='calendar-icon' i]") != null;
       return picker ? "picker" : "";
     }, undefined, { timeout: 2000 })
     .catch(() => "" as const) as Promise<"native" | "picker" | "">;
@@ -581,10 +652,11 @@ export async function phoneCountry(root: FormRoot, index: number): Promise<strin
     .locator(`[${MARK}="${index}"]`)
     .first()
     .evaluate((el) => {
+      const hostUp = (n: Element | null): Element | null => n?.parentElement ?? ((n?.getRootNode() as ShadowRoot | undefined)?.host ?? null);
       const value = ((el as HTMLInputElement).value ?? "").trim();
       if (/^\+/.test(value)) return value;
       const COUNTRY = ".iti__selected-country, .iti__flag-container, .iti__selected-flag, button[aria-label*='country' i], [class*='country' i] button, select[name*='country' i], select[autocomplete='tel-country-code'], [class*='PhoneInputCountry'], [aria-label*='calling code' i]";
-      for (let node: Element | null = el.parentElement, depth = 0; node && depth < 4; node = node.parentElement, depth++) {
+      for (let node: Element | null = hostUp(el), depth = 0; node && depth < 4; node = hostUp(node), depth++) {
         const control = node.querySelector(COUNTRY);
         if (control) {
           const select = control.tagName === "SELECT" ? (control as HTMLSelectElement) : control.querySelector("select");
@@ -624,7 +696,14 @@ export async function clearBox(root: FormRoot, index: number): Promise<boolean> 
 
 /** Which of these marked fields are still on the page. */
 export async function presentMarks(root: FormRoot, indexes: readonly number[]): Promise<Set<number>> {
-  const here = await root.evaluate(({ mark, list }) => list.filter((index) => document.querySelector(`[${mark}="${index}"]`) !== null), { mark: MARK, list: [...indexes] });
+  const here = await root.evaluate(({ mark, list }) => {
+    const deepHas = (n: ParentNode, sel: string): boolean => {
+      if (n.querySelector(sel) !== null) return true;
+      for (const el of Array.from(n.querySelectorAll("*"))) if (el.shadowRoot && deepHas(el.shadowRoot, sel)) return true;
+      return false;
+    };
+    return list.filter((index) => deepHas(document, `[${mark}="${index}"]`));
+  }, { mark: MARK, list: [...indexes] });
   return new Set(here);
 }
 
@@ -669,39 +748,63 @@ async function shownChoices(root: FormRoot, index: number): Promise<string[]> {
   return root
     .evaluate(
       ({ mark, choice, index }) => {
-        for (const old of Array.from(document.querySelectorAll(`[${choice}]`))) old.removeAttribute(choice);
+        const deepAll = (n: ParentNode, sel: string): Element[] => {
+          const out: Element[] = [];
+          const walk = (node: ParentNode): void => {
+            for (const el of Array.from(node.children)) {
+              if (el.matches(sel)) out.push(el);
+              if (el.shadowRoot) walk(el.shadowRoot);
+              walk(el);
+            }
+          };
+          walk(n);
+          return out;
+        };
+        const hostUp = (n: Element | null): Element | null => n?.parentElement ?? ((n?.getRootNode() as ShadowRoot | undefined)?.host ?? null);
+        const closestDeep = (el: Element | null, sel: string): Element | null => {
+          for (let c = el; c; c = hostUp(c)) if (c.matches(sel)) return c;
+          return null;
+        };
+        const byIdDeep = (el: Element | undefined, id: string): HTMLElement | null => {
+          for (let r: Node | null = el?.getRootNode() ?? null; r; r = r instanceof ShadowRoot ? r.host.getRootNode() : null) {
+            const hit = (r as Document | ShadowRoot).getElementById?.(id) as HTMLElement | null | undefined;
+            if (hit) return hit;
+          }
+          return document.getElementById(id);
+        };
+        for (const old of deepAll(document, `[${choice}]`)) old.removeAttribute(choice);
         const seen = (el: Element): boolean => {
           const check = (el as Element & { checkVisibility?: (o?: Record<string, boolean>) => boolean }).checkVisibility;
           const box = el.getBoundingClientRect();
           return (typeof check === "function" ? check.call(el, { visibilityProperty: true, checkVisibilityCSS: true }) : true) && box.width > 0 && box.height > 0;
         };
         const words = (el: Element): string => ((el as HTMLElement).innerText ?? el.textContent ?? "").replace(/\s+/g, " ").trim();
-        const field = document.querySelector(`[${mark}="${index}"]`);
-        const inIti = field?.closest(".iti") !== null && field?.closest(".iti") !== undefined;
-        const notIti = (el: Element): boolean => inIti || !el.closest(".iti__country-list, .iti__country");
+        const field = deepAll(document, `[${mark}="${index}"]`)[0];
+        const inIti = field ? closestDeep(field, ".iti") !== null : false;
+        const notIti = (el: Element): boolean => inIti || !closestDeep(el, ".iti__country-list, .iti__country");
         let found: Element[] = [];
         // Prefer the listbox this combobox explicitly controls (React-Select v5 sets aria-controls when open).
         const controlsId = field?.getAttribute("aria-controls") ?? field?.getAttribute("aria-owns") ?? "";
         if (controlsId) {
-          const list = document.getElementById(controlsId);
+          const list = byIdDeep(field, controlsId);
           if (list) {
-            const byRole = Array.from(list.querySelectorAll("[role='option']")).filter((el) => seen(el) && notIti(el) && words(el) !== "");
+            const byRole = deepAll(list, "[role='option']").filter((el) => seen(el) && notIti(el) && words(el) !== "");
             found =
               byRole.length > 0
                 ? byRole
-                : Array.from(list.querySelectorAll("[class*='option' i]")).filter((el) => seen(el) && notIti(el) && words(el) !== "");
+                : deepAll(list, "[class*='option' i]").filter((el) => seen(el) && notIti(el) && words(el) !== "");
           }
         }
         if (found.length === 0) {
-          found = Array.from(document.querySelectorAll("[role='option']")).filter((el) => seen(el) && notIti(el));
+          found = deepAll(document, "[role='option']").filter((el) => seen(el) && notIti(el));
         }
         if (found.length === 0) {
           // React-Select v5 menus whose options carry class="select__option" without role="option".
-          found = Array.from(document.querySelectorAll(".select__menu .select__option, [class*='menu-list' i] [class*='option' i]")).filter((el) => seen(el) && notIti(el) && words(el) !== "");
+          found = deepAll(document, ".select__menu .select__option, [class*='menu-list' i] [class*='option' i]").filter((el) => seen(el) && notIti(el) && words(el) !== "");
         }
         if (found.length === 0) {
-          const popovers = Array.from(document.querySelectorAll(".chakra-popover__content")).filter(seen);
-          found = popovers.flatMap((p) => Array.from(p.querySelectorAll("p"))).filter((p) => seen(p) && words(p) !== "");
+          const popovers = deepAll(document, ".chakra-popover__content").filter(seen);
+          found = popovers.flatMap((p) => deepAll(p, "p")).filter((p) => seen(p) && words(p) !== "");
         }
         if (found.length === 0 && field) {
           // Lever: the results sit beside the place box, in a block holding no other field.
@@ -756,14 +859,25 @@ async function openBox(root: FormRoot, index: number): Promise<{ typeable: boole
   if (!opened) {
     const marked = await box
       .evaluate((el, press) => {
-        const control = el.closest("[class*='control' i]") ?? el.parentElement;
+        const hostUp = (n: Element | null): Element | null => n?.parentElement ?? ((n?.getRootNode() as ShadowRoot | undefined)?.host ?? null);
+        let control: Element | null = null;
+        for (let c: Element | null = el; c; c = hostUp(c)) {
+          if (c.matches("[class*='control' i]")) { control = c; break; }
+        }
+        control ??= hostUp(el);
         control?.setAttribute(press, "1");
         return control !== null && control !== undefined;
       }, PRESS, { timeout: 1500 })
       .catch(() => false);
     if (marked) {
       opened = await root.locator(`[${PRESS}="1"]`).first().click({ timeout: 2500 }).then(() => true).catch(() => false);
-      await root.evaluate((press) => document.querySelectorAll(`[${press}]`).forEach((el) => el.removeAttribute(press)), PRESS).catch(() => undefined);
+      await root.evaluate((press) => {
+        const clear = (n: ParentNode): void => {
+          n.querySelectorAll(`[${press}]`).forEach((el) => el.removeAttribute(press));
+          for (const el of Array.from(n.querySelectorAll("*"))) if (el.shadowRoot) clear(el.shadowRoot);
+        };
+        clear(document);
+      }, PRESS).catch(() => undefined);
     }
   }
   if (!opened) {
@@ -783,8 +897,21 @@ async function expandClosedMenu(root: FormRoot, index: number): Promise<void> {
   if (expanded === "true") return;
   const marked = await box
     .evaluate((el, press) => {
-      const container = el.closest("[class*='control' i], .select__container, .select-shell") ?? el.parentElement;
-      const toggle = container?.querySelector("button[aria-label*='toggle' i], button[aria-label*='open' i], [class*='dropdown-indicator' i]");
+      const hostUp = (n: Element | null): Element | null => n?.parentElement ?? ((n?.getRootNode() as ShadowRoot | undefined)?.host ?? null);
+      let container: Element | null = null;
+      for (let c: Element | null = el; c; c = hostUp(c)) {
+        if (c.matches("[class*='control' i], .select__container, .select-shell")) { container = c; break; }
+      }
+      container ??= hostUp(el);
+      const deepFind = (n: ParentNode, sel: string): Element | null => {
+        const direct = n.querySelector(sel);
+        if (direct) return direct;
+        for (const ch of Array.from(n.querySelectorAll("*"))) {
+          if (ch.shadowRoot) { const hit = deepFind(ch.shadowRoot, sel); if (hit) return hit; }
+        }
+        return null;
+      };
+      const toggle = container ? deepFind(container, "button[aria-label*='toggle' i], button[aria-label*='open' i], [class*='dropdown-indicator' i]") : null;
       if (!toggle) return false;
       toggle.setAttribute(press, "toggle");
       return true;
@@ -792,7 +919,13 @@ async function expandClosedMenu(root: FormRoot, index: number): Promise<void> {
     .catch(() => false);
   if (marked) {
     await root.locator(`[${PRESS}="toggle"]`).first().click({ timeout: 2000 }).catch(() => undefined);
-    await root.evaluate((press) => document.querySelectorAll(`[${press}="toggle"]`).forEach((el) => el.removeAttribute(press)), PRESS).catch(() => undefined);
+    await root.evaluate((press) => {
+      const clear = (n: ParentNode): void => {
+        n.querySelectorAll(`[${press}="toggle"]`).forEach((el) => el.removeAttribute(press));
+        for (const el of Array.from(n.querySelectorAll("*"))) if (el.shadowRoot) clear(el.shadowRoot);
+      };
+      clear(document);
+    }, PRESS).catch(() => undefined);
   }
   const nowExpanded = await box.getAttribute("aria-expanded", { timeout: 1000 }).catch(() => null);
   if (nowExpanded !== "true") {
@@ -908,21 +1041,35 @@ export interface WayIn {
  */
 export async function findWayIn(page: FormRoot, score: (words: string) => number): Promise<WayIn | null> {
   const seen = await page.evaluate(() => {
+    const deepAll = (n: ParentNode, sel: string): Element[] => {
+      const out: Element[] = [];
+      const walk = (node: ParentNode): void => {
+        for (const el of Array.from(node.children)) {
+          if (el.matches(sel)) out.push(el);
+          if (el.shadowRoot) walk(el.shadowRoot);
+          walk(el);
+        }
+      };
+      walk(n);
+      return out;
+    };
+    const hostUp = (n: Element | null): Element | null => n?.parentElement ?? ((n?.getRootNode() as ShadowRoot | undefined)?.host ?? null);
+    const closestDeep = (el: Element | null, sel: string): Element | null => {
+      for (let c = el; c; c = hostUp(c)) if (c.matches(sel)) return c;
+      return null;
+    };
     const out: { words: string; href: string | null; at: number }[] = [];
-    const all = Array.from(document.querySelectorAll("a[href], button, [role='button'], [role='tab'], input[type='button']"));
+    const all = deepAll(document, "a[href], button, [role='button'], [role='tab'], input[type='button']");
     all.forEach((el, at) => {
       const box = (el as HTMLElement).getBoundingClientRect();
       const style = getComputedStyle(el);
       if (box.width < 8 || box.height < 8 || style.visibility === "hidden" || style.display === "none") return;
       // An open tab leads nowhere new.
       if (el.getAttribute("role") === "tab" && el.getAttribute("aria-selected") === "true") return;
-      // An application form's own send button is never a way in, whatever it says ("Apply" under the questions): pressing
-      // it sends what the form holds. Such a form asks for a file or for two or more answers. A one-box form's send button
-      // is still returned, for the caller to see and refuse (sendsAForm, below); a form with nothing to fill in only opens
-      // the next page.
       const button = el as HTMLButtonElement;
-      const asks = el.tagName === "BUTTON" && button.type === "submit" && button.form ? button.form.querySelectorAll("input:not([type='hidden']):not([type='submit']):not([type='button']):not([type='image']):not([type='reset']), textarea, select") : [];
-      if (asks.length >= 2 || Array.from(asks).some((input) => (input as HTMLInputElement).type === "file")) return;
+      const form = (el.tagName === "BUTTON" && button.type === "submit") ? (button.form ?? closestDeep(el, "form")) : null;
+      const asks = form ? deepAll(form, "input:not([type='hidden']):not([type='submit']):not([type='button']):not([type='image']):not([type='reset']), textarea, select") : [];
+      if (asks.length >= 2 || asks.some((input) => (input as HTMLInputElement).type === "file")) return;
       const words = ((el as HTMLElement).innerText || el.getAttribute("aria-label") || (el as HTMLInputElement).value || "").replace(/\s+/g, " ").trim();
       if (words === "" || words.length > 60) return;
       el.setAttribute("data-tukole-way", String(at));
@@ -952,11 +1099,16 @@ export async function sendsAForm(root: FormRoot, mark: string): Promise<boolean>
     .locator(`[data-tukole-way="${mark}"]`)
     .first()
     .evaluate((el) => {
+      const hostUp = (n: Element | null): Element | null => n?.parentElement ?? ((n?.getRootNode() as ShadowRoot | undefined)?.host ?? null);
+      const closestDeep = (c: Element | null, sel: string): Element | null => {
+        for (let cur = c; cur; cur = hostUp(cur)) if (cur.matches(sel)) return cur;
+        return null;
+      };
       if (el.tagName !== "BUTTON" && el.tagName !== "INPUT") return false;
       const control = el as HTMLButtonElement | HTMLInputElement;
       // The browser's own reading: a button with no type, or a type it does not know, is a submit button.
       if (control.type !== "submit" && control.type !== "image") return false;
-      const form = control.form ?? el.closest("form");
+      const form = (control.form ?? closestDeep(el, "form")) as HTMLFormElement | null;
       if (!form) return false;
       // As the browser reads it: a method it does not know is GET; the button's own formmethod comes first.
       const method = (control.hasAttribute("formmethod") ? control.formMethod : form.method).toLowerCase();
@@ -984,11 +1136,28 @@ export async function sendButton(root: FormRoot): Promise<Locator | null> {
   const found = await root
     .evaluate(
       ({ mark, send }) => {
-        document.querySelectorAll(`[${send}]`).forEach((el) => el.removeAttribute(send));
-        const fields = Array.from(document.querySelectorAll(`[${mark}]`));
+        const deepAll = (n: ParentNode, sel: string): Element[] => {
+          const out: Element[] = [];
+          const walk = (node: ParentNode): void => {
+            for (const el of Array.from(node.children)) {
+              if (el.matches(sel)) out.push(el);
+              if (el.shadowRoot) walk(el.shadowRoot);
+              walk(el);
+            }
+          };
+          walk(n);
+          return out;
+        };
+        const hostUp = (n: Element | null): Element | null => n?.parentElement ?? ((n?.getRootNode() as ShadowRoot | undefined)?.host ?? null);
+        const closestDeep = (el: Element | null, sel: string): Element | null => {
+          for (let c = el; c; c = hostUp(c)) if (c.matches(sel)) return c;
+          return null;
+        };
+        for (const old of deepAll(document, `[${send}]`)) old.removeAttribute(send);
+        const fields = deepAll(document, `[${mark}]`);
         const counts = new Map<Element, number>();
         for (const field of fields) {
-          const form = (field as HTMLInputElement).form ?? field.closest("form");
+          const form = (field as HTMLInputElement).form ?? closestDeep(field, "form");
           if (form) counts.set(form, (counts.get(form) ?? 0) + 1);
         }
         const [form, holds] = [...counts].sort((a, b) => b[1] - a[1])[0] ?? [null, 0];
@@ -999,7 +1168,7 @@ export async function sendButton(root: FormRoot): Promise<Locator | null> {
           return box.width > 0 && box.height > 0 && style.visibility !== "hidden" && style.display !== "none";
         };
         const words = (el: Element): string => ((el as HTMLElement).innerText || el.getAttribute("aria-label") || (el as HTMLInputElement).value || "").replace(/\s+/g, " ").trim();
-        const buttons = Array.from(form.querySelectorAll("button, input[type='button'], input[type='submit'], [role='button']")).filter((el) => {
+        const buttons = deepAll(form, "button, input[type='button'], input[type='submit'], [role='button']").filter((el) => {
           const said = words(el);
           return showing(el) && said.length <= 60 && /\b(submit|send|apply|finish)\b/i.test(said) && !/\b(add|upload|attach|autofill|remove|delete|cancel|back|previous|linkedin|indeed|google)\b/i.test(said);
         });
@@ -1025,6 +1194,23 @@ async function pressCookieButton(page: Page, words: RegExp): Promise<string> {
     const said = await frame
       .evaluate(
         ({ source, flags, press }) => {
+          const deepAll = (n: ParentNode, sel: string): Element[] => {
+            const out: Element[] = [];
+            const walk = (node: ParentNode): void => {
+              for (const el of Array.from(node.children)) {
+                if (el.matches(sel)) out.push(el);
+                if (el.shadowRoot) walk(el.shadowRoot);
+                walk(el);
+              }
+            };
+            walk(n);
+            return out;
+          };
+          const hostUp = (n: Element | null): Element | null => n?.parentElement ?? ((n?.getRootNode() as ShadowRoot | undefined)?.host ?? null);
+          const closestDeep = (el: Element | null, sel: string): Element | null => {
+            for (let c = el; c; c = hostUp(c)) if (c.matches(sel)) return c;
+            return null;
+          };
           const re = new RegExp(source, flags);
           const seen = (el: Element): boolean => {
             const check = (el as Element & { checkVisibility?: (o?: Record<string, boolean>) => boolean }).checkVisibility;
@@ -1033,18 +1219,18 @@ async function pressCookieButton(page: Page, words: RegExp): Promise<string> {
           };
           // Only inside a banner about cookies: a block within a few levels whose words are about cookies or consent.
           const inBanner = (el: Element): boolean => {
-            for (let node: Element | null = el.parentElement, depth = 0; node && depth < 8; node = node.parentElement, depth++) {
+            for (let node: Element | null = hostUp(el), depth = 0; node && depth < 8; node = hostUp(node), depth++) {
               if (/cookie|consent|gdpr|tracking technolog/i.test(`${node.id} ${String(node.className)} ${node.getAttribute("aria-label") ?? ""}`)) return true;
-              if (/\bcookies?\b/i.test((node.textContent ?? "").slice(0, 3000)) && node.querySelectorAll("input:not([type='checkbox']), textarea, select").length === 0) return true;
+              if (/\bcookies?\b/i.test((node.textContent ?? "").slice(0, 3000)) && deepAll(node, "input:not([type='checkbox']), textarea, select").length === 0) return true;
             }
             return false;
           };
-          for (const el of Array.from(document.querySelectorAll("button, [role='button'], a[role='button']"))) {
+          for (const el of deepAll(document, "button, [role='button'], a[role='button']")) {
             const text = ((el as HTMLElement).innerText || el.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim();
             if (!re.test(text) || !seen(el) || !inBanner(el)) continue;
             // Never a button of a form that asks for typed answers: that is the application, not a cookie banner.
-            const form = (el as HTMLButtonElement).form ?? el.closest("form");
-            if (form && form.querySelector("input:not([type='checkbox']):not([type='radio']):not([type='hidden']), textarea, select")) continue;
+            const form = (el as HTMLButtonElement).form ?? closestDeep(el, "form");
+            if (form && deepAll(form, "input:not([type='checkbox']):not([type='radio']):not([type='hidden']), textarea, select").length > 0) continue;
             el.setAttribute(press, "cookie");
             return text;
           }
@@ -1055,7 +1241,13 @@ async function pressCookieButton(page: Page, words: RegExp): Promise<string> {
       .catch(() => "");
     if (!said) continue;
     const pressed = await frame.locator(`[${PRESS}="cookie"]`).first().click({ timeout: 3000 }).then(() => true).catch(() => false);
-    await frame.evaluate((press) => document.querySelectorAll(`[${press}]`).forEach((el) => el.removeAttribute(press)), PRESS).catch(() => undefined);
+    await frame.evaluate((press) => {
+      const clear = (n: ParentNode): void => {
+        n.querySelectorAll(`[${press}]`).forEach((el) => el.removeAttribute(press));
+        for (const el of Array.from(n.querySelectorAll("*"))) if (el.shadowRoot) clear(el.shadowRoot);
+      };
+      clear(document);
+    }, PRESS).catch(() => undefined);
     if (pressed) return said;
   }
   return "";
@@ -1105,9 +1297,26 @@ export async function unanswered(page: FormRoot): Promise<string[]> {
 /** What each field on the page holds right now, read from the page: the typed text, the chosen option, "ticked", "a file", or null when empty. */
 export async function valuesOf(page: FormRoot, indexes: readonly number[]): Promise<Map<number, string | null>> {
   const rows = await page.evaluate(
-    ({ mark, list }) =>
-      list.map((index) => {
-        const all = Array.from(document.querySelectorAll(`[${mark}="${index}"]`));
+    ({ mark, list }) => {
+      const deepAll = (n: ParentNode, sel: string): Element[] => {
+        const out: Element[] = [];
+        const walk = (node: ParentNode): void => {
+          for (const el of Array.from(node.children)) {
+            if (el.matches(sel)) out.push(el);
+            if (el.shadowRoot) walk(el.shadowRoot);
+            walk(el);
+          }
+        };
+        walk(n);
+        return out;
+      };
+      const hostUp = (n: Element | null): Element | null => n?.parentElement ?? ((n?.getRootNode() as ShadowRoot | undefined)?.host ?? null);
+      const closestDeep = (el: Element | null, sel: string): Element | null => {
+        for (let c = el; c; c = hostUp(c)) if (c.matches(sel)) return c;
+        return null;
+      };
+      return list.map((index) => {
+        const all = deepAll(document, `[${mark}="${index}"]`);
         const el = all[0] as HTMLInputElement | HTMLSelectElement | undefined;
         if (!el) return [index, null] as [number, string | null];
         const type = (el.getAttribute("type") ?? "").toLowerCase();
@@ -1125,27 +1334,20 @@ export async function valuesOf(page: FormRoot, indexes: readonly number[]): Prom
         }
         if (type === "checkbox") return [index, (el as HTMLInputElement).checked ? "ticked" : null] as [number, string | null];
         if (type === "file") {
-          const block = el.closest("div, fieldset, section")?.parentElement ?? el.parentElement;
+          const block = hostUp(closestDeep(el, "div, fieldset, section")) ?? hostUp(el);
           const name = /[\w .()-]+\.(pdf|docx?|rtf|txt)\b/i.exec(block?.textContent ?? "");
           return [index, (el as HTMLInputElement).files?.length || name ? `a file${name ? `: ${name[0].trim()}` : ""}` : null] as [number, string | null];
         }
         if (el instanceof HTMLSelectElement) return [index, el.selectedIndex > 0 || el.value !== "" ? words(el.selectedOptions[0]?.textContent) : null] as [number, string | null];
         const isInput = el.tagName === "INPUT" || el.tagName === "TEXTAREA";
-        // Lever's place box keeps the place picked from its list in a hidden box beside it; words typed
-        // without a pick leave that empty, and Lever drops them.
-        // Only a block holding no other field: on a page whose fields share one parent, a block says nothing about this one.
-        const own = (node: Element | null | undefined): Element | null => (node && node.querySelectorAll("input:not([type='hidden']), select, textarea, [role='combobox']:not(input)").length <= 1 ? node : null);
-        const kept = own(el.parentElement)?.querySelector("input[type='hidden'][name='selectedLocation'], input#selected-location") as HTMLInputElement | null | undefined;
+        const own = (node: Element | null | undefined): Element | null => (node && deepAll(node, "input:not([type='hidden']), select, textarea, [role='combobox']:not(input)").length <= 1 ? node : null);
+        const kept = own(hostUp(el))?.querySelector("input[type='hidden'][name='selectedLocation'], input#selected-location") as HTMLInputElement | null | undefined;
         if (kept && kept !== el && kept.value.trim() === "") return [index, null] as [number, string | null];
         if (el.getAttribute("role") === "combobox" || el.getAttribute("aria-autocomplete") || !isInput) {
-          // A search-and-pick box keeps its chosen value next to the input, not in it.
-          for (let node: Element | null = el.parentElement, depth = 0; node && depth < 5; node = node.parentElement, depth++) {
-            // Past the block that holds this one field, a chosen value shown is another field's.
+          for (let node: Element | null = hostUp(el), depth = 0; node && depth < 5; node = hostUp(node), depth++) {
             if (!own(node)) break;
-            const chosen = node.querySelector('[class*="single-value" i], [class*="singleValue" i], [class*="multi-value" i], [class*="multiValue" i]');
+            const chosen = deepAll(node, '[class*="single-value" i], [class*="singleValue" i], [class*="multi-value" i], [class*="multiValue" i]')[0];
             if (chosen) {
-              // Greenhouse's phone country list shows only the code beside a flag ("+1"); the flag's class names the
-              // country (iti__us), so the choice reads as it was picked: "United States +1".
               const said = words(chosen.textContent);
               const flag = /\biti__([a-z]{2})\b/.exec(String(chosen.querySelector("[class*='iti__flag']")?.className ?? ""));
               let region: string | undefined;
@@ -1157,14 +1359,14 @@ export async function valuesOf(page: FormRoot, indexes: readonly number[]): Prom
               return [index, region && region.toLowerCase() !== flag![1] ? `${region} ${said}` : said] as [number, string | null];
             }
           }
-          // A list drawn without an input shows its choice as its own words, or its placeholder when none.
           if (!isInput) {
             const shown = words((el as HTMLElement).innerText ?? el.textContent);
             return [index, shown === null || /^(select|choose|search)\b.*$/i.test(shown) ? null : shown] as [number, string | null];
           }
         }
         return [index, words((el as HTMLInputElement).value)] as [number, string | null];
-      }),
+      });
+    },
     { mark: MARK, list: [...indexes] },
   );
   return new Map(rows);
@@ -1291,7 +1493,12 @@ async function pickHeld(page: FormRoot, field: FormField, option: string): Promi
   // A radio drawn over by its label or a [role=radio] block (Workable, styled Yes/No): press what is showing.
   const marked = await member
     .evaluate((el, press) => {
-      const standIn = el.closest("[role='radio']") ?? (el as HTMLInputElement).labels?.[0] ?? null;
+      const hostUp = (n: Element | null): Element | null => n?.parentElement ?? ((n?.getRootNode() as ShadowRoot | undefined)?.host ?? null);
+      let standIn: Element | null = null;
+      for (let c: Element | null = el; c; c = hostUp(c)) {
+        if (c.matches("[role='radio']")) { standIn = c; break; }
+      }
+      standIn ??= (el as HTMLInputElement).labels?.[0] ?? null;
       standIn?.setAttribute(press, "radio");
       return standIn !== null;
     }, PRESS)
@@ -1300,7 +1507,13 @@ async function pickHeld(page: FormRoot, field: FormField, option: string): Promi
   try {
     await page.locator(`[${PRESS}="radio"]`).first().click({ timeout: 4000 });
   } finally {
-    await page.evaluate((press) => document.querySelectorAll(`[${press}]`).forEach((el) => el.removeAttribute(press)), PRESS).catch(() => undefined);
+    await page.evaluate((press) => {
+      const clear = (n: ParentNode): void => {
+        n.querySelectorAll(`[${press}]`).forEach((el) => el.removeAttribute(press));
+        for (const el of Array.from(n.querySelectorAll("*"))) if (el.shadowRoot) clear(el.shadowRoot);
+      };
+      clear(document);
+    }, PRESS).catch(() => undefined);
   }
   if (!(await member.isChecked().catch(() => false))) throw new Error("the choice did not take");
 }
