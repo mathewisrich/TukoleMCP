@@ -22,8 +22,13 @@ const PRESS = "data-tukole-press";
  */
 export async function readFields(page: FormRoot): Promise<FormField[]> {
   return page.evaluate((mark) => {
-    const REQUIRED_TAIL = /[*✱]\s*(?:\(?\s*required\s*\)?\s*)?$/i;
-    const clean = (text: string | null | undefined): string => (text ?? "").replace(/\s+/g, " ").replace(/\s*[*✱]\s*(?:\(?\s*required\s*\)?\s*)?$/i, "").trim();
+    const REQUIRED_MARK = /(?:^\s*[*✱]\s*|[*✱]\s*(?:\(?\s*required\s*\)?\s*)?$)/i;
+    const clean = (text: string | null | undefined): string =>
+      (text ?? "")
+        .replace(/\s+/g, " ")
+        .replace(/^\s*[*✱]\s*/, "")
+        .replace(/\s*[*✱]\s*(?:\(?\s*required\s*\)?\s*)?$/i, "")
+        .trim();
     // Labels a widget gives itself that say what it is, not what it asks: they are no question.
     const GENERIC = /^(textbox|text box|text field|input|file[- ]?input|search|search\.\.\.|search…|select|select\.\.\.|select…|select an option\.*…?|choose\.*|combobox|null|undefined)$/i;
     const real = (text: string): string => (GENERIC.test(text) ? "" : text);
@@ -57,6 +62,14 @@ export async function readFields(page: FormRoot): Promise<FormField[]> {
       return clean((own.length > 0 ? own : parts).map((p) => textOf(p)).join(" "));
     };
 
+    // A container holding at most one visible field, never the whole form or page, so fallback searches cannot steal another field's label.
+    const singleField = (node: Element | null | undefined): boolean =>
+      !!node &&
+      node.tagName !== "FORM" &&
+      node.tagName !== "MAIN" &&
+      node.tagName !== "BODY" &&
+      node.querySelectorAll("input:not([type='hidden']):not([aria-hidden='true']), select, textarea, [role='combobox']:not(input)").length <= 1;
+
     // A file box is often labelled by its button ("Attach", "Upload"), with what it is for ("Resume/CV",
     // "Cover Letter") written on the group around it. Two boxes both called "Attach" cannot be told apart.
     const BUTTON_WORD = /^((attach|upload|choose|browse|select|add)( an?)?( new)?( files?)?s?|enter manually|dropbox|google drive|paste|drop or select\b.*|drag and drop\b.*|click to upload\b.*)$/i;
@@ -69,8 +82,8 @@ export async function readFields(page: FormRoot): Promise<FormField[]> {
       const id = clean(`${el.getAttribute("id") ?? ""} ${el.getAttribute("name") ?? ""}`).toLowerCase();
       if (/resume|cv\b/.test(id)) return "Resume/CV";
       if (/cover/.test(id)) return "Cover Letter";
-      for (let node: Element | null = el.parentElement, depth = 0; node && depth < 5; node = node.parentElement, depth++) {
-        for (const near of Array.from(node.querySelectorAll("legend, label, [class*='label' i]"))) {
+      for (let node: Element | null = el.parentElement, depth = 0; node && depth < 5 && singleField(node); node = node.parentElement, depth++) {
+        for (const near of Array.from(node.querySelectorAll("legend, label, [class*='label' i], h2, h3, h4, h5"))) {
           const text = textOf(near);
           if (!near.contains(el) && text && text.length < 60 && !BUTTON_WORD.test(text)) return text;
         }
@@ -79,10 +92,16 @@ export async function readFields(page: FormRoot): Promise<FormField[]> {
     };
 
     // The block a field sits in on systems that draw a label and its box apart (Chakra on Kula: the label's
-    // "for" names another id), and Lever's question blocks.
+    // "for" names another id; Workable: role="group" with aria-labelledby), and Lever's question blocks.
     const blockLabel = (el: Element): string => {
       const block = el.closest(".chakra-form-control, [role='group']");
-      const label = block ? Array.from(block.querySelectorAll("label")).find((l) => !l.contains(el) && !l.querySelector("input, select, textarea")) : undefined;
+      if (block && singleField(block)) {
+        const named = real(byIds(block.getAttribute("aria-labelledby"))) || real(clean(block.getAttribute("aria-label")));
+        if (named) return named;
+      }
+      const label = block && (block.classList.contains("chakra-form-control") || singleField(block))
+        ? Array.from(block.querySelectorAll("label")).find((l) => !l.contains(el) && !l.querySelector("input, select, textarea"))
+        : undefined;
       if (label && real(textOf(label))) return real(textOf(label));
       const lever = el.closest(".application-question")?.querySelector(".application-label .text, .application-label");
       if (lever && !lever.contains(el) && real(textOf(lever))) return real(textOf(lever));
@@ -109,9 +128,9 @@ export async function readFields(page: FormRoot): Promise<FormField[]> {
       }
       const block = blockLabel(el);
       if (block) return block;
-      // Fall back to the nearest label-like text in the field's own block.
-      for (let node: Element | null = el.parentElement, depth = 0; node && depth < 4; node = node.parentElement, depth++) {
-        const near = node.querySelector("label, legend, [class*='label' i]");
+      // Fall back to the nearest label-like text in the field's own single-field block.
+      for (let node: Element | null = el.parentElement, depth = 0; node && depth < 4 && singleField(node); node = node.parentElement, depth++) {
+        const near = node.querySelector("label, legend, [class*='label' i]") ?? node.querySelector("h2, h3, h4, h5");
         if (near && !near.contains(el) && real(textOf(near))) return real(textOf(near));
       }
       // A name made up by the page ("FnqjrCE2FL", Rippling's phone country list) says nothing a person can read.
@@ -137,6 +156,12 @@ export async function readFields(page: FormRoot): Promise<FormField[]> {
       // Lever writes the question in the block's .application-label, outside the labels round each choice.
       const lever = el.closest(".application-question")?.querySelector(".application-label .text, .application-label");
       if (lever && !lever.querySelector("input")) return textOf(lever);
+      // Breezy and similar forms wrap one question (its heading and choices) in a .question block.
+      const question = el.closest("[class~='question']");
+      if (question) {
+        const head = question.querySelector("legend, [class*='question-title' i], [class*='label' i]") ?? question.querySelector("h2, h3, h4, h5");
+        if (head && !head.querySelector("input") && real(textOf(head))) return real(textOf(head));
+      }
       return "";
     };
 
@@ -209,7 +234,7 @@ export async function readFields(page: FormRoot): Promise<FormField[]> {
     );
 
     // Some job systems mark a question as required on its label, with a class, and nowhere on the input.
-    const markedRequired = (label: Element | null | undefined): boolean => !!label && (/required/i.test(String(label.className)) || REQUIRED_TAIL.test((label.textContent ?? "").trim()));
+    const markedRequired = (label: Element | null | undefined): boolean => !!label && (/required/i.test(String(label.className)) || REQUIRED_MARK.test((label.textContent ?? "").trim()));
     // A star drawn beside the label rather than in it (Rippling: <span id="field-4-label">Résumé</span><span>*</span>).
     const starBeside = (el: Element): boolean => {
       const ids = (el.getAttribute("aria-labelledby") ?? el.closest("label")?.getAttribute("aria-labelledby") ?? "").split(/\s+/).filter((id) => /[-_]label$/i.test(id));
@@ -228,13 +253,30 @@ export async function readFields(page: FormRoot): Promise<FormField[]> {
       if (group.getAttribute("aria-required") === "true") return true;
       return (group.getAttribute("aria-labelledby") ?? "").split(/\s+/).some((id) => id !== "" && markedRequired(document.getElementById(id)));
     };
+    const byIdFirst = (ids: string | null | undefined): Element | null => {
+      if (!ids) return null;
+      const parts = ids.split(/\s+/).map((id) => document.getElementById(id)).filter((p): p is HTMLElement => p !== null);
+      return parts.find((p) => /[-_]label$/i.test(p.id)) ?? parts[0] ?? null;
+    };
     const questionLabel = (el: Element): Element | null => {
       const input = el as HTMLInputElement;
       if (input.labels && input.labels.length > 0) return input.labels[0]!;
+      const labelled = byIdFirst(el.getAttribute("aria-labelledby"));
+      if (labelled) return labelled;
       const named = input.name ? document.querySelector(`label[for="${CSS.escape(input.name)}"]`) : null;
       if (named) return named;
       const entry = el.closest("fieldset, [role='radiogroup'], [role='group'], [class*='field-entry' i], [class*='fieldEntry' i]");
-      return entry?.querySelector("legend, label, [class*='question-title' i]") ?? el.closest(".application-question")?.querySelector(".application-label .text, .application-label") ?? null;
+      if (entry && singleField(entry)) {
+        const groupNamed = byIdFirst(entry.getAttribute("aria-labelledby"));
+        if (groupNamed) return groupNamed;
+      }
+      const entryLabel = entry?.querySelector("legend, label, [class*='question-title' i]") ?? null;
+      if (entryLabel) return entryLabel;
+      return (
+        el.closest(".application-question")?.querySelector(".application-label .text, .application-label") ??
+        el.closest("[class~='question']")?.querySelector("h2, h3, h4, h5") ??
+        null
+      );
     };
 
     // A yes-or-no question drawn as two buttons (with a hidden tick box behind them) is one question with two choices.
@@ -267,7 +309,7 @@ export async function readFields(page: FormRoot): Promise<FormField[]> {
       }
       // A phone box's own country button (Recruitee's "Select country calling code: Netherlands", the country list of
       // react-phone-number-input) is part of the phone question, not one of its own: the filler sets the number's code.
-      if (el.closest(".PhoneInputCountry") || (tag !== "INPUT" && el.closest(".PhoneInput")) || /^select country (calling )?code\b/i.test(el.getAttribute("aria-label") ?? "")) continue;
+      if (el.closest(".PhoneInputCountry") || ((tag !== "INPUT" || type === "combobox") && el.closest(".PhoneInput")) || /^select country (calling )?code\b/i.test(el.getAttribute("aria-label") ?? "")) continue;
       // A box that only offers to fill the form from a resume is not a question on the form.
       if (type === "file" && autofillBox(el)) continue;
       // A radio or tick box drawn over (Workable, styled Yes/No) is kept when what stands for it is showing.
@@ -318,7 +360,11 @@ export async function readFields(page: FormRoot): Promise<FormField[]> {
           index,
           label: groupLabel(el) || consentLabel || labelOf(el),
           kind: "radio",
-          required: members.some((m) => (m as HTMLInputElement).required || m.getAttribute("aria-required") === "true") || markedRequired(group?.querySelector("legend, label")) || markedRequired(el.closest(".application-question")?.querySelector(".application-label .text")),
+          required:
+            members.some((m) => (m as HTMLInputElement).required || m.getAttribute("aria-required") === "true") ||
+            markedRequired(group?.querySelector("legend, label")) ||
+            markedRequired(el.closest(".application-question")?.querySelector(".application-label .text")) ||
+            markedRequired(el.closest("[class~='question']")?.querySelector("h2, h3, h4, h5")),
           options: members.map((m) => labelOf(m)),
         });
         continue;
@@ -326,9 +372,11 @@ export async function readFields(page: FormRoot): Promise<FormField[]> {
 
       // Tick boxes that are the choices of one question carry the question in front of their own words.
       if (type === "checkbox") {
-        const group = el.closest("fieldset, [role='group'], .application-question");
+        const group = el.closest("fieldset, [role='group'], .application-question, [class~='question']");
         const boxes = group ? group.querySelectorAll("input[type='checkbox']").length : 0;
-        const askedEl = group ? (group.querySelector("legend, label[class*='title' i], label[class*='heading' i], [class*='question-title' i], .application-label .text") ?? null) : null;
+        const askedEl = group
+          ? (group.querySelector("legend, label[class*='title' i], label[class*='heading' i], [class*='question-title' i], .application-label .text") ?? group.querySelector("h2, h3, h4, h5"))
+          : null;
         const asked = askedEl ? textOf(askedEl) : "";
         const own = labelOf(el);
         if (boxes >= 2 && asked && asked !== own) {
@@ -349,7 +397,7 @@ export async function readFields(page: FormRoot): Promise<FormField[]> {
         label: labelOf(el),
         kind: type,
         required:
-          input.required || el.getAttribute("aria-required") === "true" || REQUIRED_TAIL.test(rawLabel.trim()) || markedRequired(questionLabel(el)) || starBeside(el) || (type === "file" && uploadGroupRequired(el)),
+          input.required || el.getAttribute("aria-required") === "true" || REQUIRED_MARK.test(rawLabel.trim()) || markedRequired(questionLabel(el)) || starBeside(el) || (type === "file" && uploadGroupRequired(el)),
         options: type === "select" ? Array.from((el as HTMLSelectElement).options).map((o) => clean(o.textContent)).filter(Boolean) : [],
         name: input.id || input.name || "",
         ...(hint ? { hint } : {}),
@@ -894,7 +942,7 @@ export async function sendButton(root: FormRoot): Promise<Locator | null> {
 }
 
 /** A cookie banner's button that refuses everything it can. */
-const COOKIE_REFUSE = /^(decline all( non-necessary( cookies)?)?|reject all( non-necessary( cookies)?)?|decline|reject|refuse all|refuse|deny all|deny|allow necessary only|only necessary|necessary only|strictly necessary only|use necessary cookies only|accept necessary( cookies)?( only)?|accept only necessary( cookies)?|reject non-essential( cookies)?|decline optional cookies|reject optional cookies|continue without accepting)$/i;
+const COOKIE_REFUSE = /^(decline all( non-necessary( cookies)?)?|reject all( non-necessary( cookies)?)?|decline|reject|refuse all|refuse|deny all|deny|allow necessary only|only necessary|necessary only|strictly necessary only|use necessary cookies only|accept necessary( cookies)?( only)?|accept only necessary( cookies)?|agree to (?:only )?necessary(?: cookies)?(?: only)?|reject non-essential( cookies)?|decline optional cookies|reject optional cookies|continue without accepting)$/i;
 /** In a banner with no refuse button: the button that opens its choices, and the one that saves them untouched. */
 const COOKIE_CHOOSE = /^(manage preferences|manage cookies|manage settings|cookie settings|cookies settings|customi[sz]e|show purposes|preferences)$/i;
 const COOKIE_SAVE = /^(allow selection|save (my )?(preferences|choices|settings)|confirm (my )?choices|save and close|save)$/i;

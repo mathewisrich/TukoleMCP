@@ -446,6 +446,23 @@ async function fillHeld(
           want = typedWant(field, text);
         }
         await typeInto(field, text);
+        // A phone box with a short maxlength (e.g. maxlength="10") cuts off dashes/spaces from "555-555-0100";
+        // retry with compact digits so the full number fits instead of being cleared on readback.
+        if (want.how === "phone") {
+          const got = (await valuesOf(root, [field.index]).catch(() => null))?.get(field.index) ?? null;
+          if (got !== null && heldWrong(want, got) !== null) {
+            const raw = digits(text);
+            const addedCode = text !== answer.value && /^\s*\+/.test(text);
+            const codeDigits = want.code ? digits(want.code) : "";
+            const national = !addedCode && codeDigits && raw.length > 10 && raw.startsWith(codeDigits) ? raw.slice(codeDigits.length) : "";
+            const tries = [...new Set([/^\s*\+/.test(text) ? `+${raw}` : "", addedCode ? "" : raw, national])].filter((t) => t !== "" && t !== text);
+            for (const compact of tries) {
+              await typeInto(field, compact);
+              const after = (await valuesOf(root, [field.index]).catch(() => null))?.get(field.index) ?? null;
+              if (after !== null && heldWrong(want, after) === null) break;
+            }
+          }
+        }
       } else if (field.kind === "select" || field.kind === "radio" || field.kind === "yesno") {
         const ownStatus = plan.answerKey === "authorized_to_work" ? (answers.get("work_status")?.value ?? "") : "";
         const option =

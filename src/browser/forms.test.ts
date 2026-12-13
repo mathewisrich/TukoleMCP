@@ -280,3 +280,58 @@ test("batch 1b: Teamtailor cookie decline, BambooHR file-input label, Personio h
     await browser.close();
   }
 });
+
+test("leading stars, role=group aria-labelledby, CookieScript necessary button, Breezy h3 questions and Rippling PhoneInput combobox", { skip: NO_BROWSER }, async () => {
+  const { refuseCookies } = await import("./forms.ts");
+  const browser = await launchChromium();
+  try {
+    const page = await browser.newPage();
+    await page.route("**/*", (route) => route.abort());
+    await page.setContent(`<!doctype html>
+      <div id="cookiescript_injected" class="cookie-banner" role="dialog" aria-label="Cookies">
+        <p>We use cookies.</p>
+        <button type="button" id="ck-nec" onclick="this.parentElement.remove();window.__refused=true">Agree to necessary</button>
+        <button type="button" id="ck-all">Agree to all</button>
+      </div>
+      <form>
+        <div><label for="sc">*School</label><input id="sc" type="text"></div>
+        <div><span id="addr-lbl">*Address</span><input id="addr" aria-labelledby="addr-lbl" type="text" value="GeoIP City"></div>
+        <div role="group" aria-labelledby="li-lbl"><span id="li-lbl">*LinkedIn Profile</span><input id="li" type="text"></div>
+        <div class="dropzone"><label for="ph"><svg><title>Photo</title></svg></label><input id="ph" type="file"><span>Photo</span></div>
+        <div class="PhoneInput">
+          <label for="tel">Phone number</label>
+          <input id="cc" role="combobox" aria-label="Search" value="+1">
+          <input id="tel" type="tel">
+        </div>
+        <ul class="questions">
+          <li class="question"><div><h3><span>Current Company</span><span class="required">*</span></h3><input id="co" type="text"></div></li>
+          <li class="question">
+            <h3><span>Gender</span></h3>
+            <ul>
+              <li><label><input type="radio" name="gender" value="female"><span>Female</span></label></li>
+              <li><label><input type="radio" name="gender" value="male"><span>Male</span></label></li>
+            </ul>
+          </li>
+        </ul>
+      </form>`);
+    assert.equal(await refuseCookies(page), "Agree to necessary");
+    assert.equal(await page.evaluate(() => (window as any).__refused === true), true);
+
+    const fields = await readFields(page);
+    assert.deepEqual(
+      fields.map((f) => [f.label, f.kind, f.required]),
+      [
+        ["School", "text", true],
+        ["Address", "prefilled", true],
+        ["LinkedIn Profile", "text", true],
+        ["", "file", false],
+        ["Phone number", "tel", false],
+        ["Current Company", "text", true],
+        ["Gender", "radio", false],
+      ],
+    );
+    assert.equal(await page.inputValue("#cc"), "+1", "Rippling PhoneInput country combobox skipped and untouched");
+  } finally {
+    await browser.close();
+  }
+});

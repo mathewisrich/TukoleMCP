@@ -369,3 +369,23 @@ test("first fill replaces a site's geo-IP prefill in location and address while 
     await browser.close();
   }
 });
+
+test("a phone box with maxlength=10 gets digits only instead of being truncated and wiped", { skip: NO_BROWSER }, async () => {
+  const browser = await launchChromium();
+  try {
+    const page = await browser.newPage();
+    await page.route("**/*", (route) => route.abort());
+    await page.setContent(`<form action="https://example.invalid/apply" method="post">
+      <label for="p10">Phone</label><input id="p10" type="tel" maxlength="10">
+      <label for="p6">Mobile phone</label><input id="p6" type="tel" maxlength="6">
+    </form>`);
+    const report = await fillForm(page, await readFields(page), ANSWERS, new Map());
+    assert.equal(await page.inputValue("#p10"), "5555550100");
+    assert.equal(report.find((r) => r.label === "Phone")?.action, "filled");
+    // A box too short even for 10 digits is still caught and emptied so a broken number is never submitted.
+    assert.equal(await page.inputValue("#p6"), "");
+    assert.equal(report.find((r) => r.label === "Mobile phone")?.action, "needs_you");
+  } finally {
+    await browser.close();
+  }
+});
