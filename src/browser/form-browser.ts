@@ -4,7 +4,7 @@ import { rm } from "node:fs/promises";
 import type { Browser, BrowserContext, Page, Request as WireRequest } from "playwright-core";
 import { checkAddress } from "../safety/addresses.ts";
 import { showsPrivate, touchesProtectedTopic } from "../safety/privacy.ts";
-import { looksSubmitted } from "./confirmation.ts";
+import { looksSubmitted, saysReceipt } from "./confirmation.ts";
 import { fillForm, jobSystemAt, type FilledField } from "./fill.ts";
 import {
   choicesOf,
@@ -532,7 +532,9 @@ export function denies(text: string): boolean {
 const NOT_SUBMITTED = new RegExp(
   [
     String.raw`\b(?:application|submission|form)\b[^.!?]{0,40}?\b(?:could ?n['’]?t|could not|cannot|can['’]t|was ?n['’]?t|was not|has ?n['’]?t|has not|is ?n['’]?t|is not|did ?n['’]?t|did not|were not|not)\b(?: (?:be|been|yet))* (?:submitted|sent|received|processed|saved|accepted|go through)\b`,
-    String.raw`\b(?:could ?n['’]?t|could not|cannot|can['’]t|unable to|not able to|failed to) (?:submit|send|process) (?:your|the|this|my) (?:application|submission|form)\b`,
+    String.raw`\b(?:could ?n['’]?t|could not|cannot|can['’]t|unable to|not able to|failed to) (?:submit|send|process|save|receive) (?:(?:your|the|this|my) )?(?:application|submission|form)\b`,
+    String.raw`\b(?:problem|error|issue|trouble) (?:while |when )?(?:submitting|sending|saving|processing) (?:your|the|this|my) (?:application|submission|form)\b`,
+    String.raw`\b(?:no longer (?:accepting|taking) applications|(?:job|position|role|posting) (?:is|has) (?:closed|been closed|been filled))\b`,
     String.raw`\b(?:submission|application) (?:has )?failed\b|\bnothing was sent\b`,
   ].join("|"),
   "i",
@@ -625,7 +627,13 @@ export function afterPress(seen: {
   if (answer !== undefined && answer >= 400) return { problems: words.length > 0 ? words : [`the site turned the application down (it answered ${answer})`], lost: null };
   // The form is gone, or shown again under other words: a marked box or an alert that denies the send, or a sentence that
   // says this application could not be submitted, says it did not go in; a footer line on the page that follows does not.
-  if (formGone) return { problems: [...new Set([...marked.filter(denies), ...newLines.filter(deniesApplication)])], lost: null };
+  if (formGone) {
+    const problems = [...new Set([...marked.filter(denies), ...newLines.filter(deniesApplication)])];
+    // The page also says plainly that it went in ("You're all set"): it may have. Kept as sent, not confirmed, so that
+    // it is not sent a second time.
+    if (problems.length > 0 && saysReceipt([...marked, ...newLines])) return { problems: [], lost: null };
+    return { problems, lost: null };
+  }
   return { problems: words, lost: null };
 }
 

@@ -75,6 +75,13 @@ test("after the press the wire decides first: a refusal, a lost answer and a sen
     assert.deepEqual(afterPress({ ...base, answer: 200, moved: true, formGone: true, newLines: ["Something went wrong", line] }).problems, [line], line);
   }
   assert.deepEqual(afterPress({ ...base, answer: 200, moved: true, formGone: true, newLines: ["Something went wrong", "If your application could not be submitted, contact us."] }).problems, []);
+  // Refusals in other words, with the form gone.
+  for (const line of ["There was a problem submitting your application.", "Unable to submit application.", "Error: could not save your application.", "This job is no longer accepting applications.", "Sorry, we couldn't process your application."]) {
+    assert.deepEqual(afterPress({ ...base, answer: 200, moved: true, formGone: true, newLines: [line] }).problems, [line], line);
+  }
+  // A box that says both "you're all set" and a refusal word: it may have gone in, so it is kept, not refused.
+  assert.deepEqual(afterPress({ ...base, answer: 200, moved: true, formGone: true, marked: ["You are all set. Applications sent by post cannot be processed."] }).problems, []);
+  assert.deepEqual(afterPress({ ...base, answer: 200, moved: true, formGone: true, newLines: ["Thanks for your interest.", "Unfortunately your application could not be submitted."] }).problems, ["Unfortunately your application could not be submitted."]);
   // A send by GET whose own answer is 404 at the form's target: turned down.
   assert.ok(afterPress({ ...base, answer: 404, moved: true, formGone: true, newLines: ["Not Found"] }).problems.length > 0);
   // Under 400 with the form still there: the words decide.
