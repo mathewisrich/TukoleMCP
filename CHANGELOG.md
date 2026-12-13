@@ -4,12 +4,47 @@ Every release is listed here, newest first. The format follows [Keep a Changelog
 
 ## [Unreleased]
 
-### Changed
+## [0.3.0] - 2026-12-13
 
-- find_jobs leaves out a job whose board gives a date more than 60 days old, unless you ask for older jobs or for jobs posted within a number of days. A job whose board gives no date stays.
+### Forms
+
+- Dropdowns, search lists, yes/no buttons and place lists are picked reliably across job systems. `change_form_answer` understands state and city shorthand ("ny", "NYC", "New York") and, on a miss, returns the choices that showed up for what was typed.
+- Re-filling an open application stays on the same page without reloading, keeps anything you typed or picked by hand, and fills empty boxes again (such as answers a page cleared when it redrew itself, or facts you added since the first fill). An optional box you unticked stays unticked.
+- Multi-step forms work across steps, whether moving to the next step keeps the same address or opens a new page on the same site. Re-filling reads the new step fresh and fills its questions.
+- If you already submitted by hand and the form now shows a thank-you or confirmation page, re-filling fills nothing, closes the form and asks whether you want to record it with `record_application`.
+- Workday links, and pages that only offer sign-in or "Start your application", are reported as needing an account; nothing is typed and the window closes.
+- More cookie banners are declined ("Decline all non-necessary cookies", "Reject all non-necessary", "Agree to necessary"), without agreeing to tracking cookies.
+- More question shapes are read right across Workable, Breezy, Recruitee, Rippling and other job systems: leading and trailing required stars ("*Address", "* (required)", "*Required"), "First" and "Last" name boxes, "province" as a state, question headings inside blocks, and file uploads labelled only by their heading (such as Resume). A page's language switcher outside the form and a phone box's own country-code list are left alone.
+- Dates are read in your local time instead of a day early and typed in the format the box expects (`yyyy-mm-dd`, `dd/mm/yyyy`, `mm/dd/yyyy`, `mm/yyyy`). A formatted phone number that a short box cuts off is typed as digits instead of being cleared. A location or address the site pre-filled from your connection is replaced with your own on the first fill.
+- Bare links in your facts (such as `linkedin.com/in/name`) get `https://` added when typed into a URL box so the site accepts them at submit; your facts file stays unchanged.
+- Pay questions in a dropdown ("pay requirements", "financial expectations") can be answered with `change_form_answer`. A question that mixes pay with work authorization is still refused.
+- The tracker's `resume_sent` records what was actually attached to the form at submit, across re-fills and multi-step forms. If you empty or swap the resume file in the window, Tukole no longer claims the earlier approved resume was sent.
+- Password and passcode boxes, signatures and initials (including "type your full name below" attestations), alternate or secondary email and phone boxes, and employee-referral questions are now left for you instead of being filled from look-alike facts. Your current title and company go only in the first work-history row, and a job posting marked as closed stops before anything is typed.
+
+### Search
+
+- `find_jobs` leaves out a job whose board gives a date more than 60 days old, unless you ask for older jobs or for jobs posted within a number of days. A job whose board gives no date stays.
 - A search for a new grad leaves out a role that requires a PhD, including a title such as "New PhD Graduate", and a role that asks for 2 or more years. "New college grad" and "0-2 years" stay. A plain title that states no years now counts. "1+ years" without words that the role is for new graduates still stays out. Asking for PhD roles keeps them.
+- Jobs whose application form needs an account are marked in search results, and open forms are listed first.
 - When every board has been read and fewer jobs matched than you asked for, the result says the boards ran out.
 - Pay over $900,000 is still listed, and the result says that pay looks suspect.
+
+### Setup
+
+- Typing "Start Tukole" starts the one-time browser download right away without asking first, and asks for your job, place and resume in one message while skipping anything you already gave. Replies are shorter, act on your answers at once, never ask for the same thing twice, and keep refusals to one line.
+- `tukole-mcp init` now finds and sets up Gemini CLI and Antigravity (`--client gemini-cli` or `gemini`, and `--client antigravity` or `agy`), keeping the rest of those settings files untouched.
+- The resume picture from `render_resume_pdf` now appears directly in the chat, without asking for folder access.
+- Resume import reads dates and places inside round or square brackets at the end of a job or school line, such as "Staff Engineer, Orbit Systems (Jan 2023 - Present, Austin, TX)" or "[2018 - 2020, Remote]", without leaving a stray bracket in the company name.
+- Plainer wording across the README and tool descriptions ("job system", "window", and app settings in place of technical terms).
+
+### Safety
+
+- A filled form's picture is never sent into the chat as an image; it stays on your computer because it holds your answers.
+- Re-filling an open form, including moving to a new step, always starts a fresh review so `submit_application` refuses to send until you have seen the updated form.
+- If an open form window moves to a different site, Tukole refuses plainly and drops the stale form so a fresh fill opens the job cleanly instead of getting stuck.
+- Pages showing a DataDome, Cloudflare, PerimeterX or AWS WAF challenge are reported as a check only you can clear in Tukole's window; Tukole never works around them. Background scripts those services load on ordinary pages no longer hold up a normal form.
+- An inline "I am not a robot" or security-code tick box on the form is now reported among the checks you must clear at fill time, as submit already did. Tukole only reads it and never ticks or solves it.
+- Tukole's browser no longer probes your local network, so macOS does not show a prompt asking whether your chat app may find devices on your local network.
 
 ## [0.2.0] - 2026-12-13
 
@@ -147,5 +182,6 @@ The first public release.
 - A question known only by its choices ("Which of these describe you" with White, Asian and so on) is never ticked or picked from a remembered answer, and a remembered answer that is itself a private choice ("Asian", "Female") is never put into any list. change_form_answer will not set a search box to such a choice from the chat either, and never keeps one for later forms.
 - Links Tukole reads (get_job with a link, find_people's company pages) connect only to the address that was checked. Before, the name was checked and then looked up again when connecting, so a name that changed its answer in between could lead into the user's own network.
 
+[0.3.0]: https://github.com/mathewisrich/TukoleMCP/releases/tag/v0.3.0
 [0.2.0]: https://github.com/mathewisrich/TukoleMCP/releases/tag/v0.2.0
 [0.1.0]: https://github.com/mathewisrich/TukoleMCP/releases/tag/v0.1.0

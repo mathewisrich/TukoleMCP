@@ -12,13 +12,13 @@ Tukole is an [MCP](https://modelcontextprotocol.io) server that runs on your own
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![Node.js 22.13+](https://img.shields.io/badge/node-%3E%3D22.13-339933)](https://nodejs.org)
 
-[<img src="https://img.shields.io/badge/Claude-Add_to_Claude-D97757?style=flat-square&logo=claude&logoColor=white" alt="Add to Claude" height="32">](https://github.com/mathewisrich/TukoleMCP/releases/download/v0.2.0/Tukole-0.2.0.mcpb)
-[<img src="https://cursor.com/deeplink/mcp-install-dark.svg" alt="Install in Cursor" height="32">](https://cursor.com/en/install-mcp?name=tukole&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsInR1a29sZS1tY3BAMC4yLjAiXX0%3D)
-[<img src="https://img.shields.io/badge/VS_Code-VS_Code?style=flat-square&label=Install%20Server&color=0098FF" alt="Install in VS Code" height="32">](https://vscode.dev/redirect/mcp/install?name=tukole&config=%7B%22type%22%3A%22stdio%22%2C%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22tukole-mcp%400.2.0%22%5D%7D)
-[<img src="https://img.shields.io/badge/VS_Code_Insiders-VS_Code_Insiders?style=flat-square&label=Install%20Server&color=24bfa5" alt="Install in VS Code Insiders" height="32">](https://insiders.vscode.dev/redirect/mcp/install?name=tukole&config=%7B%22type%22%3A%22stdio%22%2C%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22tukole-mcp%400.2.0%22%5D%7D&quality=insiders)
-[<img src="https://files.lmstudio.ai/deeplink/mcp-install-dark.svg" alt="Add to LM Studio" height="32">](https://lmstudio.ai/install-mcp?name=tukole&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsInR1a29sZS1tY3BAMC4yLjAiXX0%3D)
-[<img src="https://goose-docs.ai/img/extension-install-dark.svg" alt="Install in Goose" height="32">](https://goose-docs.ai/extension?cmd=npx&arg=-y&arg=tukole-mcp%400.2.0&id=tukole&name=Tukole&description=Tukole)
-[<img src="https://kiro.dev/images/add-to-kiro.svg" alt="Add to Kiro" height="32">](https://kiro.dev/launch/mcp/add?name=tukole&config=%7B%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22tukole-mcp%400.2.0%22%5D%7D)
+[<img src="https://img.shields.io/badge/Claude-Add_to_Claude-D97757?style=flat-square&logo=claude&logoColor=white" alt="Add to Claude" height="32">](https://github.com/mathewisrich/TukoleMCP/releases/download/v0.3.0/Tukole-0.3.0.mcpb)
+[<img src="https://cursor.com/deeplink/mcp-install-dark.svg" alt="Install in Cursor" height="32">](https://cursor.com/en/install-mcp?name=tukole&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsInR1a29sZS1tY3BAMC4zLjAiXX0%3D)
+[<img src="https://img.shields.io/badge/VS_Code-VS_Code?style=flat-square&label=Install%20Server&color=0098FF" alt="Install in VS Code" height="32">](https://vscode.dev/redirect/mcp/install?name=tukole&config=%7B%22type%22%3A%22stdio%22%2C%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22tukole-mcp%400.3.0%22%5D%7D)
+[<img src="https://img.shields.io/badge/VS_Code_Insiders-VS_Code_Insiders?style=flat-square&label=Install%20Server&color=24bfa5" alt="Install in VS Code Insiders" height="32">](https://insiders.vscode.dev/redirect/mcp/install?name=tukole&config=%7B%22type%22%3A%22stdio%22%2C%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22tukole-mcp%400.3.0%22%5D%7D&quality=insiders)
+[<img src="https://files.lmstudio.ai/deeplink/mcp-install-dark.svg" alt="Add to LM Studio" height="32">](https://lmstudio.ai/install-mcp?name=tukole&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsInR1a29sZS1tY3BAMC4zLjAiXX0%3D)
+[<img src="https://goose-docs.ai/img/extension-install-dark.svg" alt="Install in Goose" height="32">](https://goose-docs.ai/extension?cmd=npx&arg=-y&arg=tukole-mcp%400.3.0&id=tukole&name=Tukole&description=Tukole)
+[<img src="https://kiro.dev/images/add-to-kiro.svg" alt="Add to Kiro" height="32">](https://kiro.dev/launch/mcp/add?name=tukole&config=%7B%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22tukole-mcp%400.3.0%22%5D%7D)
 
 [Start in one click](#start-in-one-click) · [What you can ask](#what-you-can-ask) · [Install](#install) · [Tools](#tools) · [Configuration](#configuration) · [Privacy](#privacy) · [Limits](#limits-and-known-gaps) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
 
@@ -29,7 +29,7 @@ There is no account to make, nothing to sign up for and no key. Pick the app you
 - **The Claude app (Mac or Windows).** Click **Add to Claude** above to download Tukole (or open [Tukole's download page](https://github.com/mathewisrich/TukoleMCP/releases/latest) and, under **Assets**, click the file whose name starts with `Tukole-` and ends in `.mcpb`). Open the downloaded file and click **Install**. Then start a new chat and type **Start Tukole**. The first time Tukole does something, Claude asks you to allow it, and a Mac may ask whether Claude can use your Documents folder, where Tukole keeps your files. Say yes to both. You need nothing else.
 - **Claude Code.** Type `/plugin install tukole --marketplace mathewisrich/TukoleMCP`, then `/tukole:start`.
 - **Cursor, VS Code, LM Studio, Goose or Kiro.** Click its button above, then start a new chat and type **Start Tukole**.
-- **Codex, Windsurf, Devin Desktop, Gemini CLI, Antigravity or several apps at once.** Run `npx -y tukole-mcp@0.2.0 init` in a terminal. It finds the apps on your computer, shows what it will change and asks once.
+- **Codex, Windsurf, Devin Desktop, Gemini CLI, Antigravity or several apps at once.** Run `npx -y tukole-mcp@0.3.0 init` in a terminal. It finds the apps on your computer, shows what it will change and asks once.
 - **Any AI agent that can run commands on your computer.** Paste this line into it, and it sets Tukole up for you, asking before each step:
 
   ```text
@@ -96,7 +96,7 @@ Or add it yourself. Most clients take this config:
   "mcpServers": {
     "tukole": {
       "command": "npx",
-      "args": ["-y", "tukole-mcp@0.2.0"]
+      "args": ["-y", "tukole-mcp@0.3.0"]
     }
   }
 }
@@ -118,7 +118,7 @@ The easiest way is Tukole's extension, which needs no Node.js: see [Start in one
 2. Add the config above. If the file already has an `mcpServers` block, put the `tukole` entry inside it.
 3. Quit Claude Desktop completely and open it again.
 
-On Windows, if Tukole does not start, use `"command": "cmd"` with `"args": ["/c", "npx", "-y", "tukole-mcp@0.2.0"]`.
+On Windows, if Tukole does not start, use `"command": "cmd"` with `"args": ["/c", "npx", "-y", "tukole-mcp@0.3.0"]`.
 
 </details>
 
@@ -134,7 +134,7 @@ claude plugin install tukole --marketplace mathewisrich/TukoleMCP
 Inside a session, type `/plugin install tukole --marketplace mathewisrich/TukoleMCP`. Or add the server alone:
 
 ```sh
-claude mcp add --scope user tukole -- npx -y tukole-mcp@0.2.0
+claude mcp add --scope user tukole -- npx -y tukole-mcp@0.3.0
 ```
 
 `--scope user` makes Tukole available in every project. `claude mcp list` shows whether it is connected. Use one way, not both, or Tukole's tools show up twice.
@@ -163,7 +163,7 @@ Or add Tukole yourself to `.mcp.json` at the root of your workspace, or to `~/.c
     "tukole": {
       "type": "stdio",
       "command": "npx",
-      "args": ["-y", "tukole-mcp@0.2.0"],
+      "args": ["-y", "tukole-mcp@0.3.0"],
       "tools": ["*"]
     }
   }
@@ -175,7 +175,7 @@ Or add Tukole yourself to `.mcp.json` at the root of your workspace, or to `~/.c
 <details>
 <summary><b>LM Studio</b></summary>
 
-Use the **Add to LM Studio** button at the top of this page. Or run `npx -y tukole-mcp@0.2.0 init --client lmstudio`, or add the config above in LM Studio under **Program > Install > Edit mcp.json**. Tukole works best with a model that is good at using tools.
+Use the **Add to LM Studio** button at the top of this page. Or run `npx -y tukole-mcp@0.3.0 init --client lmstudio`, or add the config above in LM Studio under **Program > Install > Edit mcp.json**. Tukole works best with a model that is good at using tools.
 
 </details>
 
@@ -190,7 +190,7 @@ extensions:
     name: tukole
     type: stdio
     cmd: npx
-    args: ["-y", "tukole-mcp@0.2.0"]
+    args: ["-y", "tukole-mcp@0.3.0"]
     enabled: true
     timeout: 300
 ```
@@ -209,7 +209,7 @@ Use the **Add to Kiro** button at the top of this page. Or add the config above 
 
 Tukole runs on your computer, so it works only where ChatGPT can start a local program: the desktop app.
 
-**ChatGPT desktop app (macOS and Windows).** Open **Settings > MCP servers > Add server**. Enter the name `tukole`, choose **STDIO**, set the command to `npx` and the arguments to `-y tukole-mcp@0.2.0`. Save, then select **Restart**. Type `/mcp` in the composer to check that Tukole is connected. The desktop app, the Codex CLI and the Codex IDE extension share this setting through `~/.codex/config.toml`.
+**ChatGPT desktop app (macOS and Windows).** Open **Settings > MCP servers > Add server**. Enter the name `tukole`, choose **STDIO**, set the command to `npx` and the arguments to `-y tukole-mcp@0.3.0`. Save, then select **Restart**. Type `/mcp` in the composer to check that Tukole is connected. The desktop app, the Codex CLI and the Codex IDE extension share this setting through `~/.codex/config.toml`.
 
 Known issue: in the desktop app, local servers start and list their tools, but the tools often do not show up in ordinary Chat conversations ([openai/codex#38162](https://github.com/openai/codex/issues/38162)). They do work in Codex, so use Tukole from Codex in the app until that is fixed.
 
@@ -221,7 +221,7 @@ Known issue: in the desktop app, local servers start and list their tools, but t
 <summary><b>Codex CLI</b></summary>
 
 ```sh
-codex mcp add tukole -- npx -y tukole-mcp@0.2.0
+codex mcp add tukole -- npx -y tukole-mcp@0.3.0
 ```
 
 Or add it to `~/.codex/config.toml`, as `npx -y tukole-mcp init --client codex` does. The first start downloads the package, and filling a form can take longer than Codex's default 60-second tool timeout, so raise both:
@@ -229,12 +229,12 @@ Or add it to `~/.codex/config.toml`, as `npx -y tukole-mcp init --client codex` 
 ```toml
 [mcp_servers.tukole]
 command = "npx"
-args = ["-y", "tukole-mcp@0.2.0"]
+args = ["-y", "tukole-mcp@0.3.0"]
 startup_timeout_sec = 60
 tool_timeout_sec = 180
 ```
 
-On Windows, if `npx` is not found, use `command = "cmd"` and `args = ["/c", "npx", "-y", "tukole-mcp@0.2.0"]`.
+On Windows, if `npx` is not found, use `command = "cmd"` and `args = ["/c", "npx", "-y", "tukole-mcp@0.3.0"]`.
 
 </details>
 
@@ -248,12 +248,12 @@ Add the config above to `~/.gemini/settings.json` for all projects, or to `.gemi
 <details>
 <summary><b>Other clients</b></summary>
 
-Any client that can start a local (stdio) MCP server works. Use the command `npx` with the arguments `-y tukole-mcp@0.2.0`.
+Any client that can start a local (stdio) MCP server works. Use the command `npx` with the arguments `-y tukole-mcp@0.3.0`.
 
 To try Tukole without a client, open it in the MCP Inspector:
 
 ```sh
-npx @modelcontextprotocol/inspector npx -y tukole-mcp@0.2.0
+npx @modelcontextprotocol/inspector npx -y tukole-mcp@0.3.0
 ```
 
 </details>
@@ -648,7 +648,7 @@ Set these in the `env` block of your client's config. All of them are optional.
   "mcpServers": {
     "tukole": {
       "command": "npx",
-      "args": ["-y", "tukole-mcp@0.2.0"],
+      "args": ["-y", "tukole-mcp@0.3.0"],
       "env": {
         "TUKOLE_HOME": "/Users/you/JobSearch",
         "EXA_API_KEY": "your-exa-key"
