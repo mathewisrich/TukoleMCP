@@ -75,7 +75,7 @@ Do these once, before the first release.
 
    When the workflow published to npm, the npm page shows a **Provenance** section that links to the workflow run. The registry entry should list two packages, `npm` and `mcpb`. On a Mac or Windows computer with Claude Desktop, download the `.mcpb` from the release page and double-click it to see that it installs.
 
-If a job fails after npm has published, fix the cause and use **Re-run all jobs**. The build job then finds the version on npm, compares it with the tag and skips the npm job, so nothing is published twice. A version can be published to npm only once, so never reuse a version number.
+If the npm job fails after npm has published, fix the cause and use **Re-run all jobs**. The build job then finds the version on npm, compares it with the tag and skips the npm job, so nothing is published twice. If a later job fails (the GitHub release or the MCP Registry), use **Re-run failed jobs** instead: re-running all jobs would try to create the GitHub release a second time, and that step fails when the release exists. A version can be published to npm only once, so never reuse a version number.
 
 ## Publishing to npm by hand
 
