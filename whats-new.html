@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>What's New in 0.3.1 — Tukole</title>
+  <meta name="description" content="Tukole 0.3.1 release highlights: private answers tab, visible form review, shadow-DOM support, international Apply buttons, and the Claude plugin.">
+  <link rel="icon" type="image/png" href="icon-512.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body class="crt-room">
+  <canvas id="matrix-rain" aria-hidden="true"></canvas>
+
+  <div class="crt-stage">
+    <div class="crt-unit">
+      <div class="crt-top-vents" aria-hidden="true"></div>
+
+      <div class="crt-chassis">
+        <div class="crt-bezel">
+          <div class="crt-tube" id="tube">
+            <div class="crt-screen">
+              <header class="crt-topbar">
+                <div class="topbar-left">
+                  <a class="topbar-brand" href="index.html">
+                    <img class="topbar-logo" src="icon-512.png" width="20" height="20" alt="">
+                    <span>TUKOLE</span>
+                  </a>
+                  <span class="topbar-ver">v0.3.1</span>
+                  <span class="topbar-sep" aria-hidden="true">/</span>
+                  <span class="topbar-page">What's New</span>
+                </div>
+                <div class="topbar-right">
+                  <span class="signal-pill" id="signal-pill">
+                    <span class="dot dot-live" aria-hidden="true"></span>
+                    <span id="signal-text">SIGNAL: LOCKED</span>
+                  </span>
+                  <a class="topbar-link hide-phone" href="https://github.com/mathewisrich/TukoleMCP" target="_blank" rel="noopener noreferrer">GitHub</a>
+                  <span id="os-clock" class="topbar-clock"></span>
+                </div>
+              </header>
+
+              <nav class="crt-nav" aria-label="Pages">
+                <a href="index.html" class="nav-tab"><span class="nav-key">F1</span> Home</a>
+                <a href="connect.html" class="nav-tab"><span class="nav-key">F2</span> Connect</a>
+                <a href="privacy.html" class="nav-tab"><span class="nav-key">F3</span> Privacy</a>
+                <a href="whats-new.html" class="nav-tab" aria-current="page"><span class="nav-key">F4</span> What's New</a>
+              </nav>
+
+              <main class="crt-content">
+                <!-- Panel 1: Release Summary -->
+                <section class="panel" aria-labelledby="new-title">
+                  <div class="panel-bar">
+                    <span><span class="bar-tag">CH-01</span> Release 0.3.1</span>
+                    <span class="bar-meta">2026-12-13</span>
+                  </div>
+                  <div class="panel-body">
+                    <span class="label">Version 0.3.1 · 2026-12-13</span>
+                    <h1 id="new-title">What's new in 0.3.1</h1>
+                    <p class="lead">
+                      Safer private answers, shadow-DOM form support, visible review, and a Claude plugin.
+                    </p>
+                    <div class="btn-row">
+                      <a class="btn btn-accent" href="connect.html">Install or update <span aria-hidden="true">→</span></a>
+                      <a class="link-quiet" href="https://github.com/mathewisrich/TukoleMCP/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer">Full CHANGELOG.md</a>
+                    </div>
+                  </div>
+                </section>
+
+                <!-- Panel 2: Forms -->
+                <section class="panel" aria-labelledby="forms-title">
+                  <div class="panel-bar">
+                    <span><span class="bar-tag">CH-02</span> Forms</span>
+                    <span class="bar-meta">Privacy · Widgets · I18n</span>
+                  </div>
+                  <div class="panel-body">
+                    <div class="section-intro">
+                      <h2 id="forms-title">Form filling &amp; privacy upgrades</h2>
+                      <p class="note">Harder forms handled cleanly with stricter privacy guards.</p>
+                    </div>
+
+                    <div class="row">
+                      <div class="row-title">Private answers tab</div>
+                      <div class="row-text">
+                        <ul class="facts">
+                          <li>Unanswered protected questions open in a local tab with no open port</li>
+                          <li>Saves only explicit picks to <code>facts.md</code>; chat never sees your choice</li>
+                        </ul>
+                      </div>
+                    </div>
+
+                    <div class="row">
+                      <div class="row-title">Visible review &amp; readback</div>
+                      <div class="row-text">
+                        <ul class="facts">
+                          <li>Form window shows by default (hide with <code>visible: false</code> or <code>TUKOLE_HIDE_BROWSER=1</code>)</li>
+                          <li>Readback strips private facts, home address, and postal code</li>
+                        </ul>
+                      </div>
+                    </div>
+
+                    <div class="row">
+                      <div class="row-title">Shadow DOM &amp; submit hold</div>
+                      <div class="row-text">
+                        <ul class="facts">
+                          <li>Reads and fills forms inside open shadow roots (web components)</li>
+                          <li>Holds premature submits inside shadow roots during fill</li>
+                        </ul>
+                      </div>
+                    </div>
+
+                    <div class="row">
+                      <div class="row-title">Ashby &amp; country codes</div>
+                      <div class="row-text">
+                        <ul class="facts">
+                          <li>Matches unrestricted US work-auth wording; leaves ambiguous questions for you</li>
+                          <li>Matches short country codes (US, UK, UAE) without picking "Other"</li>
+                        </ul>
+                      </div>
+                    </div>
+
+                    <div class="row">
+                      <div class="row-title">Dynamic forms &amp; addresses</div>
+                      <div class="row-text">
+                        <ul class="facts">
+                          <li>Handles React-Select, Rippling paragraphs, and redrawing pages</li>
+                          <li>Replaces guessed cities with your saved city; clears unrequested streets</li>
+                        </ul>
+                      </div>
+                    </div>
+
+                    <div class="row">
+                      <div class="row-title">International boards</div>
+                      <div class="row-text">
+                        <ul class="facts">
+                          <li>Follows Dutch, French, German, and Norwegian Apply buttons and Teamtailor links</li>
+                          <li>Flags iCIMS sign-in walls and declines more EU cookie banners</li>
+                        </ul>
+                      </div>
+                    </div>
+                  </div>
+                </section>
+
+                <!-- Panel 3: Tools & Plugin -->
+                <section class="panel" aria-labelledby="tools-title">
+                  <div class="panel-bar">
+                    <span><span class="bar-tag">CH-03</span> Tools &amp; plugin</span>
+                    <span class="bar-meta">Metadata · Packaging</span>
+                  </div>
+                  <div class="panel-body">
+                    <div class="section-intro">
+                      <h2 id="tools-title">Cleaner tools &amp; Claude plugin</h2>
+                      <p class="note">Better metadata and ready-to-install packaging.</p>
+                    </div>
+
+                    <div class="row">
+                      <div class="row-title">Tool hints</div>
+                      <div class="row-text">Read-only, destructive, idempotent, and open-world annotations now match actual behavior.</div>
+                    </div>
+
+                    <div class="row">
+                      <div class="row-title">Resume page room</div>
+                      <div class="row-text"><code>tailor_resume</code> reports remaining space on your one-page PDF.</div>
+                    </div>
+
+                    <div class="row">
+                      <div class="row-title">Claude plugin &amp; privacy</div>
+                      <div class="row-text">Added self-contained <code>plugin/</code> folder and a data retention section in <code>PRIVACY.md</code>.</div>
+                    </div>
+                  </div>
+                </section>
+              </main>
+
+              <footer class="crt-taskbar">
+                <div class="taskbar-side">
+                  <a href="connect.html" class="taskbar-start">Connect</a>
+                  <span>MIT · No signups · No trackers</span>
+                </div>
+                <div class="taskbar-side">
+                  <span>mathewisrich</span>
+                  <a href="https://github.com/mathewisrich/TukoleMCP" target="_blank" rel="noopener noreferrer" class="taskbar-link">GitHub</a>
+                </div>
+              </footer>
+            </div>
+
+            <canvas id="crt-static" class="crt-static" aria-hidden="true"></canvas>
+            <div id="crt-osd" class="crt-osd" role="status" aria-live="polite" hidden></div>
+            <div id="crt-no-signal" class="crt-no-signal" role="alert" hidden>
+              <div class="no-signal-box">
+                <div class="no-signal-tag">CH-03 · Carrier lost</div>
+                <div class="no-signal-title">NO SIGNAL</div>
+                <div class="no-signal-sub">Network offline · Waiting for link</div>
+                <p class="no-signal-note">Your connection dropped. Tukole runs locally on your computer, so your files stay safe.</p>
+                <div class="no-signal-actions">
+                  <button type="button" class="btn btn-accent btn-sm" id="dismiss-no-signal">View local page</button>
+                </div>
+              </div>
+            </div>
+            <div class="crt-scanlines" aria-hidden="true"></div>
+            <div class="crt-glass-fx" aria-hidden="true"></div>
+          </div>
+        </div>
+
+        <div class="crt-chin">
+          <div class="crt-badge">
+            <img class="crt-badge-logo" src="icon-512.png" width="26" height="26" alt="">
+            <div class="crt-model">
+              <strong>TUKOLE</strong>
+              <span>v0.3.1</span>
+            </div>
+          </div>
+          <div class="crt-grille" aria-hidden="true"></div>
+          <div class="crt-controls">
+            <button type="button" class="hw-btn" id="btn-signal" hidden>SIGNAL</button>
+            <button type="button" class="hw-btn" id="toggle-fx" aria-pressed="true" hidden>CRT FX: ON</button>
+            <button type="button" class="hw-btn" id="toggle-rain" aria-pressed="true" hidden>RAIN: ON</button>
+            <span class="hw-power" title="Monitor power status">
+              <span class="power-led" aria-hidden="true"></span>
+              <span>PWR</span>
+            </span>
+          </div>
+        </div>
+      </div>
+
+      <div class="crt-stand" aria-hidden="true">
+        <div class="crt-neck"></div>
+        <div class="crt-base"></div>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

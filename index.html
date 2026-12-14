@@ -1,0 +1,300 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tukole — Local Job Search, Resumes &amp; Form Fill</title>
+  <meta name="description" content="Open-source MCP job helper on your computer. Searches live company boards, tailors resumes from your facts, and stops before Submit.">
+  <link rel="icon" type="image/png" href="icon-512.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body class="crt-room">
+  <canvas id="matrix-rain" aria-hidden="true"></canvas>
+
+  <div class="crt-stage">
+    <div class="crt-unit">
+      <div class="crt-top-vents" aria-hidden="true"></div>
+
+      <div class="crt-chassis">
+        <div class="crt-bezel">
+          <div class="crt-tube" id="tube">
+            <div class="crt-screen">
+              <header class="crt-topbar">
+                <div class="topbar-left">
+                  <a class="topbar-brand" href="index.html">
+                    <img class="topbar-logo" src="icon-512.png" width="20" height="20" alt="">
+                    <span>TUKOLE</span>
+                  </a>
+                  <span class="topbar-ver">v0.3.1</span>
+                  <span class="topbar-sep" aria-hidden="true">/</span>
+                  <span class="topbar-page">Home</span>
+                </div>
+                <div class="topbar-right">
+                  <span class="signal-pill" id="signal-pill">
+                    <span class="dot dot-live" aria-hidden="true"></span>
+                    <span id="signal-text">SIGNAL: LOCKED</span>
+                  </span>
+                  <a class="topbar-link hide-phone" href="https://github.com/mathewisrich/TukoleMCP" target="_blank" rel="noopener noreferrer">GitHub</a>
+                  <span id="os-clock" class="topbar-clock"></span>
+                </div>
+              </header>
+
+              <nav class="crt-nav" aria-label="Pages">
+                <a href="index.html" class="nav-tab" aria-current="page"><span class="nav-key">F1</span> Home</a>
+                <a href="connect.html" class="nav-tab"><span class="nav-key">F2</span> Connect</a>
+                <a href="privacy.html" class="nav-tab"><span class="nav-key">F3</span> Privacy</a>
+                <a href="whats-new.html" class="nav-tab"><span class="nav-key">F4</span> What's New</a>
+              </nav>
+
+              <main class="crt-content">
+                <div class="sysinit">
+                  <span class="prompt">&gt;</span>
+                  <span>63,000+ live boards · Local · MIT</span>
+                  <span class="terminal-cursor" aria-hidden="true"></span>
+                </div>
+
+                <!-- Panel 1: Overview -->
+                <section class="panel" aria-labelledby="hero-title">
+                  <div class="panel-bar">
+                    <span><span class="bar-tag">CH-01</span> Overview</span>
+                    <span class="bar-meta">Local MCP · No accounts</span>
+                  </div>
+                  <div class="panel-body">
+                    <div class="hero-grid">
+                      <div>
+                        <div class="hero-lockup">
+                          <img class="hero-logo" src="icon-512.png" width="48" height="48" alt="Tukole logo">
+                          <div class="hero-eyebrow">
+                            <span class="label">Local MCP · v0.3.1</span>
+                            <span class="hero-sub">Free · MIT · No signups or keys</span>
+                          </div>
+                        </div>
+                        <h1 id="hero-title">Find real jobs. Stay in control.</h1>
+                        <p class="lead">
+                          Runs locally in your AI app. Searches company boards, tailors resumes from your facts, and stops before Submit.
+                        </p>
+                        <div class="btn-row">
+                          <a class="btn btn-accent" href="connect.html">Connect Tukole <span aria-hidden="true">→</span></a>
+                          <a class="link-quiet" href="whats-new.html">What's new in 0.3.1</a>
+                        </div>
+                      </div>
+
+                      <div class="session-box" aria-label="Example chat session">
+                        <div class="session-head">
+                          <span>Example session</span>
+                          <span class="session-status"><span class="dot dot-live" aria-hidden="true"></span>Paused at review</span>
+                        </div>
+                        <div class="session-lines">
+                          <div class="session-row">
+                            <span class="session-who">You</span>
+                            <span>Find ML jobs in Toronto or remote, last 7 days.</span>
+                          </div>
+                          <div class="session-row">
+                            <span class="session-who tool">Tukole</span>
+                            <span><code>find_jobs</code> 12 jobs at 9 companies. 4 list pay.</span>
+                          </div>
+                          <div class="session-row">
+                            <span class="session-who">You</span>
+                            <span>Tailor my resume for Northwind.</span>
+                          </div>
+                          <div class="session-row">
+                            <span class="session-who tool">Tukole</span>
+                            <span><code>tailor_resume</code> 1-page PDF from <code>facts.md</code>.</span>
+                          </div>
+                          <div class="session-row">
+                            <span class="session-who">You</span>
+                            <span>Fill their form.</span>
+                          </div>
+                          <div class="session-row">
+                            <span class="session-who tool">Tukole</span>
+                            <span><code>fill_application</code> Filled. Stopped before Submit.</span>
+                          </div>
+                          <div class="session-row">
+                            <span class="session-who">You</span>
+                            <span>Submit it.</span>
+                          </div>
+                          <div class="session-row">
+                            <span class="session-who tool">Tukole</span>
+                            <span><code>submit_application</code> Sent once. Confirmed.</span>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </section>
+
+                <!-- Panel 2: How It Works -->
+                <section class="panel" aria-labelledby="how-title">
+                  <div class="panel-bar">
+                    <span><span class="bar-tag">CH-02</span> How it works</span>
+                    <span class="bar-meta">4 rules</span>
+                  </div>
+                  <div class="panel-body">
+                    <div class="section-intro">
+                      <h2 id="how-title">Four rules Tukole never breaks</h2>
+                      <p class="note">Accurate, private, and under your control.</p>
+                    </div>
+                    <div class="feature-grid">
+                      <article class="feature-cell">
+                        <span class="label">01 · Search</span>
+                        <h3>Live company boards</h3>
+                        <ul class="facts">
+                          <li>63,000+ boards across 25 systems and 4 free feeds</li>
+                          <li>Live pay, remote status, and dates from each posting</li>
+                        </ul>
+                      </article>
+
+                      <article class="feature-cell">
+                        <span class="label">02 · Resumes</span>
+                        <h3>Facts-only tailoring</h3>
+                        <ul class="facts">
+                          <li>Rewrites bullets strictly from <code>facts.md</code></li>
+                          <li>Reverts invented skills or numbers before printing PDF</li>
+                        </ul>
+                      </article>
+
+                      <article class="feature-cell">
+                        <span class="label">03 · Browser</span>
+                        <h3>Never touches Chrome</h3>
+                        <ul class="facts">
+                          <li>Clean Chromium window, never your logins or cookies</li>
+                          <li>Private questions stay in a local tab, never in chat</li>
+                        </ul>
+                      </article>
+
+                      <article class="feature-cell">
+                        <span class="label">04 · Submit</span>
+                        <h3>You press Submit</h3>
+                        <ul class="facts">
+                          <li>Holds sends while filling so you check every box</li>
+                          <li>Submits once, only after your latest message says send</li>
+                        </ul>
+                      </article>
+                    </div>
+                  </div>
+                </section>
+
+                <!-- Panel 3: Ways to Use -->
+                <section class="panel" aria-labelledby="ways-title">
+                  <div class="panel-bar">
+                    <span><span class="bar-tag">CH-03</span> Ways to use it</span>
+                    <span class="bar-meta">Free · No signups</span>
+                  </div>
+                  <div class="panel-body">
+                    <h2 id="ways-title">Pick your setup</h2>
+                    <p class="note">Start locally today, or follow what is next.</p>
+
+                    <div class="ways-grid">
+                      <article class="way">
+                        <div>
+                          <div class="way-head">
+                            <span class="way-state is-live"><span class="dot dot-live" aria-hidden="true"></span>Live · v0.3.1</span>
+                          </div>
+                          <h3>Desktop AI app</h3>
+                          <ul class="facts">
+                            <li>One-click for Claude, Cursor, VS Code, LM Studio, Goose, Kiro</li>
+                            <li>Files stay in <code>~/Documents/Tukole</code></li>
+                          </ul>
+                        </div>
+                        <div>
+                          <a class="btn btn-primary btn-sm" href="connect.html">Connect your app <span aria-hidden="true">→</span></a>
+                        </div>
+                      </article>
+
+                      <article class="way">
+                        <div>
+                          <div class="way-head">
+                            <span class="way-state">Next phase</span>
+                          </div>
+                          <h3>Web chat search</h3>
+                          <ul class="facts">
+                            <li>Zero-install search for claude.ai, ChatGPT, Grok, Perplexity</li>
+                            <li>Read-only; no accounts or uploads</li>
+                          </ul>
+                        </div>
+                        <div>
+                          <a class="link-quiet" href="privacy.html">Privacy rules →</a>
+                        </div>
+                      </article>
+
+                      <article class="way">
+                        <div>
+                          <div class="way-head">
+                            <span class="way-state">Next phase</span>
+                          </div>
+                          <h3>Browser extension</h3>
+                          <ul class="facts">
+                            <li>Apply on laptop or phone from local storage</li>
+                            <li>Previews boxes first; you click Submit</li>
+                          </ul>
+                        </div>
+                        <div>
+                          <a class="link-quiet" href="whats-new.html">0.3.1 notes →</a>
+                        </div>
+                      </article>
+                    </div>
+                  </div>
+                </section>
+              </main>
+
+              <footer class="crt-taskbar">
+                <div class="taskbar-side">
+                  <a href="connect.html" class="taskbar-start">Connect</a>
+                  <span>MIT · No signups · No trackers</span>
+                </div>
+                <div class="taskbar-side">
+                  <span>mathewisrich</span>
+                  <a href="https://github.com/mathewisrich/TukoleMCP" target="_blank" rel="noopener noreferrer" class="taskbar-link">GitHub</a>
+                </div>
+              </footer>
+            </div>
+
+            <canvas id="crt-static" class="crt-static" aria-hidden="true"></canvas>
+            <div id="crt-osd" class="crt-osd" role="status" aria-live="polite" hidden></div>
+            <div id="crt-no-signal" class="crt-no-signal" role="alert" hidden>
+              <div class="no-signal-box">
+                <div class="no-signal-tag">CH-03 · Carrier lost</div>
+                <div class="no-signal-title">NO SIGNAL</div>
+                <div class="no-signal-sub">Network offline · Waiting for link</div>
+                <p class="no-signal-note">Your connection dropped. Tukole runs locally on your computer, so your files stay safe.</p>
+                <div class="no-signal-actions">
+                  <button type="button" class="btn btn-accent btn-sm" id="dismiss-no-signal">View local page</button>
+                </div>
+              </div>
+            </div>
+            <div class="crt-scanlines" aria-hidden="true"></div>
+            <div class="crt-glass-fx" aria-hidden="true"></div>
+          </div>
+        </div>
+
+        <div class="crt-chin">
+          <div class="crt-badge">
+            <img class="crt-badge-logo" src="icon-512.png" width="26" height="26" alt="">
+            <div class="crt-model">
+              <strong>TUKOLE</strong>
+              <span>v0.3.1</span>
+            </div>
+          </div>
+          <div class="crt-grille" aria-hidden="true"></div>
+          <div class="crt-controls">
+            <button type="button" class="hw-btn" id="btn-signal" hidden>SIGNAL</button>
+            <button type="button" class="hw-btn" id="toggle-fx" aria-pressed="true" hidden>CRT FX: ON</button>
+            <button type="button" class="hw-btn" id="toggle-rain" aria-pressed="true" hidden>RAIN: ON</button>
+            <span class="hw-power" title="Monitor power status">
+              <span class="power-led" aria-hidden="true"></span>
+              <span>PWR</span>
+            </span>
+          </div>
+        </div>
+      </div>
+
+      <div class="crt-stand" aria-hidden="true">
+        <div class="crt-neck"></div>
+        <div class="crt-base"></div>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

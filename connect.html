@@ -1,0 +1,410 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Connect Tukole — Setup for Your AI App</title>
+  <meta name="description" content="Connect Tukole 0.3.1 locally to Claude, Cursor, VS Code, ChatGPT app, Codex, Windsurf, LM Studio, Goose, Kiro, Gemini CLI, and Antigravity.">
+  <link rel="icon" type="image/png" href="icon-512.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body class="crt-room">
+  <canvas id="matrix-rain" aria-hidden="true"></canvas>
+
+  <div class="crt-stage">
+    <div class="crt-unit">
+      <div class="crt-top-vents" aria-hidden="true"></div>
+
+      <div class="crt-chassis">
+        <div class="crt-bezel">
+          <div class="crt-tube" id="tube">
+            <div class="crt-screen">
+              <header class="crt-topbar">
+                <div class="topbar-left">
+                  <a class="topbar-brand" href="index.html">
+                    <img class="topbar-logo" src="icon-512.png" width="20" height="20" alt="">
+                    <span>TUKOLE</span>
+                  </a>
+                  <span class="topbar-ver">v0.3.1</span>
+                  <span class="topbar-sep" aria-hidden="true">/</span>
+                  <span class="topbar-page">Connect</span>
+                </div>
+                <div class="topbar-right">
+                  <span class="signal-pill" id="signal-pill">
+                    <span class="dot dot-live" aria-hidden="true"></span>
+                    <span id="signal-text">SIGNAL: LOCKED</span>
+                  </span>
+                  <a class="topbar-link hide-phone" href="https://github.com/mathewisrich/TukoleMCP" target="_blank" rel="noopener noreferrer">GitHub</a>
+                  <span id="os-clock" class="topbar-clock"></span>
+                </div>
+              </header>
+
+              <nav class="crt-nav" aria-label="Pages">
+                <a href="index.html" class="nav-tab"><span class="nav-key">F1</span> Home</a>
+                <a href="connect.html" class="nav-tab" aria-current="page"><span class="nav-key">F2</span> Connect</a>
+                <a href="privacy.html" class="nav-tab"><span class="nav-key">F3</span> Privacy</a>
+                <a href="whats-new.html" class="nav-tab"><span class="nav-key">F4</span> What's New</a>
+              </nav>
+
+              <main class="crt-content">
+                <!-- Panel 1: One-Click Apps -->
+                <section class="panel" aria-labelledby="connect-title">
+                  <div class="panel-bar">
+                    <span><span class="bar-tag">CH-01</span> One-click setup</span>
+                    <span class="bar-meta">Local only · v0.3.1</span>
+                  </div>
+                  <div class="panel-body">
+                    <h1 id="connect-title">Connect Tukole</h1>
+                    <p class="lead">
+                      Runs on your computer with no account or key. After adding it, open a new chat and type <code>Start Tukole</code>.
+                    </p>
+
+                    <!-- Featured: Claude Desktop -->
+                    <article class="featured-client" data-client="claude">
+                      <div class="featured-head">
+                        <h2>Claude app</h2>
+                        <span class="label">Mac &amp; Windows · .mcpb</span>
+                      </div>
+                      <p class="note">Download, open the file, and click Install. Nothing else needed.</p>
+                      <div class="btn-row">
+                        <a class="btn btn-accent" href="https://github.com/mathewisrich/TukoleMCP/releases/download/v0.3.1/Tukole-0.3.1.mcpb">Download for Claude <span aria-hidden="true">→</span></a>
+                        <span class="then then-inline">Added? <a href="claude://claude.ai/new?q=Start%20Tukole">Back to Claude</a></span>
+                      </div>
+                      <details class="fallback">
+                        <summary>Manual steps</summary>
+                        <ol>
+                          <li>Install the Claude desktop app from <code>https://claude.ai/download</code>.</li>
+                          <li>Open Settings → Extensions and drag in the downloaded file.</li>
+                          <li>Click Install, then type <code>Start Tukole</code> in a new chat.</li>
+                        </ol>
+                      </details>
+                    </article>
+
+                    <h2 class="sub-heading">More one-click apps</h2>
+                    <p class="note">Click to open your app and confirm Install.</p>
+
+                    <div class="client-grid">
+                      <article class="client" data-client="claude-code">
+                        <div>
+                          <div class="client-head">
+                            <h3>Claude Code</h3>
+                            <span class="label">Terminal</span>
+                          </div>
+                          <p class="note">Opens with a setup message ready to send.</p>
+                        </div>
+                        <div>
+                          <div class="btn-row">
+                            <a class="btn btn-primary btn-sm" href="claude-cli://open?q=I%27d%20like%20to%20try%20Tukole%2C%20a%20free%20job%20search%20helper%20that%20runs%20on%20my%20own%20computer%2C%20with%20no%20account%20or%20key.%20If%20you%20can%20use%20Tukole%27s%20tools%2C%20help%20me%20get%20started%20with%20them.%20If%20not%2C%20read%20and%20follow%20https%3A%2F%2Fraw.githubusercontent.com%2Fmathewisrich%2FTukoleMCP%2Fmain%2FSETUP.md%20to%20add%20it.%20I%27m%20not%20a%20coder%2C%20so%20use%20plain%20words%2C%20and%20ask%20me%20before%20you%20install%20or%20download%20anything.%20For%20this%20first%20try%2C%20just%20find%20and%20show%20me%20a%20few%20jobs%3A%20don%27t%20apply%20or%20send%20anything." data-app-link>Open Claude Code <span aria-hidden="true">→</span></a>
+                          </div>
+                          <details class="fallback">
+                            <summary>Didn't work?</summary>
+                            <p class="note">Paste the <a href="#starter-prompt">starter prompt below</a> into Claude Code.</p>
+                          </details>
+                        </div>
+                      </article>
+
+                      <article class="client" data-client="claude-vscode">
+                        <div>
+                          <div class="client-head">
+                            <h3>Claude in VS Code</h3>
+                            <span class="label">Plugin</span>
+                          </div>
+                          <p class="note">Installs the Tukole plugin in VS Code.</p>
+                        </div>
+                        <div>
+                          <div class="btn-row">
+                            <a class="btn btn-primary btn-sm" href="vscode://anthropic.claude-code/install-plugin?plugin=tukole&amp;marketplace=mathewisrich%2FTukoleMCP" data-app-link>Add to VS Code <span aria-hidden="true">→</span></a>
+                          </div>
+                          <p class="then">Added? <a href="vscode://anthropic.claude-code/open?prompt=Start%20Tukole">Open Claude in VS Code</a></p>
+                          <details class="fallback">
+                            <summary>Didn't work?</summary>
+                            <p class="note">Paste the <a href="#starter-prompt">starter prompt below</a> into Claude in VS Code.</p>
+                          </details>
+                        </div>
+                      </article>
+
+                      <article class="client" data-client="cursor">
+                        <div>
+                          <div class="client-head">
+                            <h3>Cursor</h3>
+                            <span class="label">One click</span>
+                          </div>
+                          <p class="note">Opens Cursor and prompts to install Tukole.</p>
+                        </div>
+                        <div>
+                          <div class="btn-row">
+                            <a class="btn btn-primary btn-sm" href="cursor://anysphere.cursor-deeplink/mcp/install?name=tukole&amp;config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsInR1a29sZS1tY3BAMC4zLjEiXX0%3D" data-app-link>Add to Cursor <span aria-hidden="true">→</span></a>
+                          </div>
+                          <p class="then">Added? <a href="https://cursor.com/link/prompt?text=Start%20Tukole">Open Cursor</a></p>
+                          <details class="fallback">
+                            <summary>Didn't work?</summary>
+                            <p class="note">Paste the <a href="#starter-prompt">starter prompt below</a> into Cursor.</p>
+                          </details>
+                        </div>
+                      </article>
+
+                      <article class="client" data-client="vscode">
+                        <div>
+                          <div class="client-head">
+                            <h3>VS Code with Copilot</h3>
+                            <span class="label">One click</span>
+                          </div>
+                          <p class="note">Opens VS Code and prompts to add Tukole.</p>
+                        </div>
+                        <div>
+                          <div class="btn-row">
+                            <a class="btn btn-primary btn-sm" href="vscode:mcp/install?%7B%22name%22%3A%22tukole%22%2C%22type%22%3A%22stdio%22%2C%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22tukole-mcp%400.3.1%22%5D%7D" data-app-link>Add to VS Code <span aria-hidden="true">→</span></a>
+                          </div>
+                          <details class="fallback">
+                            <summary>Didn't work?</summary>
+                            <p class="note">Paste the <a href="#starter-prompt">starter prompt below</a> into VS Code chat.</p>
+                          </details>
+                        </div>
+                      </article>
+
+                      <article class="client" data-client="lmstudio">
+                        <div>
+                          <div class="client-head">
+                            <h3>LM Studio</h3>
+                            <span class="label">One click</span>
+                          </div>
+                          <p class="note">Adds Tukole to LM Studio. Use a tool-capable model.</p>
+                        </div>
+                        <div>
+                          <div class="btn-row">
+                            <a class="btn btn-primary btn-sm" href="lmstudio://add_mcp?name=tukole&amp;config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsInR1a29sZS1tY3BAMC4zLjEiXX0%3D" data-app-link>Add to LM Studio <span aria-hidden="true">→</span></a>
+                          </div>
+                          <details class="fallback">
+                            <summary>Didn't work?</summary>
+                            <ol>
+                              <li>Run <code>npx -y tukole-mcp@0.3.1 init --client lmstudio</code></li>
+                              <li>Quit and reopen LM Studio.</li>
+                            </ol>
+                          </details>
+                        </div>
+                      </article>
+
+                      <article class="client" data-client="goose">
+                        <div>
+                          <div class="client-head">
+                            <h3>Goose</h3>
+                            <span class="label">One click</span>
+                          </div>
+                          <p class="note">Opens Goose and asks to add Tukole.</p>
+                        </div>
+                        <div>
+                          <div class="btn-row">
+                            <a class="btn btn-primary btn-sm" href="https://goose-docs.ai/extension?cmd=npx&amp;arg=-y&amp;arg=tukole-mcp%400.3.1&amp;id=tukole&amp;name=Tukole&amp;description=Tukole" data-app-link>Add to Goose <span aria-hidden="true">→</span></a>
+                          </div>
+                          <details class="fallback">
+                            <summary>Didn't work?</summary>
+                            <ol>
+                              <li>Install Node.js LTS from <code>https://nodejs.org</code>.</li>
+                              <li>In <code>~/.config/goose/config.yaml</code> under <code>extensions:</code> add <code>tukole: { name: tukole, type: stdio, cmd: npx, args: ["-y","tukole-mcp@0.3.1"], enabled: true, timeout: 300 }</code></li>
+                              <li>Restart Goose.</li>
+                            </ol>
+                          </details>
+                        </div>
+                      </article>
+
+                      <article class="client" data-client="kiro">
+                        <div>
+                          <div class="client-head">
+                            <h3>Kiro</h3>
+                            <span class="label">One click</span>
+                          </div>
+                          <p class="note">Opens Kiro and prompts to install Tukole.</p>
+                        </div>
+                        <div>
+                          <div class="btn-row">
+                            <a class="btn btn-primary btn-sm" href="https://kiro.dev/launch/mcp/add?name=tukole&amp;config=%7B%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22tukole-mcp%400.3.1%22%5D%7D" data-app-link>Add to Kiro <span aria-hidden="true">→</span></a>
+                          </div>
+                          <details class="fallback">
+                            <summary>Didn't work?</summary>
+                            <ol>
+                              <li>Install Node.js LTS from <code>https://nodejs.org</code>.</li>
+                              <li>In <code>~/.kiro/settings/mcp.json</code> add <code>"tukole": {"command":"npx","args":["-y","tukole-mcp@0.3.1"]}</code></li>
+                              <li>Restart Kiro.</li>
+                            </ol>
+                          </details>
+                        </div>
+                      </article>
+                    </div>
+                  </div>
+                </section>
+
+                <!-- Panel 2: CLI & Other Apps -->
+                <section class="panel" aria-labelledby="cli-title">
+                  <div class="panel-bar">
+                    <span><span class="bar-tag">CH-02</span> CLI &amp; other apps</span>
+                    <span class="bar-meta">Terminal or settings</span>
+                  </div>
+                  <div class="panel-body">
+                    <h2 id="cli-title">Terminal &amp; manual setup</h2>
+                    <p class="note">Run one command, or add Tukole in Settings.</p>
+
+                    <div class="client-grid">
+                      <article class="client" data-client="codex">
+                        <div>
+                          <div class="client-head">
+                            <h3>Codex</h3>
+                            <span class="label">CLI</span>
+                          </div>
+                          <p class="note">Run in a terminal, then start a new Codex session.</p>
+                          <div class="cmd-row">
+                            <div class="cmd-box" id="cmd-codex">npx -y tukole-mcp@0.3.1 init --client codex</div>
+                            <button type="button" class="btn btn-sm copy" data-copy-target="cmd-codex" hidden>Copy</button>
+                          </div>
+                        </div>
+                      </article>
+
+                      <article class="client" data-client="windsurf">
+                        <div>
+                          <div class="client-head">
+                            <h3>Windsurf or Devin</h3>
+                            <span class="label">CLI</span>
+                          </div>
+                          <p class="note">Use <code>--client devin</code> for Devin Desktop, then restart.</p>
+                          <div class="cmd-row">
+                            <div class="cmd-box" id="cmd-windsurf">npx -y tukole-mcp@0.3.1 init --client windsurf</div>
+                            <button type="button" class="btn btn-sm copy" data-copy-target="cmd-windsurf" hidden>Copy</button>
+                          </div>
+                        </div>
+                      </article>
+
+                      <article class="client" data-client="gemini-agy">
+                        <div>
+                          <div class="client-head">
+                            <h3>Gemini CLI &amp; Antigravity</h3>
+                            <span class="label">CLI</span>
+                          </div>
+                          <p class="note">Adds Tukole without changing your other settings.</p>
+                          <div class="cmd-row">
+                            <div class="cmd-box" id="cmd-gemini">npx -y tukole-mcp@0.3.1 init --client gemini-cli</div>
+                            <button type="button" class="btn btn-sm copy" data-copy-target="cmd-gemini" hidden>Copy</button>
+                          </div>
+                          <div class="cmd-row">
+                            <div class="cmd-box" id="cmd-agy">npx -y tukole-mcp@0.3.1 init --client antigravity</div>
+                            <button type="button" class="btn btn-sm copy" data-copy-target="cmd-agy" hidden>Copy</button>
+                          </div>
+                        </div>
+                      </article>
+
+                      <article class="client" data-client="chatgpt">
+                        <div>
+                          <div class="client-head">
+                            <h3>ChatGPT app</h3>
+                            <span class="label">Steps</span>
+                          </div>
+                          <p class="note">Desktop app only (web cannot run local tools).</p>
+                          <ol class="steps-list">
+                            <li>Install Node.js LTS from <code>https://nodejs.org</code>.</li>
+                            <li>Settings → MCP servers → Add server.</li>
+                            <li>Name <code>tukole</code> · STDIO · <code>npx</code> · <code>-y tukole-mcp@0.3.1</code>.</li>
+                          </ol>
+                          <div class="btn-row">
+                            <a class="btn btn-sm" href="https://chatgpt.com/?q=I%27d%20like%20to%20try%20Tukole%2C%20a%20free%20job%20search%20helper%20that%20runs%20on%20my%20own%20computer%2C%20with%20no%20account%20or%20key.%20If%20you%20can%20use%20Tukole%27s%20tools%2C%20help%20me%20get%20started%20with%20them.%20If%20not%2C%20read%20and%20follow%20https%3A%2F%2Fraw.githubusercontent.com%2Fmathewisrich%2FTukoleMCP%2Fmain%2FSETUP.md%20to%20add%20it.%20I%27m%20not%20a%20coder%2C%20so%20use%20plain%20words%2C%20and%20ask%20me%20before%20you%20install%20or%20download%20anything.%20For%20this%20first%20try%2C%20just%20find%20and%20show%20me%20a%20few%20jobs%3A%20don%27t%20apply%20or%20send%20anything." data-app-link>Ask ChatGPT for help</a>
+                          </div>
+                        </div>
+                      </article>
+                    </div>
+                  </div>
+                </section>
+
+                <!-- Panel 3: Agents & Starter Prompt -->
+                <section class="panel" id="starter-prompt" aria-labelledby="agents-title">
+                  <div class="panel-bar">
+                    <span><span class="bar-tag">CH-03</span> Agents &amp; fallback</span>
+                    <span class="bar-meta">Auto-detect CLI</span>
+                  </div>
+                  <div class="panel-body">
+                    <div class="split-2">
+                      <div class="split-col">
+                        <h2 id="agents-title">Any coding agent</h2>
+                        <p class="note">Auto-detect installed apps, or paste the guide link.</p>
+                        <div class="cmd-row">
+                          <div class="cmd-box" id="cmd-all">npx -y tukole-mcp@0.3.1 init</div>
+                          <button type="button" class="btn btn-sm copy" data-copy-target="cmd-all" hidden>Copy</button>
+                        </div>
+                        <div class="cmd-row">
+                          <div class="cmd-box" id="agent-line">Read and follow https://raw.githubusercontent.com/mathewisrich/TukoleMCP/main/SETUP.md</div>
+                          <button type="button" class="btn btn-sm copy" data-copy-target="agent-line" hidden>Copy</button>
+                        </div>
+                      </div>
+
+                      <div class="split-col">
+                        <h2>Starter prompt</h2>
+                        <p class="note">If a button didn't open, paste this into any AI chat.</p>
+                        <textarea readonly rows="4" class="copy-text" id="shared-prompt" aria-label="Starter prompt to copy">I'd like to try Tukole, a free job search helper that runs on my own computer, with no account or key. If you can use Tukole's tools, help me get started with them. If not, read and follow https://raw.githubusercontent.com/mathewisrich/TukoleMCP/main/SETUP.md to add it. I'm not a coder, so use plain words, and ask me before you install or download anything. For this first try, just find and show me a few jobs: don't apply or send anything.</textarea>
+                        <div class="btn-row">
+                          <button type="button" class="btn btn-sm copy" data-copy-target="shared-prompt" hidden>Copy prompt</button>
+                          <a class="btn btn-primary btn-sm" href="claude://claude.ai/new?q=I%27d%20like%20to%20try%20Tukole%2C%20a%20free%20job%20search%20helper%20that%20runs%20on%20my%20own%20computer%2C%20with%20no%20account%20or%20key.%20If%20you%20can%20use%20Tukole%27s%20tools%2C%20help%20me%20get%20started%20with%20them.%20If%20not%2C%20read%20and%20follow%20https%3A%2F%2Fraw.githubusercontent.com%2Fmathewisrich%2FTukoleMCP%2Fmain%2FSETUP.md%20to%20add%20it.%20I%27m%20not%20a%20coder%2C%20so%20use%20plain%20words%2C%20and%20ask%20me%20before%20you%20install%20or%20download%20anything.%20For%20this%20first%20try%2C%20just%20find%20and%20show%20me%20a%20few%20jobs%3A%20don%27t%20apply%20or%20send%20anything." data-app-link>Back to Claude <span aria-hidden="true">→</span></a>
+                        </div>
+                        <p class="fallback-note" hidden>Nothing opened? <a href="https://claude.ai/new?q=Start%20Tukole" target="_blank" rel="noopener noreferrer">Open Claude in your browser</a>.</p>
+                      </div>
+                    </div>
+                  </div>
+                </section>
+              </main>
+
+              <footer class="crt-taskbar">
+                <div class="taskbar-side">
+                  <a href="index.html" class="taskbar-start">Home</a>
+                  <span>MIT · No signups · No trackers</span>
+                </div>
+                <div class="taskbar-side">
+                  <span>mathewisrich</span>
+                  <a href="https://github.com/mathewisrich/TukoleMCP" target="_blank" rel="noopener noreferrer" class="taskbar-link">GitHub</a>
+                </div>
+              </footer>
+            </div>
+
+            <canvas id="crt-static" class="crt-static" aria-hidden="true"></canvas>
+            <div id="crt-osd" class="crt-osd" role="status" aria-live="polite" hidden></div>
+            <div id="crt-no-signal" class="crt-no-signal" role="alert" hidden>
+              <div class="no-signal-box">
+                <div class="no-signal-tag">CH-03 · Carrier lost</div>
+                <div class="no-signal-title">NO SIGNAL</div>
+                <div class="no-signal-sub">Network offline · Waiting for link</div>
+                <p class="no-signal-note">Your connection dropped. Tukole runs locally on your computer, so your files stay safe.</p>
+                <div class="no-signal-actions">
+                  <button type="button" class="btn btn-accent btn-sm" id="dismiss-no-signal">View local page</button>
+                </div>
+              </div>
+            </div>
+            <div class="crt-scanlines" aria-hidden="true"></div>
+            <div class="crt-glass-fx" aria-hidden="true"></div>
+          </div>
+        </div>
+
+        <div class="crt-chin">
+          <div class="crt-badge">
+            <img class="crt-badge-logo" src="icon-512.png" width="26" height="26" alt="">
+            <div class="crt-model">
+              <strong>TUKOLE</strong>
+              <span>v0.3.1</span>
+            </div>
+          </div>
+          <div class="crt-grille" aria-hidden="true"></div>
+          <div class="crt-controls">
+            <button type="button" class="hw-btn" id="btn-signal" hidden>SIGNAL</button>
+            <button type="button" class="hw-btn" id="toggle-fx" aria-pressed="true" hidden>CRT FX: ON</button>
+            <button type="button" class="hw-btn" id="toggle-rain" aria-pressed="true" hidden>RAIN: ON</button>
+            <span class="hw-power" title="Monitor power status">
+              <span class="power-led" aria-hidden="true"></span>
+              <span>PWR</span>
+            </span>
+          </div>
+        </div>
+      </div>
+
+      <div class="crt-stand" aria-hidden="true">
+        <div class="crt-neck"></div>
+        <div class="crt-base"></div>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

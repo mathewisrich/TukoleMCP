@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Privacy &amp; Safety — Tukole</title>
+  <meta name="description" content="Tukole runs locally on your computer with zero accounts, zero servers, and zero telemetry.">
+  <link rel="icon" type="image/png" href="icon-512.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body class="crt-room">
+  <canvas id="matrix-rain" aria-hidden="true"></canvas>
+
+  <div class="crt-stage">
+    <div class="crt-unit">
+      <div class="crt-top-vents" aria-hidden="true"></div>
+
+      <div class="crt-chassis">
+        <div class="crt-bezel">
+          <div class="crt-tube" id="tube">
+            <div class="crt-screen">
+              <header class="crt-topbar">
+                <div class="topbar-left">
+                  <a class="topbar-brand" href="index.html">
+                    <img class="topbar-logo" src="icon-512.png" width="20" height="20" alt="">
+                    <span>TUKOLE</span>
+                  </a>
+                  <span class="topbar-ver">v0.3.1</span>
+                  <span class="topbar-sep" aria-hidden="true">/</span>
+                  <span class="topbar-page">Privacy</span>
+                </div>
+                <div class="topbar-right">
+                  <span class="signal-pill" id="signal-pill">
+                    <span class="dot dot-live" aria-hidden="true"></span>
+                    <span id="signal-text">SIGNAL: LOCKED</span>
+                  </span>
+                  <a class="topbar-link hide-phone" href="https://github.com/mathewisrich/TukoleMCP" target="_blank" rel="noopener noreferrer">GitHub</a>
+                  <span id="os-clock" class="topbar-clock"></span>
+                </div>
+              </header>
+
+              <nav class="crt-nav" aria-label="Pages">
+                <a href="index.html" class="nav-tab"><span class="nav-key">F1</span> Home</a>
+                <a href="connect.html" class="nav-tab"><span class="nav-key">F2</span> Connect</a>
+                <a href="privacy.html" class="nav-tab" aria-current="page"><span class="nav-key">F3</span> Privacy</a>
+                <a href="whats-new.html" class="nav-tab"><span class="nav-key">F4</span> What's New</a>
+              </nav>
+
+              <main class="crt-content">
+                <!-- Panel 1: Promise -->
+                <section class="panel" aria-labelledby="priv-title">
+                  <div class="panel-bar">
+                    <span><span class="bar-tag">CH-01</span> Privacy</span>
+                    <span class="bar-meta">No servers · No telemetry</span>
+                  </div>
+                  <div class="panel-body">
+                    <h1 id="priv-title">Your data stays on your computer.</h1>
+                    <p class="lead">
+                      No Tukole server, no account, and no tracking.
+                    </p>
+
+                    <div class="split-2 split-top-rule">
+                      <div class="split-col">
+                        <span class="label">Local folder</span>
+                        <h3><code>~/Documents/Tukole</code></h3>
+                        <ul class="facts">
+                          <li>Stores your <code>facts.md</code>, resumes, saved jobs, and tracker</li>
+                          <li>Nothing is uploaded to Tukole</li>
+                        </ul>
+                      </div>
+
+                      <div class="split-col">
+                        <span class="label">Zero retention</span>
+                        <h3>Delete the folder to wipe all data</h3>
+                        <ul class="facts">
+                          <li>No analytics, cookies, crash logs, or background checks</li>
+                          <li>Runs only while your AI app is open</li>
+                        </ul>
+                      </div>
+                    </div>
+                  </div>
+                </section>
+
+                <!-- Panel 2: Data Boundary -->
+                <section class="panel" aria-labelledby="boundary-title">
+                  <div class="panel-bar">
+                    <span><span class="bar-tag">CH-02</span> Data boundary</span>
+                    <span class="bar-meta">What goes where</span>
+                  </div>
+                  <div class="panel-body">
+                    <div class="section-intro">
+                      <h2 id="boundary-title">What goes where</h2>
+                      <p class="note">Exact limits for your AI model, browser, and network.</p>
+                    </div>
+                    <table class="tk-table">
+                      <thead>
+                        <tr>
+                          <th>Area</th>
+                          <th>Shared</th>
+                          <th>Held back</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <tr>
+                          <td class="key">Your AI model</td>
+                          <td data-label="Shared">Job postings, non-private facts, form questions.</td>
+                          <td data-label="Held back"><code>private</code> lines, visa/EEO answers, API keys, screenshots, home address &amp; postal code readback.</td>
+                        </tr>
+                        <tr>
+                          <td class="key">Private tab</td>
+                          <td data-label="Shared">Local browser tab (no open port) for unanswered protected questions.</td>
+                          <td data-label="Held back">Chat sees only "answered" or "left", never your choice.</td>
+                        </tr>
+                        <tr>
+                          <td class="key">Network</td>
+                          <td data-label="Shared">Live boards, optional Exa/Tavily, Playwright browser, submit on your word.</td>
+                          <td data-label="Held back">No telemetry; URL checks block leaking contact details or facts.</td>
+                        </tr>
+                        <tr>
+                          <td class="key">Browser</td>
+                          <td data-label="Shared">Tukole's own separate, empty Chromium profile.</td>
+                          <td data-label="Held back">Never opens your Chrome, cookies, or logins; stops at Workday/iCIMS sign-in.</td>
+                        </tr>
+                        <tr>
+                          <td class="key">Submit &amp; bots</td>
+                          <td data-label="Shared">Visible form window; holds sends while filling (including shadow DOM).</td>
+                          <td data-label="Held back">Never solves captchas or bot walls; submits only on your latest message.</td>
+                        </tr>
+                        <tr>
+                          <td class="key">Retention</td>
+                          <td data-label="Shared">Files stay on disk until deleted. Issues on <a href="https://github.com/mathewisrich/TukoleMCP/issues" target="_blank" rel="noopener noreferrer">GitHub</a>.</td>
+                          <td data-label="Held back">Zero server copies (0 days). No mailing lists.</td>
+                        </tr>
+                      </tbody>
+                    </table>
+
+                    <div class="btn-row">
+                      <a class="btn btn-accent" href="connect.html">Connect your app <span aria-hidden="true">→</span></a>
+                      <a class="link-quiet" href="https://github.com/mathewisrich/TukoleMCP/blob/main/PRIVACY.md" target="_blank" rel="noopener noreferrer">PRIVACY.md</a>
+                      <a class="link-quiet" href="https://github.com/mathewisrich/TukoleMCP/blob/main/SECURITY.md" target="_blank" rel="noopener noreferrer">SECURITY.md</a>
+                    </div>
+                  </div>
+                </section>
+              </main>
+
+              <footer class="crt-taskbar">
+                <div class="taskbar-side">
+                  <a href="connect.html" class="taskbar-start">Connect</a>
+                  <span>MIT · No signups · No trackers</span>
+                </div>
+                <div class="taskbar-side">
+                  <span>mathewisrich</span>
+                  <a href="https://github.com/mathewisrich/TukoleMCP" target="_blank" rel="noopener noreferrer" class="taskbar-link">GitHub</a>
+                </div>
+              </footer>
+            </div>
+
+            <canvas id="crt-static" class="crt-static" aria-hidden="true"></canvas>
+            <div id="crt-osd" class="crt-osd" role="status" aria-live="polite" hidden></div>
+            <div id="crt-no-signal" class="crt-no-signal" role="alert" hidden>
+              <div class="no-signal-box">
+                <div class="no-signal-tag">CH-03 · Carrier lost</div>
+                <div class="no-signal-title">NO SIGNAL</div>
+                <div class="no-signal-sub">Network offline · Waiting for link</div>
+                <p class="no-signal-note">Your connection dropped. Tukole runs locally on your computer, so your files stay safe.</p>
+                <div class="no-signal-actions">
+                  <button type="button" class="btn btn-accent btn-sm" id="dismiss-no-signal">View local page</button>
+                </div>
+              </div>
+            </div>
+            <div class="crt-scanlines" aria-hidden="true"></div>
+            <div class="crt-glass-fx" aria-hidden="true"></div>
+          </div>
+        </div>
+
+        <div class="crt-chin">
+          <div class="crt-badge">
+            <img class="crt-badge-logo" src="icon-512.png" width="26" height="26" alt="">
+            <div class="crt-model">
+              <strong>TUKOLE</strong>
+              <span>v0.3.1</span>
+            </div>
+          </div>
+          <div class="crt-grille" aria-hidden="true"></div>
+          <div class="crt-controls">
+            <button type="button" class="hw-btn" id="btn-signal" hidden>SIGNAL</button>
+            <button type="button" class="hw-btn" id="toggle-fx" aria-pressed="true" hidden>CRT FX: ON</button>
+            <button type="button" class="hw-btn" id="toggle-rain" aria-pressed="true" hidden>RAIN: ON</button>
+            <span class="hw-power" title="Monitor power status">
+              <span class="power-led" aria-hidden="true"></span>
+              <span>PWR</span>
+            </span>
+          </div>
+        </div>
+      </div>
+
+      <div class="crt-stand" aria-hidden="true">
+        <div class="crt-neck"></div>
+        <div class="crt-base"></div>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
