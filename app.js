@@ -337,6 +337,11 @@
     fxBtn.addEventListener("click", () => {
       if (reduced) return;
       fxOff = !fxOff;
+      try {
+        window.sessionStorage.setItem("tukole-crt-fx", fxOff ? "off" : "on");
+      } catch {
+        /* private mode */
+      }
       applyFxState();
     });
   }
@@ -390,21 +395,15 @@
     reducedMotionQuery.addEventListener("change", syncReducedMotion);
   }
 
-  // A short lock-in on the first page of a visit. Later pages stay still so the static never covers the words.
-  syncReducedMotion();
-  let seen = false;
+  // Every load and refresh starts with the lost signal, then the picture. Reduced motion and CRT FX off skip it.
   try {
-    seen = window.sessionStorage.getItem("tukole-crt-seen") === "1";
+    if (!reduced && window.sessionStorage.getItem("tukole-crt-fx") === "off") fxOff = true;
   } catch {
-    seen = false;
+    /* private mode */
   }
-  if (!isOffline && !fxOff && !reduced && (!seen || holdSignal)) {
-    try {
-      window.sessionStorage.setItem("tukole-crt-seen", "1");
-    } catch {
-      /* private mode */
-    }
-    triggerSignalGlitch(holdSignal ? 820 : 700, holdSignal);
+  syncReducedMotion();
+  if (!isOffline && !fxOff && !reduced) {
+    triggerSignalGlitch(1000, holdSignal);
   }
 
   // 4. Copy buttons (progressive enhancement over static textareas/code boxes)
