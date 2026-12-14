@@ -103,15 +103,27 @@
   const fxBtn = document.getElementById("toggle-fx");
   const signalBtn = document.getElementById("btn-signal");
 
+  const FX_STORAGE_KEY = "tukole-crt-fx";
+  const BOOT_STATIC_MS = 680;
+  const BOOT_LOCK_MS = 320;
   const holdSignal = new URLSearchParams(window.location.search).get("signal") === "hold";
-  let fxOff = reduced;
+
+  let userFxOff = false;
+  try {
+    userFxOff = window.localStorage.getItem(FX_STORAGE_KEY) === "off";
+  } catch {
+    userFxOff = false;
+  }
+
+  let fxOff = reduced || userFxOff;
   let isOffline = !navigator.onLine;
   let dismissedOffline = false;
   let staticRaf = null;
   let lastStaticFrame = 0;
+  let rollOffset = 0;
   let glitchTimer = null;
+  let lockTimer = null;
   let osdTimer = null;
-  let autoTimer = null;
 
   // Compact internal pixel buffer matching 16:10 CRT aspect for crisp square retro TV snow
   const STATIC_W = 360;
@@ -138,6 +150,23 @@
       const r = Math.random();
       const v = r > 0.72 ? 235 + ((r * 20) | 0) : r < 0.3 ? ((r * 65) | 0) : ((r * 195) | 0);
       staticPixels[i] = (255 << 24) | (v << 16) | (v << 8) | v;
+    }
+
+    // Rolling vertical-hold sync bar moving down the glass
+    if (heavy) {
+      const barH = 14;
+      const barY = rollOffset % STATIC_H;
+      rollOffset = (rollOffset + 19) % STATIC_H;
+      for (let dy = 0; dy < barH; dy++) {
+        const y = (barY + dy) % STATIC_H;
+        const rowOffset = y * STATIC_W;
+        const edge = dy < 2 || dy >= barH - 2;
+        const v = edge ? 235 : 14;
+        const color = (255 << 24) | (v << 16) | (v << 8) | v;
+        for (let x = 0; x < STATIC_W; x++) {
+          if (edge || Math.random() > 0.14) staticPixels[rowOffset + x] = color;
+        }
+      }
     }
 
     // Horizontal sync-tear black/white scan bands
@@ -222,12 +251,22 @@
     if (osdEl) osdEl.hidden = true;
   }
 
-  function endGlitch(showRecovered) {
+  function clearSignalTimers() {
     if (glitchTimer !== null) {
       window.clearTimeout(glitchTimer);
       glitchTimer = null;
     }
-    if (tube) tube.classList.remove("is-losing-signal");
+    if (lockTimer !== null) {
+      window.clearTimeout(lockTimer);
+      lockTimer = null;
+    }
+  }
+
+  function endGlitch() {
+    clearSignalTimers();
+    if (tube) {
+      tube.classList.remove("is-losing-signal", "is-locking-signal");
+    }
     if (!isOffline) {
       stopStaticLoop();
       document.body.classList.remove("signal-warning");
@@ -236,12 +275,11 @@
     }
   }
 
-  function triggerSignalGlitch(durationMs = 950, hold = false) {
+  function triggerSignalGlitch(staticMs = BOOT_STATIC_MS, hold = false, lockMs = BOOT_LOCK_MS) {
     if (!tube || fxOff || reduced || isOffline) return;
-    if (glitchTimer !== null) {
-      window.clearTimeout(glitchTimer);
-      glitchTimer = null;
-    }
+    clearSignalTimers();
+    rollOffset = 0;
+    tube.classList.remove("is-locking-signal");
     tube.classList.add("is-losing-signal");
     document.body.classList.add("signal-warning");
     if (signalTextEl) signalTextEl.textContent = "LOSING SIGNAL";
@@ -251,32 +289,26 @@
     if (!hold) {
       glitchTimer = window.setTimeout(() => {
         glitchTimer = null;
-        endGlitch(true);
-      }, durationMs);
+        if (fxOff || reduced || isOffline) {
+          endGlitch();
+          return;
+        }
+        tube.classList.remove("is-losing-signal");
+        tube.classList.add("is-locking-signal");
+        if (signalTextEl) signalTextEl.textContent = "SIGNAL: LOCKING";
+        showOsd("LOCKING SIGNAL...", 0);
+        lockTimer = window.setTimeout(() => {
+          lockTimer = null;
+          endGlitch();
+        }, lockMs);
+      }, staticMs);
     }
-  }
-
-  function scheduleNextGlitch() {
-    if (autoTimer !== null) {
-      window.clearTimeout(autoTimer);
-      autoTimer = null;
-    }
-    if (fxOff || reduced || holdSignal) return;
-    const delay = 18000 + Math.floor(Math.random() * 8000);
-    autoTimer = window.setTimeout(() => {
-      autoTimer = null;
-      const editing = document.activeElement && document.activeElement.tagName === "TEXTAREA";
-      if (!document.hidden && !isOffline && !fxOff && !reduced && !editing) {
-        triggerSignalGlitch(900, false);
-      }
-      scheduleNextGlitch();
-    }, delay);
   }
 
   function syncOfflineUI() {
     if (!tube) return;
     if (isOffline) {
-      endGlitch(false);
+      endGlitch();
       document.body.classList.add("signal-warning");
       if (signalTextEl) signalTextEl.textContent = "NO SIGNAL";
       if (!dismissedOffline) {
@@ -295,7 +327,10 @@
       if (noSignalEl) noSignalEl.hidden = true;
       document.body.classList.remove("signal-warning");
       if (signalTextEl) signalTextEl.textContent = "SIGNAL: LOCKED";
-      if (!tube.classList.contains("is-losing-signal")) {
+      if (
+        !tube.classList.contains("is-losing-signal") &&
+        !tube.classList.contains("is-locking-signal")
+      ) {
         stopStaticLoop();
       }
     }
@@ -322,12 +357,8 @@
       signalBtn.disabled = fxOff || reduced || isOffline;
     }
     if (fxOff || reduced) {
-      endGlitch(false);
+      endGlitch();
       stopStaticLoop();
-      if (autoTimer !== null) {
-        window.clearTimeout(autoTimer);
-        autoTimer = null;
-      }
     } else if (isOffline && !dismissedOffline) {
       startStaticLoop(false);
     }
@@ -336,9 +367,10 @@
   if (fxBtn) {
     fxBtn.addEventListener("click", () => {
       if (reduced) return;
-      fxOff = !fxOff;
+      userFxOff = !userFxOff;
+      fxOff = userFxOff;
       try {
-        window.sessionStorage.setItem("tukole-crt-fx", fxOff ? "off" : "on");
+        window.localStorage.setItem(FX_STORAGE_KEY, userFxOff ? "off" : "on");
       } catch {
         /* private mode */
       }
@@ -348,7 +380,7 @@
 
   if (signalBtn) {
     signalBtn.addEventListener("click", () => {
-      triggerSignalGlitch(1050, false);
+      triggerSignalGlitch(BOOT_STATIC_MS, false, BOOT_LOCK_MS);
     });
   }
 
@@ -372,7 +404,7 @@
     syncOfflineUI();
     if (signalBtn) signalBtn.disabled = fxOff || reduced;
     if (wasOffline && !fxOff && !reduced) {
-      triggerSignalGlitch(480, false);
+      triggerSignalGlitch(380, false, 280);
     }
   });
 
@@ -386,6 +418,7 @@
       if (rainBtn) rainBtn.disabled = false;
       if (rainEnabled) startRain();
       else stopRain("RAIN: OFF");
+      fxOff = userFxOff;
     }
     applyFxState();
     syncOfflineUI();
@@ -395,16 +428,20 @@
     reducedMotionQuery.addEventListener("change", syncReducedMotion);
   }
 
-  // Every load and refresh starts with the lost signal, then the picture. Reduced motion and CRT FX off skip it.
-  try {
-    if (!reduced && window.sessionStorage.getItem("tukole-crt-fx") === "off") fxOff = true;
-  } catch {
-    /* private mode */
+  function playBootSignal() {
+    if (!isOffline && !fxOff && !reduced) {
+      triggerSignalGlitch(BOOT_STATIC_MS, holdSignal, BOOT_LOCK_MS);
+    }
   }
+
+  // Play the ~1s losing-signal static & picture roll-in on every page load and refresh
+  // (skipped for prefers-reduced-motion, offline, or when CRT FX is switched off).
   syncReducedMotion();
-  if (!isOffline && !fxOff && !reduced) {
-    triggerSignalGlitch(1000, holdSignal);
-  }
+  playBootSignal();
+
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted) playBootSignal();
+  });
 
   // 4. Copy buttons (progressive enhancement over static textareas/code boxes)
   for (const button of document.querySelectorAll("button.copy")) {
